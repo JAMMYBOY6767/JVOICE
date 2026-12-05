@@ -29,14 +29,22 @@ def test_not_kill(text):
     assert not is_kill(text)
 
 
-def test_strict_mode_ignores_bare_stop():
-    # while it is talking, the mic hears its own voice; a bare "stop" from the echo
-    # must not kill. Only phrases it would never say itself.
-    assert not is_kill("Stop.", strict=True)
-    assert is_kill("Stand down.", strict=True)
-    assert is_kill("Jarvis, stop.", strict=True)
-    assert is_kill("Stop, Jarvis!", strict=True)
-    assert not is_kill("You may want to stand down the service and restart it", strict=True)
+STORY = "Once upon a time a fox lived in the woods and could not keep running."
+TIMER = "You can stop the timer by saying stop, sir."
+
+
+@pytest.mark.parametrize("text", ["Stand down.", "Jarvis, stop.", "Stop, Jarvis!", "Jonas, shut down.",
+                                  "Stop.", "Be quiet.", "Okay, enough.", "Stan down"])
+def test_strict_kill_while_speaking(text):
+    # live run: "jarvis, stand down" came out as "Jonas, shut down."
+    assert is_kill(text, strict=True, said=STORY)
+
+
+@pytest.mark.parametrize("text", ["stop the timer", "saying stop", "Stop.", "You can stop",
+                                  "You may want to stand down the service and restart it", "the timer"])
+def test_strict_ignores_our_own_words(text):
+    # the mic hears our own reply: a "stop" we are saying ourselves is not a request
+    assert not is_kill(text, strict=True, said=TIMER)
 
 
 def test_echo_of_last_reply_is_detected():

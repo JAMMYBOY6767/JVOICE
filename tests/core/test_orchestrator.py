@@ -222,8 +222,8 @@ async def test_stand_down_while_speaking_kills():
 
 
 async def test_own_echo_saying_stop_does_not_kill():
-    a = make(stt=FakeSTT(["tell me a story"], quick=["Stop."]),
-             client=FakeClient("Once upon a time. " * 30, delay=0.005), player=FakePlayer(chunk_s=0.2))
+    a = make(stt=FakeSTT(["how do I stop it"], quick=["Stop."]),
+             client=FakeClient("Just say stop, sir. " * 30, delay=0.005), player=FakePlayer(chunk_s=0.2))
     wake(a)
     await speak(a)
     await until(lambda: a.state is S.SPEAKING)
@@ -329,3 +329,27 @@ async def test_barge_in_acks_after_a_pause():
     wake(a)  # "hey jarvis" mid-reply
     await asyncio.sleep(0.75)
     assert a.state is S.LISTENING and a.player.played == played + 1  # "Sir?"
+
+
+async def test_no_pause_after_wake_keeps_the_whole_question():
+    """Live run: 'hey jarvis tell me a long story' with no pause became '6.' because
+    the wake-tail skip ate everything up to the first pause."""
+    a = make(stt=FakeSTT(["tell me a long story"]))
+    a.on_frame(FRAME, 0.99, 1.0)  # wake fires mid-"jarvis"
+    for _ in range(40):
+        a.on_frame(FRAME, 0.0, 1.0)  # 1.3 s of continuous speech
+    assert len(a._frames) == 40  # nothing dropped once it was clearly not just the tail
+    for _ in range(14):
+        a.on_frame(FRAME, 0.0, 0.0)
+    await until(lambda: a.state is S.FOLLOWUP)
+    assert a.client.calls == ["tell me a long story"]
+
+
+async def test_jonas_shut_down_while_speaking_kills():
+    a = make(stt=FakeSTT(["tell me a story"], quick=["Jonas, shut down."]),
+             client=FakeClient("Once upon a time. " * 30, delay=0.005), player=FakePlayer(chunk_s=0.2))
+    wake(a)
+    await speak(a)
+    await until(lambda: a.state is S.SPEAKING)
+    await speak(a, voiced=10, silent=10)
+    await until(lambda: a.state is S.IDLE)

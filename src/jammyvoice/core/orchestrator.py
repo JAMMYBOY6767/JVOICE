@@ -59,6 +59,7 @@ FRAME_MS = 32  # 512 samples at 16 kHz
 ACK_WAIT_S = 0.6  # quiet this long after "hey jarvis" -> say "Sir?"; a comma pause is ~0.4 s
 ACK_TAIL_S = 0.15  # mic stays shut this long after our ack ends
 REPLY_TAIL_S = 0.30  # ...and this long after a reply ends (room echo, output buffer)
+WAKE_TAIL_MAX_FRAMES = 10  # the "...vis" after a wake hit lasts ~0.1 s; past 0.3 s it's you talking
 PREROLL_FRAMES = 6  # ~200 ms kept before the kill listener's speech start
 NOISE_WORDS = {"uh", "um", "hmm", "mm", "you"}
 _LISTENING_STATES = (S.LISTENING, S.FOLLOWUP, S.CONFIRMING, S.COUNTDOWN)
@@ -110,7 +111,9 @@ class Assistant:
         self._origin = "voice"
         # the wake word fires before "...jarvis" has finished; that tail is not the request
         self._in_wake_tail = False
+        self._tail_frames: list[np.ndarray] = []
         self._quiet_since: float | None = None
+        self._saying = ""  # what the current reply is saying (kill-listener echo check)
         # current turn
         self._turn: asyncio.Task | None = None
         self._turn_id: str | None = None
@@ -205,6 +208,7 @@ class Assistant:
             self._ep = self._new_endpointer()
             self._in_wake_tail = self._pending_wake
             self._pending_wake = False
+            self._tail_frames = []
         else:  # FOLLOWUP / CONFIRMING / COUNTDOWN: we just spoke; wait out the echo
             self._origin = new.value
             self._ep = self._new_endpointer(no_speech_ms=int(self.cfg.brain.followup_seconds * 1000))
@@ -269,9 +273,13 @@ class Assistant:
         if not self._recording or not self._gate.is_open() or st not in _LISTENING_STATES:
             return
         if self._in_wake_tail:
-            if prob >= self.cfg.vad.speech_threshold:
-                return  # still the end of "...jarvis"
-            self._in_wake_tail = False
+            voiced = prob >= self.cfg.vad.speech_threshold
+            if voiced and len(self._tail_frames) < WAKE_TAIL_MAX_FRAMES:
+                self._tail_frames.append(frame)  # maybe just the end of "...jarvis"
+                return
+            if voiced:  # no pause after the wake word: this is the request, keep all of it
+                self._frames.extend(self._tail_frames)
+            self._tail_frames, self._in_wake_tail = [], False
         if not self._ep.started and prob < self.cfg.vad.speech_threshold and self._quiet_since is None:
             self._quiet_since = time.monotonic()
         self._frames.append(frame)
@@ -348,7 +356,7 @@ class Assistant:
             text = await self._loop.run_in_executor(None, self.stt.transcribe_quick, seg)
         finally:
             self._kill_busy = False
-        hit = is_kill(text, strict=True)
+        hit = is_kill(text, strict=True, said=self._saying)
         log.info("kill listen", extra={"heard": text, "kill": hit,
                                        "stt_ms": round(1000 * (time.perf_counter() - t))})
         if hit and self.state in (S.SPEAKING, S.THINKING):
@@ -471,6 +479,7 @@ class Assistant:
         """Synthesis runs ahead of playback: sentence 2 is rendered while 1 plays."""
         pcm_q: asyncio.Queue[np.ndarray | None] = asyncio.Queue()
         spoken: list[str] = []
+        self._saying = ""
 
         async def synth() -> None:
             try:
@@ -478,6 +487,7 @@ class Assistant:
                     s = clean_for_speech(s)
                     if s:
                         spoken.append(s)
+                        self._saying = " ".join(spoken)
                         self.emit("say", tid, text=s)
                         pcm_q.put_nowait(await self._loop.run_in_executor(None, self.tts.synthesize, s))
             finally:

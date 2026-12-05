@@ -50,3 +50,10 @@ def test_guarded_fallback_can_be_off():
     from jammyvoice.stt.factory import make_guarded_stt
 
     assert make_guarded_stt(SttConfig(fallback=None)).fallback is None
+
+
+def test_moonshine_token_budget_scales_with_audio():
+    from jammyvoice.stt.moonshine import token_budget
+
+    assert token_budget(16000) < token_budget(16000 * 5) <= 192
+    assert token_budget(16000) >= 10  # a 1 s clip still fits a short sentence

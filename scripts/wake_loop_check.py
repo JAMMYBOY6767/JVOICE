@@ -9,6 +9,7 @@ Checks:
   2. "Hey Jarvis, what time is it?" -> wake, transcript without "jarvis", reply
   3. while it speaks, the mic hears its own reply -> no kill, and the follow-up
      window drops the echo instead of answering itself
+  4. "Hey Jarvis tell me a long story about a fox" with no pause -> whole question kept
 """
 
 import asyncio
@@ -50,13 +51,16 @@ class WavMic:
         self.q.append(audio)
 
     async def frames(self):
-        buf = np.zeros(0, np.int16)
+        # paced by an absolute clock like a sound card, so the mic never drifts behind
+        loop = asyncio.get_running_loop()
+        buf, n, t0 = np.zeros(0, np.int16), 0, loop.time()
         while True:
             if buf.size < 512:
                 buf = np.concatenate([buf, self.q.pop(0) if self.q else room(0.032)])
             frame, buf = buf[:512], buf[512:]
             yield frame
-            await asyncio.sleep(0.032)
+            n += 1
+            await asyncio.sleep(max(0.0, t0 + n * 0.032 - loop.time()))
 
     def close(self):
         pass
@@ -79,7 +83,10 @@ class SleepPlayer:
                 on_first_audio()
                 first = False
             if self.echo and pcm.size > rate:  # replies (not the short ack) leak into the mic
-                self.mic.say((pcm[::rate // 16000] * 0.5).astype(np.int16) if rate != 16000 else pcm // 2)
+                # resample to the mic's 16 kHz so the echo lasts exactly as long as playback
+                n = int(pcm.size * 16000 / rate)
+                echo = np.interp(np.linspace(0, pcm.size - 1, n), np.arange(pcm.size), pcm.astype(np.float32))
+                self.mic.say((echo * 0.5).astype(np.int16))
             try:
                 await asyncio.wait_for(self._stop.wait(), pcm.size / rate)
                 return False
@@ -146,6 +153,18 @@ async def main() -> int:
     print(f"   -> back to IDLE {r}, wake stripped {bool(first_ok)}, no self-kill {no_kill}, "
           f"answered once {answered_once}", flush=True)
     ok &= bool(r and first_ok and no_kill and answered_once)
+
+    print("4. 'Hey Jarvis tell me a long story about a fox' with NO pause (live-run bug)")
+    seen.clear()
+    mic.say(room(0.5))
+    mic.say(wav("hey_jarvis_nopause.wav"))
+    r = await wait_state(a, {S.SPEAKING}, 15)
+    await asyncio.sleep(0.1)
+    t = [s for s in seen if s.startswith("transcript")]
+    good = bool(t) and "story" in t[-1].lower() and "fox" in t[-1].lower()
+    print(f"   -> transcript {t[-1:]}: {'PASS' if r and good else 'FAIL'}", flush=True)
+    ok &= bool(r and good)
+    a.kill("check_done")
 
     runner.cancel()
     watcher.cancel()

@@ -10,6 +10,9 @@ _WORD = re.compile(r"[a-z0-9']+")
 _WAKE_NAMES = r"(?:jarvis|travis|jervis|javis|jarvas)"
 _LEADING_WAKE = re.compile(rf"^\s*(?:(?:hey|hi|okay|ok)\W+)?{_WAKE_NAMES}\b[\s,.!?:;-]*", re.IGNORECASE)
 
+# while speaking: any of these in a short phrase that we are not saying ourselves
+_CUES = {"stop", "quiet", "enough", "silence"}
+_DOWN = {"stand", "stan", "shut", "sit", "stamp", "standing"}  # STT hears "stand down" many ways
 _KILL = {"stop", "stand down", "stop talking", "be quiet", "stop it", "shut up", "quiet", "enough", "stop stop"}
 _MAX_KILL_WORDS = 4
 
@@ -23,23 +26,30 @@ def strip_wake(text: str) -> str:
     return _LEADING_WAKE.sub("", text, count=1).strip()
 
 
-def is_kill(text: str, strict: bool = False) -> bool:
+def is_kill(text: str, strict: bool = False, said: str = "") -> bool:
     """A request to stop now.
 
-    strict=True is used while the assistant is talking: its own voice reaches the
-    mic, so only phrases it never says itself count ('stand down', 'jarvis stop').
+    strict=True is used while the assistant is talking, with `said` = what it is
+    saying. Its own voice reaches the mic, so a short phrase with a stop cue counts
+    only if those words are not mostly our own (live run: "jarvis, stand down" was
+    heard as "Jonas, shut down.", so the cue match is deliberately loose).
     """
     w = words(text)
     if not w or len(w) > _MAX_KILL_WORDS:
         return False
+    if strict:
+        down = any(a in _DOWN and b == "down" for a, b in zip(w, w[1:]))
+        cue = down or any(x in _CUES for x in w) or "shut up" in " ".join(w)
+        if not cue:
+            return False
+        ours = set(words(said))
+        return sum(x in ours for x in w) / len(w) < 0.5
     joined = " ".join(w)
     if "stand down" in joined:
         return True
     named = any(re.fullmatch(_WAKE_NAMES, x) for x in w)
     if named and "stop" in w:
         return True
-    if strict:
-        return False
     rest = " ".join(x for x in w if not re.fullmatch(_WAKE_NAMES, x) and x != "hey")
     return rest in _KILL
 

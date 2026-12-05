@@ -61,3 +61,24 @@ def test_name_and_warmup_cover_both():
     g.warmup()
     assert p.seen == ["warm"] and f.seen == ["warm"]
     assert g.name == "moon+whisper"
+
+
+def test_hallucinated_repeats_count_as_nothing():
+    from jammyvoice.stt.guarded import looks_hallucinated
+
+    assert looks_hallucinated("4, 4, 4, 4, 4, 4, 4, 4, 4, 4")
+    assert looks_hallucinated("Check check check check check check check")
+    assert not looks_hallucinated("Tell me a long story")
+    assert not looks_hallucinated("no no no")  # short repeats are real speech
+    assert not looks_hallucinated("set a timer for five minutes and then five more minutes")
+
+
+def test_primary_loop_falls_back():
+    p, f = Engine("moon", ["4, 4, 4, 4, 4, 4, 4, 4"]), Engine("whisper", ["four"])
+    g = GuardedSTT(p, fallback=f)
+    assert g.transcribe(speech_clip()) == "four"
+
+
+def test_quick_drops_loops():
+    p = Engine("moon", ["check check check check check check"])
+    assert GuardedSTT(p, fallback=None).transcribe_quick(speech_clip()) == ""

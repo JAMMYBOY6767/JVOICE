@@ -17,6 +17,16 @@ from jammyvoice.stt.base import STT
 log = logging.getLogger(__name__)
 
 
+def looks_hallucinated(text: str) -> bool:
+    """Models loop on noise ("4, 4, 4, 4...", "check check check..."). Live run."""
+    w = [x.strip(".,!?;:'\"").lower() for x in text.split()]
+    w = [x for x in w if x]
+    if len(w) < 6:
+        return False
+    top = max(w.count(x) for x in set(w))
+    return top / len(w) >= 0.5
+
+
 class GuardedSTT:
     def __init__(self, primary: STT, fallback: STT | None, min_speech_s: float = 0.3):
         self.primary, self.fallback, self.min_speech_s = primary, fallback, min_speech_s
@@ -38,7 +48,8 @@ class GuardedSTT:
         if not clip.size:
             return ""
         with self._lock:
-            return self.primary.transcribe(clip)
+            text = self.primary.transcribe(clip)
+        return "" if looks_hallucinated(text) else text
 
     def transcribe(self, audio: np.ndarray) -> str:
         with self._lock:
@@ -51,6 +62,9 @@ class GuardedSTT:
             return ""
         text = self.primary.transcribe(clip)
         self.last_engine = self.primary.name
+        if looks_hallucinated(text):
+            log.info("stt loop dropped", extra={"engine": self.primary.name, "chars": len(text)})
+            text = ""
         if text or self.fallback is None:
             return text
         speech = speech_seconds(clip)
@@ -58,4 +72,5 @@ class GuardedSTT:
             return ""
         log.info("stt fallback", extra={"primary": self.primary.name, "speech_s": round(speech, 2)})
         self.last_engine = self.fallback.name
-        return self.fallback.transcribe(clip)
+        text = self.fallback.transcribe(clip)
+        return "" if looks_hallucinated(text) else text

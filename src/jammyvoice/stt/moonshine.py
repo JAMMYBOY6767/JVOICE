@@ -26,6 +26,12 @@ def _weights_dir(size: str) -> str:
     return os.path.dirname(paths[0])
 
 
+def token_budget(samples: int) -> int:
+    """Speech is ~3-4 tokens/s; allow 8/s. The model's default (192 for any clip)
+    lets it loop on noise for seconds."""
+    return min(192, int(samples / 16000 * 8) + 8)
+
+
 class MoonshineSTT:
     def __init__(self, size: str):
         self.size = size
@@ -51,5 +57,5 @@ class MoonshineSTT:
             return ""
         model = self._load()
         x = to_float(audio[:MAX_SAMPLES])[None, :]
-        tokens = model.generate(x)
+        tokens = model.generate(x, max_len=token_budget(x.shape[1]))
         return self._tok.decode_batch(tokens)[0].strip()

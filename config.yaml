@@ -136,6 +136,9 @@ safety:
     spotify_queue: SAFE
     spotify_shuffle: SAFE
     voice_speed: SAFE
+    tutorial_start: SAFE     # tutorial mode: screenshots go to NVIDIA while it's on (a sign shows)
+    tutorial_stop: SAFE
+    tutorial_next: SAFE
     find_files: SAFE
     open_file: SAFE
     open_folder: SAFE
@@ -164,6 +167,11 @@ spotify:
   client_id: null           # set it in Settings > Spotify
   control: spicetify        # spicetify (extension inside Spotify), web (your account, Premium), search
   link_port: 8766           # the extension connects here, 127.0.0.1 only (key in data/)
+
+tutorial:                   # "tutorial mode, help me install OBS": I watch and say each step
+  look_every_s: 4           # at most one look at the screen this often
+  settle_s: 1.5             # the screen must stop changing this long first (checked on this PC)
+  idle_stop_min: 20         # stop watching after this long with no progress
 
 # Say a phrase, get every step. Steps are tools (same safety rules) or lines to say.
 routines:

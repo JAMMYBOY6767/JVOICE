@@ -173,7 +173,15 @@ def test_not_memory(text):
 
 
 @pytest.mark.parametrize("text,args", [
-    ("Open Minecraft Bedrock = open Oderso launcher.exe", {"phrase": "Open Minecraft Bedrock", "does": "open Oderso launcher.exe"}),
+    ("Open Minecraft Bedrock = open Oderso launcher.exe", {"phrase": "Open Minecraft Bedrock", "does": "open Oderso launcher"}),
+    ('create a shortcut that when i say, "Play bedrock", it opens the app "OderSo Launcher.exe" located in my apps '
+     'folder', {"phrase": "Play bedrock", "does": "open OderSo Launcher"}),
+    ('make a shortcut where when i say, "Good music", you play songs by the band "Chon"',
+     {"phrase": "Good music", "does": "play Chon"}),
+    ('whenever I say "chill" play lofi on spotify', {"phrase": "chill", "does": "play lofi on spotify"}),
+    ("change my good music shortcut to play Polyphia", {"phrase": "good music", "does": "play Polyphia", "edit": True}),
+    ("edit the shortcut for play bedrock so it opens minecraft launcher",
+     {"phrase": "play bedrock", "does": "open minecraft launcher", "edit": True}),
     ("When I say Minecraft Bedrock, open OderSo launcher.", {"phrase": "Minecraft Bedrock", "does": "open OderSo launcher"}),
     ("whenever I say movie night then open Netflix", {"phrase": "movie night", "does": "open Netflix"}),
     ("make a shortcut called chill to play my chill vibes playlist", {"phrase": "chill", "does": "play my chill vibes playlist"}),
@@ -187,6 +195,11 @@ def test_making_shortcuts(text, args):
 def test_not_shortcuts(text):
     r = m(text)
     assert not (isinstance(r, FastIntent) and r.tool == "make_shortcut")
+
+
+@pytest.mark.parametrize("text", ["pause my music", "stop my music", "resume the music", "pause spotify"])
+def test_music_pause_is_direct(text):
+    assert (m(text).tool, m(text).args) == ("media", {"action": "play_pause"})
 
 
 def test_list_and_remove_shortcuts():

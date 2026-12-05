@@ -152,6 +152,7 @@ class Forget(_A):
 class MakeShortcut(_A):
     phrase: _s(2, 60) = Field(description="What the user will say, e.g. 'Minecraft Bedrock'")
     does: _s(2, 200) = Field(description="What to do instead, as a spoken request, e.g. 'open OderSo launcher'")
+    edit: bool = Field(False, description="True when changing a shortcut the user already has")
 
 
 class RemoveShortcut(_A):

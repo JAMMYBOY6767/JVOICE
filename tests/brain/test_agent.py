@@ -288,3 +288,23 @@ async def test_opens_the_app_that_was_named_even_misheard_slightly():
     agent.policy = Policy({"open_app": S})
     await run(agent, "open up spotfy")
     assert w.ran == [("open_app", {"alias": "spotify"})]
+
+
+
+async def test_a_claimed_action_with_no_tool_is_asked_again():
+    script = Script(say("Playing Chon on Spotify, sir."), call("volume_set", '{"level": 40}'), say("Done, sir."))
+    agent, w, *_ = make(script)
+    out = await run(agent, "good music")
+    assert "Playing Chon on Spotify, sir." not in out and w.ran == [("volume_set", {"level": 40})]
+    assert "nothing happened" in script.requests[1]["messages"][-1]["content"]
+
+
+async def test_a_second_false_claim_is_not_spoken():
+    agent, w, *_ = make(Script(say("Removed the shortcut, sir."), say("Created it, sir.")))
+    out = await run(agent, "edit my shortcut")
+    assert out == ["Sorry, sir, I couldn't do that."] and w.ran == []
+
+
+async def test_plain_answers_still_stream():
+    agent, *_ = make(Script(say("Paris is the capital of France.")))
+    assert await run(agent, "capital of france") == ["Paris is the capital of France."]

@@ -10,10 +10,10 @@ def sc(tmp_path):
 
 
 def test_kept_across_restarts_and_matched_loosely(sc):
-    sc.add("Minecraft Bedrock", "open OderSo launcher.exe")
+    sc.add("Minecraft Bedrock", "open OderSo launcher.exe")  # the .exe is dropped
     again = Shortcuts(sc.path)
     for said in ["Minecraft Bedrock.", "minecraft bedrock please", "Open Minecraft Bedrock", "launch minecraft bedrock"]:
-        assert again.expand(said).does == "open OderSo launcher.exe", said
+        assert again.expand(said).does == "open OderSo launcher", said
     assert again.expand("minecraft") is None and again.expand("open minecraft") is None
 
 
@@ -54,3 +54,16 @@ async def test_tools_check_the_app_exists(sc):
     assert not res.ok and "can't find an app called photoshop" in res.say and len(sc) == 1
     assert (await call("list_shortcuts")).say == "Minecraft Bedrock means open OderSo launcher."
     assert (await call("remove_shortcut", {"phrase": "minecraft bedrock"})).ok
+
+
+def test_edit_finds_the_shortcut_you_meant(sc):
+    sc.add("Good music", "play Chon")
+    new, old = sc.add("good musik", "play Polyphia", edit=True)
+    assert (new.phrase, new.does, old.does) == ("Good music", "play Polyphia", "play Chon") and len(sc) == 1
+    with pytest.raises(ShortcutRefused):
+        sc.add("movie night", "open Netflix", edit=True)
+
+
+def test_a_misread_sentence_is_refused(sc):
+    with pytest.raises(ShortcutRefused):
+        sc.add("that when i say", 'Play bedrock", it opens the app')

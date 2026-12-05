@@ -68,7 +68,8 @@ _RULES: list[tuple[re.Pattern, str, dict]] = [
     (re.compile(rf"(?:(?:set|turn|put) )?(?:the )?volume (?:to |at )?{_NUM}(?: percent)?"), "volume_set", {}),
     (re.compile(r"(?:mute|mute (?:the )?(?:sound|audio|volume))"), "mute", {"on": True}),
     (re.compile(r"(?:unmute|unmute (?:the )?(?:sound|audio|volume))"), "mute", {"on": False}),
-    (re.compile(r"(?:pause|play|resume)(?: (?:the )?(?:music|song|video|track|media))?"), "media", {"action": "play_pause"}),
+    (re.compile(r"(?:pause|play|resume)(?: (?:the |my )?(?:music|song|video|track|media|spotify))?"
+                r"|(?:stop|unpause) (?:the |my )?(?:music|song|video|track|media|spotify)"), "media", {"action": "play_pause"}),
     (re.compile(r"(?:next|skip)(?: (?:the )?(?:track|song|one))?"), "media", {"action": "next"}),
     (re.compile(r"(?:previous|last|go back)(?: (?:track|song|one))?"), "media", {"action": "previous"}),
     (re.compile(r"(?:what time is it|what's the time|what is the time|tell me the time|the time|time)"), "time_now", {}),
@@ -215,10 +216,15 @@ def _more(t: str) -> FastIntent | None:
     return None
 
 
+_MAKE = (r"(?:(?:please |can you |could you )?(?:make|create|add|set up|give)(?: me)? (?:a |an )?(?:new )?"
+         r"(?:voice )?shortcut,?\s*(?:so that|that|where|so|for|which)?,?\s*)?")
 _SHORTCUT_RAW = [
+    # 'make a shortcut that when I say, "Play bedrock", it opens OderSo launcher' (the phrase in quotes)
+    re.compile(_MAKE + r"(?:when(?:ever)?|if) i say,?:?\s*[\"“'](?P<p>[^\"”]{2,60}?)[,.]?[\"”']\s*[,;:.]?\s*"
+               r"(?P<d>.{2,200})", re.I),
     # "when I say Minecraft Bedrock, open OderSo launcher" (needs the comma or a joining word)
-    re.compile(r"(?:when(?:ever)?|if) i say (?P<p>.{2,60}?)\s*(?:,|;|:| then\b| - | you should\b| i want you to\b"
-               r"| i mean\b| it means\b| that means\b| please\b)+\s*(?P<d>.{2,200})", re.I),
+    re.compile(_MAKE + r"(?:when(?:ever)?|if) i say,? (?P<p>.{2,60}?)\s*(?:,|;|:| then\b| - | you should\b"
+               r"| i want you to\b| i mean\b| it means\b| that means\b| please\b)+\s*(?P<d>.{2,200})", re.I),
     # typed: "Open Minecraft Bedrock = open Oderso launcher.exe"
     re.compile(r"(?P<p>[^=]{2,60}?)\s*(?:=|->|→)\s*(?P<d>.{2,200})", re.I),
     # "make a shortcut called movie night to open Netflix"
@@ -227,13 +233,60 @@ _SHORTCUT_RAW = [
 ]
 
 
+_THIRD = {"opens": "open", "plays": "play", "launches": "launch", "starts": "start", "runs": "run",
+          "loads": "load", "shows": "show", "puts": "put", "turns": "turn", "sets": "set", "searches": "search"}
+_LEAD = re.compile(r"^(?:(?:and|then|it|you|to|jarvis|please|i want you to|it should|you should|you'll|you will"
+                   r"|it will|it'll|just|go and|go)\b[ ,]*)+", re.I)
+_WHERE = re.compile(r"\s+(?:(?:that's|that is|which is|it's)\s+)?(?:located |that's located |found )?"
+                    r"(?:in|on|from) (?:my|the) (?:\w+ ){0,2}(?:folder|desktop|directory|drive|pc|computer|laptop)\b.*$",
+                    re.I)
+
+
+def clean_does(d: str) -> str:
+    """'it opens the app "OderSo Launcher.exe" located in my apps folder' -> 'open OderSo Launcher'."""
+    d = re.sub(r"[\"“”]", "", d).strip(" ,.")
+    d = _LEAD.sub("", d)
+    first, _, rest = d.partition(" ")
+    if first.lower() in _THIRD:
+        d = f"{_THIRD[first.lower()]} {rest}".strip()
+    d = _WHERE.sub("", d)
+    d = re.sub(r"^(open|launch|start|run|load) (?:up )?(?:the |my )?(?:app|application|program|game|exe) (?:called |named )?",
+               r"\1 ", d, flags=re.I)
+    d = re.sub(r"\.exe\b", "", d, flags=re.I)
+    # "play songs by the band Chon" -> "play Chon"
+    d = re.sub(r"^play (?:some )?(?:songs?|music|tracks?|stuff) (?:by|from) (?:the )?(?:band |group |artist |singer )?",
+               "play ", d, flags=re.I)
+    d = re.sub(r"^play (?:the )?(?:band|group|artist|singer) ", "play ", d, flags=re.I)
+    return " ".join(d.split()).strip(" ,.")
+
+
+_EDIT_RAW = [
+    # "change my shortcut for good music to play Polyphia"
+    re.compile(r"(?:change|edit|update|fix) (?:my |the |that )?(?:voice )?shortcut (?:for |called |named )?"
+               r"[\"“']?(?P<p>[^\"”]{2,60}?)[\"”']?,?\s+(?:so (?:that )?it(?:'ll| will)?|to|and make it|so it)\s+"
+               r"(?P<d>.{2,200})", re.I),
+    # "change my good music shortcut to play Polyphia"
+    re.compile(r"(?:change|edit|update|fix) (?:my |the |that )?[\"“']?(?P<p>[^\"”]{2,60}?)[\"”']? shortcut,?\s+"
+               r"(?:so (?:that )?it(?:'ll| will)?|to|and make it|so it)\s+(?P<d>.{2,200})", re.I),
+]
+
+
 def _shortcut(text: str) -> FastIntent | None:
     raw = strip_wake(text).strip().rstrip(".!?")
+    for rx in _EDIT_RAW:
+        mo = rx.fullmatch(raw)
+        if mo:
+            d = clean_does(mo.group("d"))
+            if re.search("[a-zA-Z]{2}", d):
+                return FastIntent("make_shortcut", {"phrase": mo.group("p").strip(" ,.\"'“”"), "does": d,
+                                                    "edit": True})
     for rx in _SHORTCUT_RAW:
         mo = rx.fullmatch(raw)
         if mo:
-            p = mo.group("p").strip(" ,\"'")
-            d = mo.group("d").strip(" ,\"'")
+            p = mo.group("p").strip(" ,.\"'“”")
+            d = clean_does(mo.group("d"))
+            if re.search(r"\bi say\b", p, re.I):
+                continue  # "that when I say" is not the phrase
             if re.search("[a-zA-Z]{2}", p) and re.search("[a-zA-Z]{2}", d):  # words, not "2+2 = 4"
                 return FastIntent("make_shortcut", {"phrase": p, "does": d})
     return None

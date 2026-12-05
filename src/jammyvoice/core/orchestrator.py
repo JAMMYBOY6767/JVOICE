@@ -775,7 +775,12 @@ class Assistant:
     def _vocabulary(self) -> list[str]:
         """Names Whisper should spell right: yours from config, your Desktop launchers, apps you
         use and the names in what you asked to be remembered. Any thread."""
-        words = list(self.cfg.stt.vocabulary) + list(COMMON_NAMES)
+        words = list(self.cfg.stt.vocabulary)
+        if getattr(self, "shortcuts", None) is not None:  # your shortcut words, so "Chon" isn't heard as "Sean"
+            for s in self.shortcuts.all:
+                words.append(s.phrase)
+                words += re.findall(r"\b[A-Z][a-zA-Z0-9]{2,}\b", s.does)
+        words += list(COMMON_NAMES)
         words += [re.sub(r"\s+(?:Launcher|Client)$", "", n) for n in self.app_index.desktop_names()]
         words += [k.title() for k in self.cfg.apps if len(k) > 3]
         if self.long_memory is not None:

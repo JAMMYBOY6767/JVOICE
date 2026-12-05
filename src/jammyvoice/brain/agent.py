@@ -48,6 +48,15 @@ ERROR_LINES = {
 # can't answer either, and trying doubles the wait (measured 6.2 s offline). A 5xx can
 # be one model's problem, so that one is worth a second try.
 _FALLBACK_KINDS = {"server"}
+# a first-round sentence that says something was done; with no tool called, nothing was
+_CLAIM = re.compile(
+    r"\s*(?:(?:ok(?:ay)?|right|very well|certainly|of course|done|there we are|there you go)[,.!]?\s*)*"
+    r"(?:(?:i(?:'ve| have)|it's|that's|you're)\s+(?:now\s+)?)?(?:now\s+)?"
+    r"(?:playing|opening|opened|launching|launched|starting|started|removed|deleted|created|made|changed|updated|"
+    r"edited|turned|queued|added|liked|skipped|paused|closed|muted|saved|set up|shuffling|resumed|stopped|pausing|stopping|resuming|skipping|muting|closing|deleting|removing|creating|changing|setting|turning|queuing|queueing|liking|saving)\b",
+    re.I)
+NUDGE = ("You did not call any tool, so nothing happened. If the user asked for an action, call the right tool now; "
+         "if none fits, say you can't do that. Never say you did something you did not do.")
 _SECRET_TEXT_TOOLS = {"type_text", "clipboard_write", "create_file"}  # log length + hash, never the text
 
 
@@ -107,6 +116,9 @@ class Agent:
         last_tool_say = ""
         tried_other = rate_waited = json_retry = False
         rounds = 0
+        held: list[str] = []  # first-round sentences that claim an action, kept until we know one ran
+        nudged = False
+        self._nudge = None
         while True:
             if rounds >= self.cfg.max_tool_rounds:
                 line = f"I seem to be going in circles, {a}."
@@ -129,14 +141,20 @@ class Agent:
                         return
                     self._json_feedback = None
                     for s in reply.feed(text_out):
-                        yield s
+                        if rounds == 0 and (held or _CLAIM.match(s)):
+                            held.append(s)
+                        else:
+                            yield s
                 else:
                     text_out, calls = "", []
                     async for kind, value in self._native_round(slot, tier, reasoning):
                         if kind == "text":
                             text_out += value
                             for s in reply.feed(value):
-                                yield s
+                                if rounds == 0 and (held or _CLAIM.match(s)):
+                                    held.append(s)
+                                else:
+                                    yield s
                         else:
                             calls = value
             except _RoundFailed as rf:
@@ -155,8 +173,20 @@ class Agent:
                     yield ERROR_LINES[e.kind].format(a=a)
                 return
 
+            self._nudge = None
             if not calls:
-                for s in reply.flush():
+                tail = reply.flush()
+                if rounds == 0 and (held or any(_CLAIM.match(s) for s in tail)):
+                    if not nudged:
+                        nudged = True
+                        log.info("claimed an action without a tool; asking again", extra={"turn_id": self._tid})
+                        held = []
+                        reply = SpokenReply(self.cfg.max_spoken_sentences, a)
+                        self._nudge = NUDGE
+                        continue
+                    held, tail = [], []
+                    yield f"Sorry, {a}, I couldn't do that."
+                for s in held + tail:
                     yield s
                 if not reply.full_text and last_tool_say:
                     yield last_tool_say  # model said nothing after acting: use the tool's line
@@ -166,6 +196,9 @@ class Agent:
                     self.emit(Event("show", self._tid, {"text": reply.screen_text}))
                 return
 
+            for s in held:
+                yield s
+            held = []
             rounds += 1
             self._remember_calls(slot, text_out, calls)
             escalated = False
@@ -216,7 +249,10 @@ class Agent:
             prompt += f"\n\n{JSON_INSTRUCTIONS}\nTools:\n{catalogue}"
         self.memory.set_system({"role": "system", "content": prompt})
         self.last_extra_body = opts.get("extra_body")
-        return self.memory.window(), self.last_extra_body
+        messages = self.memory.window()
+        if self._nudge:
+            messages = messages + [{"role": "user", "content": self._nudge}]
+        return messages, self.last_extra_body
 
     def _offered(self, tier: int) -> list[str]:
         names = [n for n in self.policy.allowed_names() if n in self.registry.names()]
@@ -240,6 +276,7 @@ class Agent:
         yield "calls", assemble(deltas) if deltas else []
 
     _json_feedback: str | None = None
+    _nudge: str | None = None
 
     async def _json_round(self, slot: ModelSlot, tier: int, reasoning: bool):
         messages, extra = self._prepare(slot, tier, reasoning, json_mode=True)

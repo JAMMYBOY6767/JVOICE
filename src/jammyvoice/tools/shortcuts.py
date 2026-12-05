@@ -5,13 +5,14 @@ then runs like anything you say, through the same router, safety rules and confi
 It never expands twice, so shortcuts can't loop.
 """
 
+import difflib
 import json
 import os
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from jammyvoice.brain.fastpath import normalise
+from jammyvoice.brain.fastpath import clean_does, normalise
 from jammyvoice.core.phrases import is_kill
 
 MAX_SHORTCUTS = 100
@@ -60,18 +61,40 @@ class Shortcuts:
                        encoding="utf-8")
         os.replace(tmp, self.path)
 
-    def add(self, phrase: str, does: str) -> tuple[Shortcut, Shortcut | None]:
-        phrase, does = " ".join(phrase.split()).strip(" .,!?\"'"), " ".join(does.split()).strip(" .!?\"'")
+    def find(self, phrase: str) -> str | None:
+        """The key of the shortcut these words most likely name ('bedrock' -> 'play bedrock')."""
+        k = _key(phrase)
+        if not k:
+            return None
+        if k in self._by:
+            return k
+        hit = next((p for p in self._by if k in p or p in k), None)
+        if hit is None:
+            near = difflib.get_close_matches(k, list(self._by), n=1, cutoff=0.75)
+            hit = near[0] if near else None
+        return hit
+
+    def add(self, phrase: str, does: str, edit: bool = False) -> tuple[Shortcut, Shortcut | None]:
+        """edit: changing one you have, so 'bedrock' finds 'Play bedrock' and keeps its words."""
+        phrase = " ".join(phrase.split()).strip(" .,!?\"'“”")
+        does = clean_does(" ".join(does.split()).strip(" .!?\"'“”"))
         k = _key(phrase)
         if not k or len(k) < 2 or len(phrase) > 60:
             raise ShortcutRefused("that phrase is too short or too long")
         if not _key(does) or len(does) > 200:
             raise ShortcutRefused("I didn't catch what it should do")
+        if "i say" in k or '"' in phrase:
+            raise ShortcutRefused("I couldn't tell which words are the shortcut")
         if k == _key(does):
             raise ShortcutRefused("that shortcut would just run itself")
         if is_kill(k):
             raise ShortcutRefused("that phrase is how you stop me, so it can't be a shortcut")
         with self._lock:
+            if edit and k not in self._by:
+                was = self.find(phrase)
+                if was is None:
+                    raise ShortcutRefused(f"you don't have a shortcut called {phrase}")
+                k, phrase = was, self._by[was].phrase
             if k not in self._by and len(self._by) >= MAX_SHORTCUTS:
                 raise ShortcutRefused(f"you have {MAX_SHORTCUTS} shortcuts already; remove one first")
             old = self._by.get(k)
@@ -81,9 +104,8 @@ class Shortcuts:
         return new, old
 
     def remove(self, phrase: str) -> Shortcut | None:
-        k = _key(phrase)
         with self._lock:
-            hit = k if k in self._by else next((p for p in self._by if k and (k in p or p in k)), None)
+            hit = self.find(phrase)
             if hit is None:
                 return None
             gone = self._by.pop(hit)
@@ -115,7 +137,7 @@ def register_shortcuts(reg, sc: Shortcuts, a: str, check=None) -> None:
             if why:
                 return ToolResult(False, {"error": why}, f"I didn't make it: {why}, {a}.")
         try:
-            new, old = sc.add(x.phrase, x.does)
+            new, old = sc.add(x.phrase, x.does, edit=x.edit)
         except ShortcutRefused as e:
             return ToolResult(False, {"error": e.message}, f"I didn't make it: {e.message}, {a}.")
         say = f"Done. When you say {new.phrase}, I'll {new.does[:1].lower() + new.does[1:]}."
@@ -142,7 +164,8 @@ def register_shortcuts(reg, sc: Shortcuts, a: str, check=None) -> None:
 
     for tool in [
         Tool("make_shortcut", "Make a voice shortcut: when the user says `phrase`, run `does` instead, as if they "
-             "had said it (e.g. phrase 'Minecraft Bedrock', does 'open OderSo launcher'). Only when they ask.",
+             "had said it (e.g. phrase 'Minecraft Bedrock', does 'open OderSo launcher'). Only when they ask. "
+             "To change one they have, set edit true. If they didn't say both the words and what to do, ask.",
              A.MakeShortcut, make_shortcut),
         Tool("list_shortcuts", "List the user's voice shortcuts.", A.NoArgs, list_shortcuts),
         Tool("remove_shortcut", "Remove one of the user's voice shortcuts by its phrase.", A.RemoveShortcut,

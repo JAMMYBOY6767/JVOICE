@@ -123,3 +123,26 @@ def test_phase5_fast_hits(text, tool, args):
 def test_phase5_misses(text):
     r = m(text)
     assert not (isinstance(r, FastIntent) and r.tool in ("screenshot", "timer_set"))
+
+
+@pytest.mark.parametrize("text,tool,args", [
+    ("What song is this?", "spotify_now_playing", {}),
+    ("what's playing", "spotify_now_playing", {}),
+    ("Like this song.", "spotify_like", {"on": True}),
+    ("unlike this song", "spotify_like", {"on": False}),
+    ("Add Blinding Lights to the queue.", "spotify_queue", {"query": "blinding lights"}),
+    ("queue up levitating", "spotify_queue", {"query": "levitating"}),
+    ("play bad guy next", "spotify_queue", {"query": "bad guy"}),
+    ("turn shuffle on", "spotify_shuffle", {"on": True}),
+    ("turn off shuffle", "spotify_shuffle", {"on": False}),
+    ("stop shuffling", "spotify_shuffle", {"on": False}),
+    ("add milk to my shopping list", "append_to_file", {"text": "milk", "name": "shopping list"}),
+])
+def test_spotify_extension_phrases(text, tool, args):
+    r = m(text)
+    assert isinstance(r, FastIntent), text
+    assert (r.tool, r.args) == (tool, args)
+
+
+def test_queue_needs_a_real_song():
+    assert m("play it next") is None

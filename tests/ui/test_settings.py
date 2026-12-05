@@ -93,3 +93,33 @@ def test_spotify_connect_reports_back(app):
 
     QCoreApplication.processEvents()
     assert w.spotify_btn.isEnabled() and w.spotify_btn.text() == "Reconnect"
+
+
+def test_spotify_mode_shows_the_right_controls_and_installs(app):
+    modes, installs = [], []
+    w, _ = make(app, spotify_control="spicetify", on_spotify_control=modes.append,
+                on_install=lambda done: installs.append(done))
+    w.show()
+    assert w.install_btn.isVisible() and not w.spotify_id.isVisible()
+    assert w.install_btn.text() == "Install in Spotify" and "Spicetify" in w.install_hint.text()
+    w.install_btn.click()
+    assert len(installs) == 1 and not w.install_btn.isEnabled() and "close and open" in w.status.text()
+    installs[0]("Installed. Spotify restarted with JammyVoice in it.")
+    from PySide6.QtCore import QCoreApplication
+
+    QCoreApplication.processEvents()
+    assert w.install_btn.isEnabled() and w.install_btn.text() == "Reinstall in Spotify"
+    w.spotify_mode.setCurrentIndex(w.spotify_mode.findData("web"))
+    assert modes == ["web"] and w.spotify_id.isVisible() and not w.install_btn.isVisible()
+    w.spotify_mode.setCurrentIndex(w.spotify_mode.findData("search"))
+    assert modes == ["web", "search"] and w.search_hint.isVisible() and not w.spotify_btn.isVisible()
+    w.close()
+
+
+def test_failed_install_is_shown_as_an_error(app):
+    w, _ = make(app, on_install=lambda done: done("Couldn't install it: Spicetify isn't installed"))
+    w.install_btn.click()
+    from PySide6.QtCore import QCoreApplication
+
+    QCoreApplication.processEvents()
+    assert "Spicetify isn't installed" in w.status.text() and w.install_btn.text() == "Install in Spotify"

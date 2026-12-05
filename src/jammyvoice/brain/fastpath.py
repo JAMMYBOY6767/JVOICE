@@ -124,6 +124,23 @@ _MORE: list[tuple[re.Pattern, str, Callable[[dict], dict]]] = [
     (re.compile(r"(?:read|summari[sz]e|what's on|whats on|what is on|what's|whats) (?:this|the|my) (?:web ?page|page|site|website|article|tab)"
                 r"(?: for me)?"),
      "current_page", lambda g: {}),
+    # Spotify, through the extension (before the lists: "add X to the queue" is not a file)
+    (re.compile(r"(?:what's|whats|what is) (?:this|the|that) (?:song|track|tune)(?: called)?|what song is (?:this|playing|on)"
+                r"|(?:what's|whats|what is) playing(?: (?:right )?now| on spotify)?|who (?:sings|is singing) this"
+                r"(?: song)?|what am i listening to"),
+     "spotify_now_playing", lambda g: {}),
+    (re.compile(r"(?:un-?like|unheart|unsave) (?:this|the|that) (?:song|track)|remove (?:this|the|that) (?:song |track )?"
+                r"from (?:my )?(?:liked songs|likes)"),
+     "spotify_like", lambda g: {"on": False}),
+    (re.compile(r"(?:like|love|heart|save) (?:this|the|that) (?:song|track|tune)|add (?:this|the|that) (?:song |track )?"
+                r"to (?:my )?(?:liked songs|likes)|i (?:like|love) this song"),
+     "spotify_like", lambda g: {"on": True}),
+    (re.compile(r"(?:add|put|queue(?: up)?) (?P<q>.{2,80}?) (?:to|in|on|next in) (?:the |my )?queue|queue(?: up)? (?P<q2>.{2,80})"
+                r"|play (?P<q3>.{2,80}?) next"),
+     "spotify_queue", lambda g: {"query": g.get("q") or g.get("q2") or g.get("q3")}),
+    (re.compile(r"(?:turn |switch |put )?shuffle (?P<o>on|off)|(?:turn|switch|put) (?P<o2>on|off) shuffle"
+                r"|(?P<o3>stop|no more) shuffl(?:e|ing)|shuffle(?: my| the)? (?:music|songs|it|playlist|this)"),
+     "spotify_shuffle", lambda g: {"on": not ((g.get("o") or g.get("o2")) == "off" or g.get("o3"))}),
     # notes
     (re.compile(r"(?:take|make|write) (?:a )?note(?: that)?[ :,]+(?P<t>.{2,})|note (?:that|down)[ :,]+(?P<t2>.{2,})"),
      "take_note", lambda g: {"text": g.get("t") or g.get("t2")}),
@@ -162,7 +179,7 @@ def _more(t: str) -> FastIntent | None:
         g = {k: v for k, v in mo.groupdict().items() if v}
         g[0] = mo.group(0)
         args = build(g)
-        if tool == "spotify_play" and (args["query"].strip() in _NOT_SPOTIFY
+        if tool in ("spotify_play", "spotify_queue") and (args["query"].strip() in _NOT_SPOTIFY
                                        or args["query"].split()[0] in ("it", "that", "this", "again")):
             return None
         if tool == "window" and args.get("app") in ("everything", "all"):

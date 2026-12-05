@@ -124,6 +124,18 @@ class SpotifyPlay(_A):
     kind: Literal["track", "album", "artist", "playlist"] = "track"
 
 
+class SpotifyLike(_A):
+    on: bool = Field(True, description="false = remove it from Liked Songs")
+
+
+class SpotifyQueue(_A):
+    query: _s(1, 120)
+
+
+class SpotifyShuffle(_A):
+    on: bool | None = Field(None, description="Leave out to flip it")
+
+
 class VoiceSpeed(_A):
     change: Literal["faster", "slower", "normal"] | None = None
     speed: float | None = Field(None, ge=0.5, le=2.0, description="An exact speed, 1.0 = normal")
@@ -210,6 +222,10 @@ ARG_MODELS: dict[str, type[BaseModel]] = {
     "window": WindowAction,
     "spotify_play": SpotifyPlay,
     "voice_speed": VoiceSpeed,
+    "spotify_now_playing": NoArgs,
+    "spotify_like": SpotifyLike,
+    "spotify_queue": SpotifyQueue,
+    "spotify_shuffle": SpotifyShuffle,
     "weather": Weather,
     "find_files": FindFiles,
     "open_file": OpenPath,

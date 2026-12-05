@@ -101,6 +101,7 @@ class Assistant:
         web_fetch=None,
         vision=None,
         spotify=None,
+        spotify_link=None,
     ):
         self.cfg, self.secrets, self.bus, self.root = cfg, secrets, bus, root
         self.stt = stt or make_guarded_stt(cfg.stt)
@@ -144,9 +145,16 @@ class Assistant:
 
             spotify = Spotify(cfg.spotify.client_id, root / "data" / "spotify.json")
         self.spotify = spotify
+        self.spotify_control = cfg.spotify.control
+        if spotify_link is None and root is not None:
+            from jammyvoice.tools.spicetify import SpicetifyLink, load_token
+
+            spotify_link = SpicetifyLink(load_token(root / "data" / "spicetify_key.txt"), cfg.spotify.link_port)
+        self.spotify_link = spotify_link
         register_all(self.registry, platform, cfg, self._platform_thread, scheduler=scheduler,
                      power=self.power, on_power=self._on_power, app_index=self.app_index,
-                     fetch=web_fetch, get_home=lambda: self.web_home, vision=vision, spotify=spotify)
+                     fetch=web_fetch, get_home=lambda: self.web_home, vision=vision, spotify=spotify,
+                     link=spotify_link, get_control=lambda: self.spotify_control)
         self.registry.register(Tool("voice_speed", "Make your own voice faster, slower or normal (or an exact "
                                     "speed, 1.0 = normal).", A.VoiceSpeed, self._voice_speed_tool))
         self._routines = {normalise(p): name for name, r in cfg.routines.items() for p in r.phrases}
@@ -211,6 +219,11 @@ class Assistant:
         self.emit("state", state=self.state.value)
         if self.scheduler is not None:
             self._ticker = asyncio.ensure_future(self._tick_scheduler())
+        if self.spotify_link is not None:
+            try:
+                await self.spotify_link.start()
+            except OSError:
+                log.warning("couldn't open the Spotify link port; Spotify control by voice is off", exc_info=True)
 
     async def _read_apps(self) -> None:
         try:
@@ -234,6 +247,8 @@ class Assistant:
         await self.client.aclose()
         if self.vision is not None:
             await self.vision.aclose()
+        if self.spotify_link is not None:
+            await self.spotify_link.aclose()
 
     # ---------- the state machine ----------
     def dispatch(self, trigger: T, source: str = "") -> None:
@@ -628,6 +643,32 @@ class Assistant:
         self.speak = bool(on)
         if save:
             self._save("tts", {"speak": self.speak})
+
+    def set_spotify_control(self, control: str, save: bool = True) -> None:
+        """Loop thread. spicetify / web / search."""
+        if control not in ("spicetify", "web", "search"):
+            return
+        self.spotify_control = control
+        if save:
+            self._save("spotify", {"control": control})
+
+    def install_spotify_extension(self) -> str:
+        """Any thread (blocking: it runs spicetify, which restarts Spotify). Returns what to show."""
+        from jammyvoice.tools.spicetify import SpicetifyError, enable_in_spotify, write_extension
+
+        if self.spotify_link is None:
+            return "The Spotify link is off in this build."
+        try:
+            write_extension(self.spotify_link.token, self.spotify_link.port)
+            enable_in_spotify()
+        except SpicetifyError as e:
+            log.warning("spotify extension install failed", extra={"error": e.message})
+            return f"Couldn't install it: {e.message}"
+        except Exception:  # noqa: BLE001
+            log.warning("spotify extension install failed", exc_info=True)
+            return "Couldn't install it. See the log."
+        log.info("spotify extension installed")
+        return "Installed. Spotify restarted with JammyVoice in it."
 
     def _save(self, section: str, values: dict) -> None:
         if self.root is None:

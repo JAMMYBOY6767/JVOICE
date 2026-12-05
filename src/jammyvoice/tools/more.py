@@ -1,5 +1,6 @@
 """Second batch of tools: paste, documents, notes, the page you're on, Wikipedia and the
-dictionary, looking at the screen, moving windows, Spotify.
+dictionary, looking at the screen, moving windows, Spotify (through the Spicetify extension, your
+account, or just its search).
 
 Everything here keeps the rules of the first batch: files only inside the allowed folders
 and never overwritten, outside text marked untrusted, keys never sent to a terminal.
@@ -16,6 +17,7 @@ from jammyvoice.tools import args as A
 from jammyvoice.tools import web
 from jammyvoice.tools.paths import PathDenied, find_files, is_runnable, new_path, resolve_under_roots
 from jammyvoice.tools.registry import Registry, Tool, ToolResult
+from jammyvoice.tools.spicetify import SpicetifyError
 from jammyvoice.tools.spotify import SpotifyError, search_uri
 from jammyvoice.tools.textfiles import APPEND_EXT, READ_EXT, FileError, append_line, read_text
 
@@ -62,7 +64,8 @@ def locate(name: str, roots: list[Path], exts: frozenset[str]) -> list[Path]:
     return exact + [h for h in hits if h not in exact]
 
 
-def register_more(reg: Registry, c: Ctx, *, vision=None, spotify=None) -> None:
+def register_more(reg: Registry, c: Ctx, *, vision=None, spotify=None, link=None,
+                  get_control: Callable[[], str] = lambda: "spicetify") -> None:
     a, run, platform = c.a, c.run, c.platform
 
     def blocking(fn, *args):
@@ -207,17 +210,83 @@ def register_more(reg: Registry, c: Ctx, *, vision=None, spotify=None) -> None:
         return ToolResult(True, {"window": title[:80]}, _WINDOW_SAID[x.action].format(t=name) + f", {a}.")
 
     # ---------- Spotify ----------
+    needs_ext = f"That needs the JammyVoice extension in Spotify. Turn on Spotify control in Settings, {a}."
+
+    async def linked(start: bool) -> bool:
+        """Is the extension in Spotify talking to us? With start, open Spotify and wait for it."""
+        if link is None or get_control() != "spicetify":
+            return False
+        if not link.connected and start and link.installed():
+            await run(platform.launch, "spotify:")
+            await link.wait_connected(15)
+        return link.connected
+
+    def _short(s) -> str:
+        return str(s or "")[:100]
+
     async def spotify_play(x: A.SpotifyPlay) -> ToolResult:
-        if spotify is None or not spotify.connected:
-            await run(platform.launch, search_uri(x.query))
-            return ToolResult(True, {"opened": "search"},
-                              f"I've opened Spotify search for {x.query}, {a}. Connect Spotify in Settings "
-                              "and I can press play myself.")
+        if await linked(start=True):
+            try:
+                got = await link.call("play", timeout=10, query=x.query, kind=x.kind)
+                return ToolResult(True, {"playing": _short(got.get("label"))}, f"Playing {_short(got.get('label'))}, {a}.")
+            except SpicetifyError as e:
+                if "found nothing" in e.message:
+                    return ToolResult(False, {"error": e.message}, f"Spotify found nothing for {x.query}, {a}.")
+                # anything else: try the other ways below
+        if get_control() != "search" and spotify is not None and spotify.connected:
+            try:
+                label = await blocking(spotify.play, x.query, x.kind, lambda: platform.launch("spotify:"))
+            except SpotifyError as e:
+                return ToolResult(False, {"error": e.message}, f"{e.message}, {a}.")
+            return ToolResult(True, {"playing": label}, f"Playing {label}, {a}.")
+        await run(platform.launch, search_uri(x.query))
+        return ToolResult(True, {"opened": "search"},
+                          f"I've opened Spotify search for {x.query}, {a}. Turn on Spotify control in Settings "
+                          "and I can press play myself.")
+
+    async def ext(cmd: str, **kw) -> tuple[dict | None, ToolResult | None]:
+        if not await linked(start=False):
+            if link is not None and get_control() == "spicetify" and link.installed():
+                return None, ToolResult(False, {}, f"Spotify isn't open, {a}.")
+            return None, ToolResult(False, {}, needs_ext)
         try:
-            label = await blocking(spotify.play, x.query, x.kind, lambda: platform.launch("spotify:"))
-        except SpotifyError as e:
-            return ToolResult(False, {"error": e.message}, f"{e.message}, {a}.")
-        return ToolResult(True, {"playing": label}, f"Playing {label}, {a}.")
+            return await link.call(cmd, **kw), None
+        except SpicetifyError as e:
+            return None, ToolResult(False, {"error": e.message}, f"Spotify said: {e.message}, {a}.")
+
+    async def now_playing(_: A.NoArgs) -> ToolResult:
+        got, problem = await ext("now_playing")
+        if problem:
+            return problem
+        if not got.get("title"):
+            return ToolResult(True, {"playing": False}, f"Nothing's playing, {a}.")
+        title, artist = _short(got["title"]), _short(got.get("artist"))
+        song = f"{title} by {artist}" if artist else title
+        verb = "This is" if got.get("playing") else "Paused on"
+        data = {"title": title, "artist": artist, "album": _short(got.get("album")), "liked": bool(got.get("liked")),
+                "playing": bool(got.get("playing"))}
+        return ToolResult(True, data, f"{verb} {song}, {a}.")
+
+    async def like(x: A.SpotifyLike) -> ToolResult:
+        _, problem = await ext("like", on=x.on)
+        if problem:
+            return problem
+        return ToolResult(True, {"liked": x.on}, f"Added to your Liked Songs, {a}." if x.on
+                          else f"Removed it from your Liked Songs, {a}.")
+
+    async def queue(x: A.SpotifyQueue) -> ToolResult:
+        got, problem = await ext("queue", query=x.query)
+        if problem:
+            return problem
+        return ToolResult(True, {"queued": _short(got.get("label"))}, f"Queued {_short(got.get('label'))}, {a}.")
+
+    async def shuffle(x: A.SpotifyShuffle) -> ToolResult:
+        args = {} if x.on is None else {"on": x.on}
+        got, problem = await ext("shuffle", **args)
+        if problem:
+            return problem
+        on = bool(got.get("on"))
+        return ToolResult(True, {"shuffle": on}, f"Shuffle's {'on' if on else 'off'}, {a}.")
 
     for tool in [
         Tool("paste", "Paste the clipboard into the window the user is using (Ctrl+V).", A.NoArgs, paste),
@@ -236,7 +305,13 @@ def register_more(reg: Registry, c: Ctx, *, vision=None, spotify=None) -> None:
              "chart, what's open).", A.LookAtScreen, look_at_screen, untrusted_output=True),
         Tool("window", "Arrange windows: left/right/top/bottom half, maximize, minimize, restore, move to the "
              "other screen, or minimize_all. No app = the window the user is using.", A.WindowAction, window),
-        Tool("spotify_play", "Play a song, album, artist or playlist on Spotify by name.", A.SpotifyPlay,
-             spotify_play),
+        Tool("spotify_play", "Play a song, album, artist or playlist on Spotify by name ('liked songs' plays "
+             "the user's likes).", A.SpotifyPlay, spotify_play, untrusted_output=True),
+        Tool("spotify_now_playing", "What song is playing on Spotify.", A.NoArgs, now_playing,
+             untrusted_output=True),
+        Tool("spotify_like", "Like (or unlike) the song playing on Spotify.", A.SpotifyLike, like),
+        Tool("spotify_queue", "Add a song to the Spotify queue by name.", A.SpotifyQueue, queue,
+             untrusted_output=True),
+        Tool("spotify_shuffle", "Turn Spotify shuffle on or off.", A.SpotifyShuffle, shuffle),
     ]:
         reg.register(tool)

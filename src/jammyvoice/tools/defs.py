@@ -119,7 +119,8 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
                  scheduler: Scheduler | None = None, power: PowerControl | None = None,
                  on_power: Callable[[str], None] | None = None, app_index: AppIndex | None = None,
                  fetch: Callable[[str], tuple[str, str, bytes]] | None = None,
-                 get_home: Callable[[], str | None] | None = None, vision=None, spotify=None) -> None:
+                 get_home: Callable[[], str | None] | None = None, vision=None, spotify=None,
+                 link=None, get_control: Callable[[], str] | None = None) -> None:
     a = cfg.brain.address
     run = run or PlatformThread()
     apps = {k.lower(): v for k, v in cfg.apps.items()}
@@ -493,4 +494,5 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
         reg.register(tool)
 
     register_more(reg, Ctx(a=a, run=run, platform=platform, roots=roots, default_dir=default_dir, get=get,
-                           find_app=find_app, read_page=read_page), vision=vision, spotify=spotify)
+                           find_app=find_app, read_page=read_page), vision=vision, spotify=spotify, link=link,
+                  get_control=get_control or (lambda: cfg.spotify.control))

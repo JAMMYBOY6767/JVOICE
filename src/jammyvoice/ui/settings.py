@@ -133,6 +133,7 @@ def _pick(combo: QComboBox, names: list[str], current: str | None) -> None:
 
 class SettingsWindow(QWidget):
     _spotify_done = Signal(object)  # from the sign-in thread: None = connected, str = what went wrong
+    _install_done = Signal(str)  # from the install thread: what to show
 
     def __init__(self, *, inputs: list[str], outputs: list[str], current_input: str | None,
                  current_output: str | None, on_devices: Callable[[str | None, str | None], str | None],
@@ -142,7 +143,10 @@ class SettingsWindow(QWidget):
                  speed: float = 1.0, on_speed: Callable[[float], None] | None = None,
                  speak: bool = True, on_speak: Callable[[bool], None] | None = None,
                  spotify_id: str | None = None, spotify_connected: bool = False,
-                 on_spotify: Callable[[str, Callable[[str | None], None]], None] | None = None):
+                 on_spotify: Callable[[str, Callable[[str | None], None]], None] | None = None,
+                 spotify_control: str = "spicetify", on_spotify_control: Callable[[str], None] | None = None,
+                 ext_installed: bool = False, ext_connected: bool = False,
+                 on_install: Callable[[Callable[[str], None]], None] | None = None):
         super().__init__(None, Qt.WindowType.Window)
         self.setObjectName("settings")
         self.setWindowTitle("JammyVoice settings")
@@ -247,7 +251,7 @@ class SettingsWindow(QWidget):
         self.spotify_btn = QPushButton("Reconnect" if spotify_connected else "Connect")
         self.spotify_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.spotify_hint = QLabel("Connected. Say \u201cplay\u201d and a song name." if spotify_connected else
-                                   "Without it, \u201cplay \u2026\u201d opens Spotify\u2019s search.")
+                                   "Sign in once. Playing needs Spotify Premium.")
         self.spotify_hint.setProperty("role", "hint")
         self.spotify_hint.setWordWrap(True)
 
@@ -278,6 +282,58 @@ class SettingsWindow(QWidget):
         self.spotify_btn.clicked.connect(spotify_connect)
         if on_spotify is None:
             self.spotify_btn.setEnabled(False)
+
+        # how Spotify is controlled: the extension inside the app, the account, or just search
+        self.spotify_mode = QComboBox()
+        self.spotify_mode.setAccessibleName("Spotify control")
+        self.spotify_mode.setMinimumHeight(34)
+        for text, value in (("Inside the Spotify app", "spicetify"), ("With your account", "web"),
+                            ("Open search only", "search")):
+            self.spotify_mode.addItem(text, value)
+        self.spotify_mode.setCurrentIndex(max(0, self.spotify_mode.findData(spotify_control)))
+        self.install_btn = QPushButton("Reinstall in Spotify" if ext_installed else "Install in Spotify")
+        self.install_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.install_hint = QLabel(self._ext_text(ext_installed, ext_connected))
+        self.install_hint.setProperty("role", "hint")
+        self.install_hint.setWordWrap(True)
+        self.search_hint = QLabel("“Play …” opens Spotify’s search. You press play.")
+        self.search_hint.setProperty("role", "hint")
+
+        def show_mode() -> None:
+            mode = self.spotify_mode.currentData()
+            for w, on in ((self.install_btn, mode == "spicetify"), (self.install_hint, mode == "spicetify"),
+                          (self.spotify_id, mode == "web"), (self.spotify_btn, mode == "web"),
+                          (self.spotify_hint, mode == "web"), (self.search_hint, mode == "search")):
+                w.setVisible(on)
+
+        def mode_changed() -> None:
+            show_mode()
+            if on_spotify_control is not None:
+                on_spotify_control(self.spotify_mode.currentData())
+                self._say("Saved.")
+
+        self.spotify_mode.currentIndexChanged.connect(mode_changed)
+
+        def install_result(text: str) -> None:
+            self.install_btn.setEnabled(True)
+            failed = text.startswith("Couldn")
+            if not failed:
+                self.install_btn.setText("Reinstall in Spotify")
+                self.install_hint.setText(self._ext_text(True, False))
+            self._say(text, error=failed)
+
+        self._install_done.connect(install_result)
+
+        def install() -> None:
+            if on_install is None:
+                return
+            self.install_btn.setEnabled(False)
+            self._say("Installing. Spotify will close and open again…")
+            on_install(self._install_done.emit)
+
+        self.install_btn.clicked.connect(install)
+        if on_install is None:
+            self.install_btn.setEnabled(False)
 
         self.startup = QCheckBox("Start with Windows")
         if startup_on is None:
@@ -351,12 +407,19 @@ class SettingsWindow(QWidget):
         lay.addSpacing(8)
         lay.addWidget(self.home)
         lay.addSpacing(16)
-        lay.addWidget(label("Spotify"))
+        spotify_head = QHBoxLayout()
+        spotify_head.addWidget(label("Spotify"))
+        spotify_head.addStretch(1)
+        spotify_head.addWidget(self.spotify_mode)
+        lay.addLayout(spotify_head)
         lay.addSpacing(8)
         spotify_row = QHBoxLayout()
         spotify_row.setSpacing(10)
         spotify_row.addWidget(self.spotify_id, 1)
         spotify_row.addWidget(self.spotify_btn)
+        spotify_row.addWidget(self.install_btn)
+        spotify_row.addWidget(self.install_hint, 1)
+        spotify_row.addWidget(self.search_hint, 1)
         lay.addLayout(spotify_row)
         lay.addSpacing(6)
         lay.addWidget(self.spotify_hint)
@@ -373,6 +436,7 @@ class SettingsWindow(QWidget):
         foot.addWidget(done)
         lay.addLayout(foot)
 
+        show_mode()
         title.setFont(QFont("Bahnschrift", 18, QFont.Weight.DemiBold))
         self._timer = QTimer(self)
         self._timer.timeout.connect(lambda: self.meter.set_level(self._level()))
@@ -387,6 +451,14 @@ class SettingsWindow(QWidget):
     def hideEvent(self, event) -> None:  # noqa: N802
         self._timer.stop()
         super().hideEvent(event)
+
+    @staticmethod
+    def _ext_text(installed: bool, connected: bool) -> str:
+        if connected:
+            return "Connected. Say “play” and a song name."
+        if installed:
+            return "Installed. It connects while Spotify is open."
+        return "Needs Spicetify. Spotify restarts once."
 
     @staticmethod
     def _speed_text(speed: float) -> str:

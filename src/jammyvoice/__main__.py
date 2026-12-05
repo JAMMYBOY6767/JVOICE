@@ -191,6 +191,7 @@ def _main_overlay() -> int:
     from jammyvoice.audio.capture import list_devices
     from jammyvoice.config.edit import set_audio, set_values
     from jammyvoice.core.states import Trigger
+    from jammyvoice.tools.spicetify import is_installed as spicetify_installed
     from jammyvoice.ui import focus, shortcuts
     from jammyvoice.ui.bridge import Bridge
     from jammyvoice.ui.icon import dial_icon
@@ -338,6 +339,19 @@ def _main_overlay() -> int:
 
         threading.Thread(target=go, name="jv-spotify-login", daemon=True).start()
 
+    def set_spotify_control(mode: str) -> None:
+        if core.asst is not None:
+            core.call(core.asst.set_spotify_control, mode)
+
+    def install_in_spotify(done) -> None:
+        """Write the extension and run Spicetify (restarts Spotify). On a thread: it takes a while."""
+        a = core.asst
+        if a is None:
+            done("Couldn't install it: I'm still starting up")
+            return
+        threading.Thread(target=lambda: done(a.install_spotify_extension()), name="jv-spicetify",
+                         daemon=True).start()
+
     def set_home(town: str | None) -> str | None:
         if core.asst is not None:
             core.call(core.asst.set_home, town)
@@ -390,6 +404,11 @@ def _main_overlay() -> int:
             spotify_id=(a.spotify.client_id if a is not None and a.spotify else cfg.spotify.client_id),
             spotify_connected=bool(a is not None and a.spotify and a.spotify.connected),
             on_spotify=connect_spotify,
+            spotify_control=a.spotify_control if a is not None else cfg.spotify.control,
+            on_spotify_control=set_spotify_control,
+            ext_installed=spicetify_installed(),
+            ext_connected=bool(a is not None and a.spotify_link and a.spotify_link.connected),
+            on_install=install_in_spotify,
         )
         settings_win.show()
         settings_win.raise_()

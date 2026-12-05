@@ -133,6 +133,10 @@ class ApiConfig(_S):
 
 class SpotifyConfig(_S):
     client_id: str | None = None  # from developer.spotify.com; not a secret (PKCE)
+    # spicetify: the JammyVoice extension inside the Spotify app; web: your Spotify account
+    # (needs Premium); search: only open Spotify's search
+    control: Literal["spicetify", "web", "search"] = "spicetify"
+    link_port: int = Field(8766, ge=1024, le=65535)  # 127.0.0.1 only
 
 
 class RoutineStep(_S):

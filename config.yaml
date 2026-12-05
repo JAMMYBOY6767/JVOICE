@@ -119,6 +119,10 @@ safety:
     look_at_screen: SAFE     # the screenshot goes to NVIDIA only when you ask; never saved
     window: SAFE
     spotify_play: SAFE
+    spotify_now_playing: SAFE
+    spotify_like: SAFE
+    spotify_queue: SAFE
+    spotify_shuffle: SAFE
     voice_speed: SAFE
     find_files: SAFE
     open_file: SAFE
@@ -146,6 +150,8 @@ safety:
 
 spotify:
   client_id: null           # set it in Settings > Spotify
+  control: spicetify        # spicetify (extension inside Spotify), web (your account, Premium), search
+  link_port: 8766           # the extension connects here, 127.0.0.1 only (key in data/)
 
 # Say a phrase, get every step. Steps are tools (same safety rules) or lines to say.
 routines:

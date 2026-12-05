@@ -2,7 +2,9 @@
 # Secrets (API key, API token) live in .env, never here.
 
 audio:
-  input_device: null        # null = system default (your headset). Name part, e.g. "Realtek"
+  input_device: "Microphone Array"  # your real laptop mic. Windows' default is Voicemod's
+                                    # virtual mic, which is silent when Voicemod is off.
+                                    # null = Windows default. Any part of the name works.
   output_device: null
   sample_rate: 16000
 

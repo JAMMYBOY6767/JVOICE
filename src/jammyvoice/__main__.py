@@ -28,6 +28,11 @@ async def _console(bus: EventBus) -> None:
             print(f"  (on screen)\n{ev.data['text']}", flush=True)
         elif ev.type == "turn_done":
             print(f"  latency ms: {ev.data['latency_ms']}", flush=True)
+        elif ev.type == "mic_open":
+            print(f"  mic: {ev.data['name']}", flush=True)
+            if ev.data["virtual"]:
+                print("  ! that's a virtual mic (an app like Voicemod). If that app is off it sends"
+                      " silence. Set audio.input_device in config.yaml, e.g. \"Microphone Array\".", flush=True)
         elif ev.type in ("mic_lost", "mic_restored"):
             print(f"  ! {ev.type}", flush=True)
 

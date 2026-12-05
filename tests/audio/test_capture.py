@@ -78,7 +78,7 @@ async def test_mic_reconnect_policy():
     first = await asyncio.wait_for(anext(frames), 1)
     assert first.dtype == np.int16 and first.shape == (512,)
     assert sleeps == [2.0, 2.0]
-    types = [events.get_nowait().type for _ in range(events.qsize())]
+    types = [t for _ in range(events.qsize()) if (t := events.get_nowait().type) != "mic_open"]
     assert types == ["mic_lost", "mic_restored"]  # lost announced once, not per retry
     mic.close()
 
@@ -101,7 +101,7 @@ async def test_mic_reconnects_after_mid_stream_unplug():
     got = [await asyncio.wait_for(anext(frames), 2) for _ in range(5)]
     assert len(got) == 5
     assert len(opened) == 2
-    types = [events.get_nowait().type for _ in range(events.qsize())]
+    types = [t for _ in range(events.qsize()) if (t := events.get_nowait().type) != "mic_open"]
     assert types == ["mic_lost", "mic_restored"]
     mic.close()
 
@@ -114,3 +114,13 @@ async def test_level_tracks_last_frame():
     await anext(mic.frames())
     assert 0 < mic.level() <= 1.0
     mic.close()
+
+
+def test_virtual_mics_are_flagged():
+    from jammyvoice.audio.capture import is_virtual
+
+    assert is_virtual("Microphone (Voicemod)")
+    assert is_virtual("CABLE Output (VB-Audio Virtual Cable)")
+    assert is_virtual("Camo")
+    assert not is_virtual("Microphone Array (Realtek High Definition Audio)")
+    assert not is_virtual("Headset Microphone (Jabra)")

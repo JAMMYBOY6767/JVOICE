@@ -24,6 +24,22 @@ def next_retry_delay(attempt: int) -> float:
     return RETRY_SECONDS
 
 
+# Apps that pose as a mic. When they're off they still exist and send silence.
+_VIRTUAL_HINTS = ("voicemod", "vb-audio", "cable output", "camo", "virtual", "stereo mix", "nvidia broadcast")
+
+
+def is_virtual(name: str) -> bool:
+    n = name.lower()
+    return any(h in n for h in _VIRTUAL_HINTS)
+
+
+def device_name(index: int | None, kind: Literal["input", "output"]) -> str:
+    try:
+        return str(sd.query_devices(index, kind)["name"]) if index is not None else str(sd.query_devices(kind=kind)["name"])
+    except Exception:  # name is only for display; never block opening the mic
+        return "unknown"
+
+
 def find_device(
     name: str | None, kind: Literal["input", "output"], devices: Sequence[dict[str, Any]] | None = None
 ) -> int | None:
@@ -97,6 +113,9 @@ class MicStream:
                 await self._sleep(next_retry_delay(attempt))
                 attempt += 1
                 continue
+            name = device_name(index, "input")
+            log.info("mic open", extra={"device": name, "virtual": is_virtual(name)})
+            self._emit("mic_open", name=name, virtual=is_virtual(name))
             if lost:
                 log.info("mic restored")
                 self._emit("mic_restored")

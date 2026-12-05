@@ -134,6 +134,7 @@ def _pick(combo: QComboBox, names: list[str], current: str | None) -> None:
 class SettingsWindow(QWidget):
     _spotify_done = Signal(object)  # from the sign-in thread: None = connected, str = what went wrong
     _install_done = Signal(str)  # from the install thread: what to show
+    _hearing_done = Signal(object)  # from the model-loading thread: None = ready, str = what went wrong
 
     def __init__(self, *, inputs: list[str], outputs: list[str], current_input: str | None,
                  current_output: str | None, on_devices: Callable[[str | None, str | None], str | None],
@@ -147,7 +148,9 @@ class SettingsWindow(QWidget):
                  spotify_control: str = "spicetify", on_spotify_control: Callable[[str], None] | None = None,
                  ext_installed: bool = False, ext_connected: bool = False,
                  on_install: Callable[[Callable[[str], None]], None] | None = None,
-                 memory_count: int | None = None, on_forget_all: Callable[[], None] | None = None):
+                 memory_count: int | None = None, on_forget_all: Callable[[], None] | None = None,
+                 hearing: str = "balanced",
+                 on_hearing: Callable[[str, Callable[[str | None], None]], None] | None = None):
         super().__init__(None, Qt.WindowType.Window)
         self.setObjectName("settings")
         self.setWindowTitle("JammyVoice settings")
@@ -169,6 +172,44 @@ class SettingsWindow(QWidget):
         for c in (self.mic, self.speaker):
             c.setMinimumHeight(38)
             c.currentIndexChanged.connect(self._devices_changed)
+
+        # how hard Jarvis listens: speed against accuracy (times measured on this laptop)
+        self.hearing = QComboBox()
+        self.hearing.setAccessibleName("Hearing")
+        self.hearing.setMinimumHeight(34)
+        for text, value in (("Fastest", "fast"), ("Balanced", "balanced"), ("Most accurate", "accurate")):
+            self.hearing.addItem(text, value)
+        if self.hearing.findData(hearing) < 0:
+            self.hearing.addItem("Custom (config file)", hearing)
+        self.hearing.setCurrentIndex(self.hearing.findData(hearing))
+        self._hearing_was = self.hearing.currentIndex()
+        self.hearing.setToolTip("Fastest: about a quarter second, mishears names more.\n"
+                                "Balanced: under a second, knows your app names.\n"
+                                "Most accurate: about two seconds, best with names and accents.")
+
+        def hearing_changed() -> None:
+            mode = self.hearing.currentData()
+            if on_hearing is None or mode not in ("fast", "balanced", "accurate"):
+                return
+            self.hearing.setEnabled(False)
+            self._say("Loading the new hearing… a few seconds.")
+            on_hearing(mode, self._hearing_done.emit)
+
+        def hearing_result(err) -> None:
+            self.hearing.setEnabled(True)
+            if err:
+                self.hearing.blockSignals(True)
+                self.hearing.setCurrentIndex(self._hearing_was)
+                self.hearing.blockSignals(False)
+                self._say(f"Hearing wasn't changed: {err}.", error=True)
+            else:
+                self._hearing_was = self.hearing.currentIndex()
+                self._say("Saved. Try saying something with a name in it.")
+
+        self.hearing.currentIndexChanged.connect(hearing_changed)
+        self._hearing_done.connect(hearing_result)
+        if on_hearing is None:
+            self.hearing.setEnabled(False)
 
         self.meter = TickMeter()
         mic_hint = QLabel("Say something. The ticks should move.")
@@ -408,7 +449,15 @@ class SettingsWindow(QWidget):
         lay.setSpacing(0)
         lay.addWidget(title)
         lay.addSpacing(14)
-        lay.addWidget(label("Microphone"))
+        mic_head = QHBoxLayout()
+        mic_head.addWidget(label("Microphone"))
+        mic_head.addStretch(1)
+        hear = QLabel("Hearing")
+        hear.setProperty("role", "hint")
+        mic_head.addWidget(hear)
+        mic_head.addSpacing(8)
+        mic_head.addWidget(self.hearing)
+        lay.addLayout(mic_head)
         lay.addSpacing(8)
         lay.addWidget(self.mic)
         lay.addSpacing(12)

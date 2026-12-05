@@ -191,6 +191,7 @@ def _main_overlay() -> int:
     from jammyvoice.audio.capture import list_devices
     from jammyvoice.config.edit import set_audio, set_values
     from jammyvoice.core.states import Trigger
+    from jammyvoice.stt.factory import hearing_of
     from jammyvoice.tools.spicetify import is_installed as spicetify_installed
     from jammyvoice.ui import focus, shortcuts
     from jammyvoice.ui.bridge import Bridge
@@ -352,6 +353,14 @@ def _main_overlay() -> int:
         threading.Thread(target=lambda: done(a.install_spotify_extension()), name="jv-spicetify",
                          daemon=True).start()
 
+    def set_hearing(mode: str, done) -> None:
+        """Load the other speech model on a thread (it takes a few seconds), then swap it in."""
+        a = core.asst
+        if a is None:
+            done("I'm still starting up")
+            return
+        threading.Thread(target=lambda: done(a.set_hearing(mode)), name="jv-hearing", daemon=True).start()
+
     def set_home(town: str | None) -> str | None:
         if core.asst is not None:
             core.call(core.asst.set_home, town)
@@ -411,6 +420,8 @@ def _main_overlay() -> int:
             on_install=install_in_spotify,
             memory_count=len(a.long_memory) if a is not None and a.long_memory is not None else None,
             on_forget_all=lambda: core.asst is not None and core.call(core.asst.forget_everything),
+            hearing=hearing_of(a.stt_cfg if a is not None else cfg.stt),
+            on_hearing=set_hearing,
         )
         settings_win.show()
         settings_win.raise_()

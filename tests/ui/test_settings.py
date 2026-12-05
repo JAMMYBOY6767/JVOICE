@@ -133,3 +133,16 @@ def test_forget_everything_needs_two_clicks(app):
     assert cleared == [] and "Click again" in w.forget_btn.text()
     w.forget_btn.click()
     assert cleared == [1] and w.forget_btn.text() == "Memory is empty" and "Forgotten" in w.status.text()
+
+
+def test_hearing_choice_loads_then_confirms_or_reverts(app):
+    asked = []
+    w, _ = make(app, hearing="balanced", on_hearing=lambda mode, done: asked.append((mode, done)))
+    assert w.hearing.currentData() == "balanced"
+    w.hearing.setCurrentIndex(w.hearing.findData("accurate"))
+    assert asked[0][0] == "accurate" and not w.hearing.isEnabled()
+    asked[0][1]("couldn't load that speech model")
+    from PySide6.QtCore import QCoreApplication
+
+    QCoreApplication.processEvents()
+    assert w.hearing.isEnabled() and w.hearing.currentData() == "balanced" and "wasn't changed" in w.status.text()

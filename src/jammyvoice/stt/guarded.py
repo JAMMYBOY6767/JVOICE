@@ -27,14 +27,39 @@ def looks_hallucinated(text: str) -> bool:
     return top / len(w) >= 0.5
 
 
+def level(clip: np.ndarray) -> int:
+    """How loud the speech was (95th percentile of 20 ms RMS): logged, never the audio."""
+    if clip.size < 320:
+        return 0
+    n = clip.size // 320
+    f = clip[: n * 320].astype(np.float32).reshape(n, 320)
+    return int(np.percentile(np.sqrt((f**2).mean(axis=1)), 95))
+
+
+def louder(clip: np.ndarray, target: float = 6000.0, max_gain: float = 8.0) -> np.ndarray:
+    """Quiet speech (far from the mic, soft voice) is raised to a normal level before STT."""
+    lvl = level(clip)
+    if lvl <= 0 or lvl >= target / 1.5:
+        return clip
+    gain = min(max_gain, target / lvl)
+    return np.clip(clip.astype(np.float32) * gain, -32768, 32767).astype(np.int16)
+
+
 class GuardedSTT:
     def __init__(self, primary: STT, fallback: STT | None, min_speech_s: float = 0.3):
         self.primary, self.fallback, self.min_speech_s = primary, fallback, min_speech_s
         self.name = primary.name + (f"+{fallback.name}" if fallback else "")
         self.last_engine = ""
+        self.last_level = 0
         # the kill listener and a turn may transcribe at once; engines aren't promised
         # to be thread-safe, and a 0.2 s wait is harmless
         self._lock = threading.Lock()
+
+    def set_vocabulary(self, words) -> None:
+        """() -> names. Given to every Whisper engine here as a spelling hint."""
+        for e in (self.primary, self.fallback):
+            if e is not None and hasattr(e, "vocabulary"):
+                e.vocabulary = words
 
     def warmup(self) -> None:
         self.primary.warmup()
@@ -47,6 +72,7 @@ class GuardedSTT:
         clip = trim_silence(audio)
         if not clip.size:
             return ""
+        clip = louder(clip)
         with self._lock:
             text = self.primary.transcribe(clip)
         return "" if looks_hallucinated(text) else text
@@ -58,8 +84,10 @@ class GuardedSTT:
     def _transcribe(self, audio: np.ndarray) -> str:
         clip = trim_silence(audio)
         self.last_engine = ""
+        self.last_level = level(clip)
         if clip.size == 0:
             return ""
+        clip = louder(clip)
         text = self.primary.transcribe(clip)
         self.last_engine = self.primary.name
         if looks_hallucinated(text):

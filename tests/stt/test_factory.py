@@ -57,3 +57,12 @@ def test_moonshine_token_budget_scales_with_audio():
 
     assert token_budget(16000) < token_budget(16000 * 5) <= 192
     assert token_budget(16000) >= 10  # a 1 s clip still fits a short sentence
+
+
+def test_hearing_presets_round_trip():
+    from jammyvoice.config.schema import SttConfig
+    from jammyvoice.stt.factory import HEARING, hearing_of
+
+    for name, v in HEARING.items():
+        assert hearing_of(SttConfig(**v)) == name
+    assert hearing_of(SttConfig(engine="whisper", size="small.en")) == "custom"

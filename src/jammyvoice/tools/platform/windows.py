@@ -153,8 +153,26 @@ class WindowsPlatform:
 
         from jammyvoice.tools.apps import App
 
+        from jammyvoice.tools.apps import desktop_apps, key
+
         items = win32com.client.Dispatch("Shell.Application").NameSpace("shell:AppsFolder").Items()
-        return [App(str(i.Name), str(i.Path)) for i in items if i.Name and i.Path]
+        apps = [App(str(i.Name), str(i.Path)) for i in items if i.Name and i.Path]
+        # plus launchers that only live on the Desktop (OderSo Launcher.exe in Desktop\APPS)
+        shell = win32com.client.Dispatch("WScript.Shell")
+
+        def target(lnk: str) -> str | None:
+            try:
+                return str(shell.CreateShortcut(lnk).TargetPath) or None
+            except Exception:  # noqa: BLE001 -- a broken shortcut is skipped
+                return None
+
+        have = {key(a.name) for a in apps}
+        desktops = [Path(os.environ.get("USERPROFILE", "")) / "Desktop", Path(os.environ.get("PUBLIC", "")) / "Desktop"]
+        try:
+            extra = desktop_apps(desktops, target)
+        except OSError:
+            extra = []
+        return apps + [a for a in extra if key(a.name) not in have]
 
     # ---------- phase 5 ----------
     @staticmethod

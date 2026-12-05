@@ -37,3 +37,23 @@ def test_uninstallers_never_listed():
 
 def test_contains_for_fast_path():
     assert "minecraft" in IDX and "cats" not in IDX
+
+
+def test_desktop_launchers_are_found_but_scripts_never(tmp_path):
+    from jammyvoice.tools.apps import AppIndex, desktop_apps
+
+    desk = tmp_path / "Desktop"
+    (desk / "APPS").mkdir(parents=True)
+    (desk / "APPS" / "OderSo Launcher.exe").write_bytes(b"MZ")
+    (desk / "APPS" / "DO NOT TOUCH.bat").write_text("x")
+    (desk / "Steam (2).lnk").write_bytes(b"L")
+    (desk / "Evil.lnk").write_bytes(b"L")
+    (desk / "Folder.lnk").write_bytes(b"L")
+    targets = {"Steam (2).lnk": r"C:\Steam\steam.exe", "Evil.lnk": r"C:\x\run.ps1", "Folder.lnk": str(tmp_path)}
+    apps = desktop_apps([desk], lambda p: targets[p.rsplit("\\", 1)[-1].rsplit("/", 1)[-1]])
+    by = {a.name: a for a in apps}
+    assert set(by) == {"OderSo Launcher", "Steam"}
+    assert by["Steam"].exe == r"C:\Steam\steam.exe" and by["OderSo Launcher"].path.endswith("OderSo Launcher.exe")
+    idx = AppIndex(apps)
+    assert idx.resolve("oderso").name == "OderSo Launcher" and idx.resolve("oderso.exe").name == "OderSo Launcher"
+    assert idx.resolve("do not touch") is None

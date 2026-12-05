@@ -1,3 +1,4 @@
+import json
 """Assistant wiring with fake engines: frames in, triggers and speech out.
 
 Fakes stand in only for hardware and network (mic, speaker, STT, TTS, LLM). The
@@ -770,3 +771,70 @@ async def test_voice_speed_tool_and_setting():
     await until(lambda: a.state is S.IDLE)
     assert a.speed == 1.15 and a.tts.speeds == [1.15]
     assert a.set_speed(9) == 2.0 and a.set_speed(0.1) == 0.5
+
+
+class NoticingClient(FakeClient):
+    """The answer, plus the separate 'anything worth remembering?' check."""
+
+    def __init__(self, fact):
+        super().__init__(reply="Nice to meet you, sir.")
+        self.fact = fact
+
+    async def stream_chat(self, model, messages, extra_body=None, **kw):
+        from jammyvoice.core.orchestrator import NOTICE_PROMPT
+
+        if messages[0]["content"] == NOTICE_PROMPT:
+            yield TextDelta(json.dumps({"fact": self.fact}))
+            return
+        async for d in super().stream_chat(model, messages, extra_body, **kw):
+            yield d
+
+
+async def _typed_turn(a, text):
+    q = a.bus.subscribe()
+    a.submit_text(text)
+    await until(lambda: a.state is S.IDLE)
+    evs = []
+    while not q.empty():
+        evs.append(q.get_nowait())
+    return [e.data["text"] for e in evs if e.type == "say"], [e.data["text"] for e in evs if e.type == "show"]
+
+
+async def test_mentioned_facts_are_remembered_and_said(tmp_path):
+    from jammyvoice.tools.longmemory import LongMemory
+
+    a = make(client=NoticingClient("Their name is James"))
+    a.long_memory = LongMemory(tmp_path / "memory.json")
+    said, shown = await _typed_turn(a, "my name is James")
+    assert [f.text for f in a.long_memory.facts] == ["Their name is James"]
+    assert said[-1] == "I'll remember that, sir." and "Remembered: Their name is James" in shown
+
+
+async def test_nothing_worth_keeping_is_not_claimed(tmp_path):
+    from jammyvoice.tools.longmemory import LongMemory
+
+    a = make(client=NoticingClient(None))
+    a.long_memory = LongMemory(tmp_path / "memory.json")
+    said, _ = await _typed_turn(a, "I'm a bit tired today")
+    assert len(a.long_memory) == 0 and not any("remember" in s for s in said)
+
+
+async def test_auto_remember_off_skips_the_check(tmp_path):
+    from jammyvoice.tools.longmemory import LongMemory
+
+    a = make(client=NoticingClient("Their name is James"), brain={"auto_remember": False})
+    a.long_memory = LongMemory(tmp_path / "memory.json")
+    await _typed_turn(a, "my name is James")
+    assert len(a.long_memory) == 0 and len(a.client.calls) == 1
+
+
+async def test_names_to_listen_for(tmp_path):
+    from jammyvoice.tools.apps import App
+    from jammyvoice.tools.longmemory import LongMemory
+
+    a = make()
+    a.app_index.set([App("OderSo Launcher", "x", path="p"), App("Notepad", "y")])
+    a.long_memory = LongMemory(tmp_path / "m.json")
+    a.long_memory.add("Their dog is called Biscuit")
+    v = a._vocabulary()
+    assert "OderSo" in v and "Biscuit" in v and "Claude" in v and "Their" not in v and len(v) <= 45

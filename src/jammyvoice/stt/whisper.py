@@ -1,5 +1,6 @@
 """faster-whisper fallback (CPU int8, greedy, English)."""
 
+import os
 import threading
 
 import numpy as np
@@ -13,6 +14,7 @@ class WhisperSTT:
         self.name = f"whisper/{size}"
         self._model = None
         self._lock = threading.Lock()
+        self.vocabulary = None  # () -> list of names to listen out for ("OderSo", "Claude")
 
     def _load(self):
         with self._lock:
@@ -20,7 +22,8 @@ class WhisperSTT:
                 from faster_whisper import WhisperModel
 
                 compute = "int8" if self.device == "cpu" else "float16"
-                self._model = WhisperModel(self.size, device=self.device, compute_type=compute)
+                self._model = WhisperModel(self.size, device=self.device, compute_type=compute,
+                                           cpu_threads=os.cpu_count() or 4)
         return self._model
 
     def warmup(self) -> None:
@@ -29,7 +32,11 @@ class WhisperSTT:
     def transcribe(self, audio: np.ndarray) -> str:
         if audio.size < MIN_SAMPLES:
             return ""
+        words = self.vocabulary() if self.vocabulary else []
+        # a hint, not a script: Whisper spells these names right when it hears them
+        prompt = ("Names: " + ", ".join(words) + ".") if words else None
         segs, _ = self._load().transcribe(
-            to_float(audio), beam_size=1, language="en", vad_filter=False, condition_on_previous_text=False
+            to_float(audio), beam_size=1, language="en", vad_filter=False, condition_on_previous_text=False,
+            initial_prompt=prompt, without_timestamps=True,
         )
         return " ".join(s.text.strip() for s in segs).strip()

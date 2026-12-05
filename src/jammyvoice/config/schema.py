@@ -34,6 +34,7 @@ class SttConfig(_S):
     engine: str = "moonshine"  # moonshine | whisper
     size: str = "base"
     fallback: str | None = "tiny.en"  # whisper size tried when the primary hears nothing; null = off
+    vocabulary: list[str] = []  # names to listen out for (whisper): your apps and memories are added too
 
 
 class TtsConfig(_S):
@@ -71,6 +72,7 @@ class BrainConfig(_S):
     ack_phrases: list[str] = ["Sir?", "Yes, sir?"]
     followup_seconds: float = 4.0
     vision_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"  # for "what's on my screen"
+    auto_remember: bool = True  # remember lasting facts you mention (and say so), not only when asked
 
 
 class HotkeyConfig(_S):

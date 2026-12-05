@@ -6,9 +6,11 @@ run. Spoken output is yielded sentence by sentence as the model streams it.
 """
 
 import asyncio
+import difflib
 import hashlib
 import json
 import logging
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -31,6 +33,8 @@ from jammyvoice.tools.commands import CommandAllowlist
 from jammyvoice.tools.registry import Registry, ToolArgError, ToolResult
 
 log = logging.getLogger(__name__)
+_APP_TOOLS = {"open_app", "close_app", "focus_app"}
+_APP_NOISE = {"the", "app", "up", "my", "a", "exe", "launcher", "application", "program", "for", "windows"}
 
 ERROR_LINES = {
     "network": "I can't reach my brain, {a}. Simple commands still work.",
@@ -287,6 +291,10 @@ class Agent:
         except ToolArgError as e:
             self._log_action(c.name, None, "rejected", e.message)
             return f"error: {e.message}", None
+        if c.name in _APP_TOOLS and not self._asked_for(args.alias):
+            self._log_action(c.name, args, "rejected", "not what the user asked for")
+            return (f"error: the user did not ask for {args.alias}. Never open or close a different app than the "
+                    "one they named; if you can't find theirs, say so."), None
         ctx = TurnContext(self._origin, self._tainted)
         decision = check(c.name, args, ctx, self.policy, self.allowlist, self.cfg.address)
         if isinstance(decision, Deny):
@@ -312,6 +320,15 @@ class Agent:
             self._tainted = True  # every later call this turn needs a confirm
             return wrap_untrusted(c.name, payload), res
         return payload, res
+
+    def _asked_for(self, alias: str) -> bool:
+        """Did the user name this app, in this request or the last few? ('oderso' must not become notepad.)"""
+        said = [self._text] + [m.get("content") or "" for m in self.memory.window()[-8:] if m.get("role") == "user"]
+        heard = set(re.findall(r"[a-z0-9]+", " ".join(said).lower()))
+        want = [w for w in re.findall(r"[a-z0-9]+", alias.lower()) if w not in _APP_NOISE]
+        if not want:
+            return True
+        return any(w in heard or difflib.get_close_matches(w, heard, n=1, cutoff=0.75) for w in want)
 
     def _log_action(self, tool: str, args: BaseModel | None, result: str, detail: str) -> None:
         log_action(self._tid, self._text, tool, args, result, detail, self._tainted, self._origin)

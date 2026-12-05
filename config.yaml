@@ -20,9 +20,10 @@ vad:
   speech_threshold: 0.5
 
 stt:
-  engine: moonshine         # moonshine | whisper
-  size: base                # moonshine: tiny|base ; whisper: tiny.en|base.en|small.en
-  fallback: tiny.en         # whisper size used only when moonshine hears nothing; null = off
+  engine: whisper           # moonshine | whisper  (Settings > Hearing picks these three lines)
+  size: tiny.en             # moonshine: tiny|base ; whisper: tiny.en|base.en|small.en
+  fallback: null            # whisper size used only when moonshine hears nothing; null = off
+  vocabulary: []            # extra names to listen out for, e.g. [OderSo, Hypixel]; apps and memories are added
 
 tts:
   engine: piper
@@ -56,6 +57,7 @@ brain:
   ack_phrases: ["Sir?", "Yes, sir?"]
   followup_seconds: 4.0
   vision_model: nvidia/nemotron-3.5-super-vl-120b-a12b   # "what's on my screen"
+  auto_remember: true       # remember lasting facts you mention (he says so); false = only when asked
 
 hotkeys:
   push_to_talk: right ctrl  # hold to talk

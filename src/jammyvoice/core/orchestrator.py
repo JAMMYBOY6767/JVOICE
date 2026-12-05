@@ -10,8 +10,10 @@ it can never clobber a barge-in that already moved us on.
 """
 
 import asyncio
+import json
 import logging
 import random
+import re
 import time
 import uuid
 from collections import deque
@@ -57,6 +59,20 @@ from jammyvoice.vad.silero import SileroVAD
 from jammyvoice.wake.oww import OwwWake
 
 log = logging.getLogger(__name__)
+# the user's words might hold something about them worth keeping ("my dog Biscuit...", "I play...")
+FACT_CUE = re.compile(r"\b(?:my|i'm|i am|i've|i have|i play|i like|i love|i hate|i prefer|call me|we have|our)\b",
+                      re.I)
+NOTICE_PROMPT = (
+    "Decide whether the user's message states a lasting fact about them worth remembering in future "
+    "conversations: their name, people's or pets' names, birthdays, favourite games, music, teams or "
+    "foods, what they own or play, where things are, their school or job. Not requests, questions, moods, "
+    "today's plans, or anything about health, money or passwords. Reply with only JSON: "
+    '{"fact": "a short note in the third person"} or {"fact": null}. '
+    'Example: "my dog Biscuit barks at the postman" -> {"fact": "Their dog is called Biscuit"}.'
+)
+# names often said to an assistant that small speech models get wrong ("clawed", "fortnight")
+COMMON_NAMES = ("Spotify", "Minecraft", "Fortnite", "Roblox", "Steam", "Discord", "YouTube", "Claude", "OBS",
+                "Windows", "Google", "Wikipedia")
 
 FRAME_MS = 32  # 512 samples at 16 kHz
 ACK_WAIT_S = 0.6  # quiet this long after "hey jarvis" -> say "Sir?"; a comma pause is ~0.4 s
@@ -106,6 +122,7 @@ class Assistant:
     ):
         self.cfg, self.secrets, self.bus, self.root = cfg, secrets, bus, root
         self.stt = stt or make_guarded_stt(cfg.stt)
+        self.stt_cfg = cfg.stt  # what Settings > Hearing shows
         self.tts: PiperTTS | None = tts
         self.player = player or Player(cfg.audio.output_device)
         self.mic = mic or MicStream(cfg.audio.input_device, bus, rate=cfg.audio.sample_rate)
@@ -167,6 +184,8 @@ class Assistant:
             from jammyvoice.tools.longmemory import register_memory
 
             register_memory(self.registry, long_memory, cfg.brain.address)
+        if hasattr(self.stt, "set_vocabulary"):
+            self.stt.set_vocabulary(self._vocabulary)
         self._routines = {normalise(p): name for name, r in cfg.routines.items() for p in r.phrases}
         self.policy = Policy.from_config(cfg.safety)
         self.allowlist = CommandAllowlist(cfg.commands.allowlist)
@@ -589,7 +608,8 @@ class Assistant:
     def _log_turn(self, tid, origin, text, reply, status, timer, **extra) -> None:
         log.info("turn", extra={"turn_id": tid, "origin": origin, "transcript": text,
                                 "reply": reply, "status": status, "latency_ms": timer.durations(),
-                                "stt": getattr(self.stt, "last_engine", ""), **extra})
+                                "stt": getattr(self.stt, "last_engine", ""),
+                                "level": getattr(self.stt, "last_level", 0), **extra})
         self.emit("turn_done", tid, status=status, latency_ms=timer.durations())
 
     # ---------- tier 0 ----------
@@ -681,6 +701,75 @@ class Assistant:
             return "Couldn't install it. See the log."
         log.info("spotify extension installed")
         return "Installed. Spotify restarted with JammyVoice in it."
+
+    async def _notice_fact(self, text: str) -> str | None:
+        """Ask the fast model whether the user's own words hold a lasting fact; save it if so.
+        Only ever the user's transcript, never tool or web text. Returns the note kept."""
+        from jammyvoice.brain.client import TextDelta
+        from jammyvoice.brain.prompts import request_options
+        from jammyvoice.tools.longmemory import MemoryRefused
+
+        slot = self.agent.models[1]
+        extra = request_options(slot.cfg, False).get("extra_body")
+        msgs = [{"role": "system", "content": NOTICE_PROMPT}, {"role": "user", "content": text[:500]}]
+        out = ""
+        try:
+            async for d in self.client.stream_chat(slot.id, msgs, extra_body=extra, max_tokens=80):
+                if isinstance(d, TextDelta):
+                    out += d.text
+        except Exception:  # noqa: BLE001 -- a missed note is fine; a crashed turn isn't
+            log.info("fact check failed", exc_info=True)
+            return None
+        m = re.search(r"\{.*\}", out, re.S)
+        try:
+            fact = json.loads(m.group())["fact"] if m else None
+        except (ValueError, KeyError, TypeError):
+            return None
+        if not isinstance(fact, str) or not fact.strip():
+            return None
+        try:
+            kept, _ = self.long_memory.add(fact)
+        except MemoryRefused:
+            return None
+        log.info("remembered on its own", extra={"chars": len(kept.text)})
+        return kept.text
+
+    def _vocabulary(self) -> list[str]:
+        """Names Whisper should spell right: yours from config, your Desktop launchers, apps you
+        use and the names in what you asked to be remembered. Any thread."""
+        words = list(self.cfg.stt.vocabulary) + list(COMMON_NAMES)
+        words += [re.sub(r"\s+(?:Launcher|Client)$", "", n) for n in self.app_index.desktop_names()]
+        words += [k.title() for k in self.cfg.apps if len(k) > 3]
+        if self.long_memory is not None:
+            for f in self.long_memory.facts[-40:]:
+                words += re.findall(r"(?<!^)(?<![.!?] )\b[A-Z][a-zA-Z0-9]{2,}\b", f.text)
+        seen, out = set(), []
+        for w in words:
+            if w.lower() not in seen and w.lower() not in ("their", "the", "they", "sir"):
+                seen.add(w.lower())
+                out.append(w)
+        return out[:45]
+
+    def set_hearing(self, mode: str, save: bool = True) -> str | None:
+        """Any thread but the loop (loads a model, seconds). Swap the speech model; None if it worked."""
+        from jammyvoice.config.schema import SttConfig
+        from jammyvoice.stt.factory import HEARING, make_guarded_stt
+
+        if mode not in HEARING:
+            return "unknown setting"
+        cfg = SttConfig(**{**HEARING[mode], "vocabulary": self.cfg.stt.vocabulary})
+        try:
+            stt = make_guarded_stt(cfg)
+            stt.set_vocabulary(self._vocabulary)
+            stt.warmup()
+        except Exception:  # noqa: BLE001 -- keep the old ears
+            log.warning("couldn't load the speech model", exc_info=True)
+            return "couldn't load that speech model; see the log"
+        self.stt, self.stt_cfg = stt, cfg
+        log.info("hearing changed", extra={"mode": mode, "stt": stt.name})
+        if save:
+            self._save("stt", {"engine": cfg.engine, "size": cfg.size, "fallback": cfg.fallback})
+        return None
 
     def forget_everything(self) -> int:
         """Loop thread (Settings button, after its own second click). How many were forgotten."""
@@ -917,8 +1006,25 @@ class Assistant:
                         put(await self._run_fast(tid, text, r.intent, origin))
                 else:
                     ctx = TurnContext(origin if origin in ("voice", "typed") else "followup")
-                    async for s in self.agent.run(text, r, ctx, tid, on_first_text=lambda: timer.mark(FIRST_TOKEN)):
-                        put(s)
+                    # alongside the answer: did they mention something worth remembering?
+                    noticing = (asyncio.ensure_future(self._notice_fact(text))
+                                if self.cfg.brain.auto_remember and self.long_memory is not None
+                                and FACT_CUE.search(text) else None)
+                    try:
+                        async for s in self.agent.run(text, r, ctx, tid,
+                                                      on_first_text=lambda: timer.mark(FIRST_TOKEN)):
+                            put(s)
+                        if noticing is not None:
+                            fact = await asyncio.wait_for(noticing, 6)
+                            if fact:
+                                self.emit("show", tid, text=f"Remembered: {fact}")
+                                if not any("remember" in s.lower() for s in said):
+                                    put(f"I'll remember that, {a}.")
+                    except TimeoutError:
+                        pass
+                    finally:
+                        if noticing is not None and not noticing.done():
+                            noticing.cancel()
                     model = self.agent.last_model
             finally:
                 sentences.put_nowait(None)

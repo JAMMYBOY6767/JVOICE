@@ -12,13 +12,63 @@ from dataclasses import dataclass
 # Start-menu entries that are not "the app": never open these by voice
 _SKIP = re.compile(r"\b(uninstall|uninstaller|remove|readme|read me|help|manual|license|release notes|"
                    r"website|support|documentation|safe mode|debug|repair)\b", re.I)
-_NOISE = re.compile(r"\b(app|application|launcher|for windows|desktop|the|my)\b")
+_NOISE = re.compile(r"\b(app|application|launcher|for windows|desktop|the|my|exe)\b")
 
 
 @dataclass(frozen=True)
 class App:
     name: str  # as Windows shows it, e.g. "Minecraft Launcher"
     app_id: str  # AppUserModelID or path: launched via shell:AppsFolder\<app_id>
+    path: str | None = None  # a desktop shortcut or exe: opened directly, not through the Start menu
+    exe: str | None = None  # the program it runs, for focus and close
+
+
+# Desktop items that run scripts or aren't programs: never opened as an "app"
+_NOT_APPS = {".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".msi", ".reg", ".scr", ".hta",
+             ".py", ".pyw", ".com", ".pif"}
+_COPY = re.compile(r"\s*(?:-\s*shortcut|\(\d+\))\s*$", re.I)
+
+
+def desktop_apps(folders, resolve_lnk) -> list[App]:
+    """Programs and shortcuts in these folders (and one folder down): the Desktop, where
+    launchers like OderSo live without a Start menu entry. Scripts are never included."""
+    from pathlib import Path
+
+    out: list[App] = []
+    seen: set[str] = set()
+    for root in folders:
+        root = Path(root)
+        if not root.is_dir():
+            continue
+        items = list(root.iterdir())
+        for d in [i for i in items if i.is_dir()]:
+            try:
+                items += list(d.iterdir())
+            except OSError:
+                continue
+        for f in items:
+            ext = f.suffix.lower()
+            if not f.is_file() or ext not in (".lnk", ".exe"):
+                continue
+            exe = str(f) if ext == ".exe" else None
+            if ext == ".lnk":
+                target = resolve_lnk(str(f)) or ""
+                t = target.lower()
+                if not t or t.endswith(tuple(_NOT_APPS)) or Path(target).is_dir():
+                    continue
+                exe = target if t.endswith(".exe") else None
+            name = f.stem
+            while True:  # "Steam (2)", "Spotify - Shortcut", "NOT A VIRUS.exe"
+                new = _COPY.sub("", name)
+                new = new[:-4] if new.lower().endswith(".exe") else new
+                if new == name:
+                    break
+                name = new
+            if not name or key(name) in seen:
+                continue
+            seen.add(key(name))
+            out.append(App(name, str(f), path=str(f), exe=exe))
+    return out
 
 
 def key(name: str) -> str:
@@ -73,6 +123,10 @@ class AppIndex:
 
     def __contains__(self, spoken: object) -> bool:
         return isinstance(spoken, str) and self.resolve(spoken) is not None
+
+    def desktop_names(self) -> list[str]:
+        """Launchers found on the Desktop: odd names ("OderSo") worth teaching the ears."""
+        return [a.name for a in self._apps if a.path]
 
     def names(self) -> list[str]:
         return [a.name for a in self._apps]

@@ -153,6 +153,8 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
             app = index.resolve(spoken)
         if app is None:
             return None
+        if app.path:  # a desktop shortcut or exe
+            return app.path, app.name, app.exe
         exe = app.app_id if app.app_id.lower().endswith(".exe") else None
         return "shell:AppsFolder\\" + app.app_id, app.name, exe
 

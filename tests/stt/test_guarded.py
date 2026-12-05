@@ -82,3 +82,40 @@ def test_primary_loop_falls_back():
 def test_quick_drops_loops():
     p = Engine("moon", ["check check check check check check"])
     assert GuardedSTT(p, fallback=None).transcribe_quick(speech_clip()) == ""
+
+
+def test_quiet_speech_is_raised_loud_speech_left_alone():
+    from jammyvoice.stt.guarded import level, louder
+
+    t = np.arange(SR) / SR
+    quiet = (300 * np.sin(2 * np.pi * 220 * t)).astype(np.int16)
+    up = louder(quiet)
+    assert level(up) > 4 * level(quiet) and np.abs(up).max() <= 32767
+    loud = (9000 * np.sin(2 * np.pi * 220 * t)).astype(np.int16)
+    assert louder(loud) is loud
+
+
+def test_vocabulary_reaches_whisper_engines_only():
+    from jammyvoice.stt.whisper import WhisperSTT
+
+    w = WhisperSTT("tiny.en")
+    g = GuardedSTT(Engine("moonshine", []), w)
+    g.set_vocabulary(lambda: ["OderSo"])
+    assert w.vocabulary() == ["OderSo"] and not hasattr(g.primary, "vocabulary")
+
+
+def test_whisper_gets_the_names_as_a_hint():
+    from jammyvoice.stt.whisper import WhisperSTT
+
+    seen = {}
+
+    class Model:
+        def transcribe(self, audio, **kw):
+            seen.update(kw)
+            return [type("S", (), {"text": " Open OderSo."})()], None
+
+    w = WhisperSTT("tiny.en")
+    w._model = Model()
+    w.vocabulary = lambda: ["OderSo", "Claude"]
+    assert w.transcribe(np.ones(SR, np.int16)) == "Open OderSo."
+    assert seen["initial_prompt"] == "Names: OderSo, Claude."

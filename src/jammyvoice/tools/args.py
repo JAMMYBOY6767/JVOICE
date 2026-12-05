@@ -22,7 +22,8 @@ class NoArgs(_A):
 
 
 class OpenApp(_A):
-    alias: Short = Field(description="App name from the user's alias list, e.g. 'browser', 'notepad'.")
+    alias: Short = Field(description="The app the user named, as they said it (any installed app or desktop "
+                               "shortcut works, e.g. 'oderso', 'spotify', 'browser').")
 
 
 class FocusApp(OpenApp):

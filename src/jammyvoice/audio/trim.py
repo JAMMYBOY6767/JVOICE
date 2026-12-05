@@ -10,7 +10,7 @@ import numpy as np
 
 SR = 16000
 FRAME = 320  # 20 ms
-ABS_MIN_RMS = 60.0
+ABS_MIN_RMS = 35.0  # this laptop mic: room ~9, so soft or distant speech still counts
 MIN_RUN = 3  # 60 ms: shorter bursts (key clicks) are not speech
 
 

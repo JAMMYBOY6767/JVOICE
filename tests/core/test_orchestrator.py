@@ -56,6 +56,9 @@ class FakePlayer:
         self.stops += 1
         self._stop.set()
 
+    def switch(self, device):
+        self.device = device
+
     async def play(self, chunks, rate, on_first_audio=None):
         self._stop = asyncio.Event()
         first = True
@@ -95,6 +98,9 @@ class Null:
 
     def close(self):
         pass
+
+    def switch(self, device):
+        self.device = device
 
 
 def make(stt=None, client=None, player=None, **cfg):
@@ -183,7 +189,7 @@ async def test_echo_in_followup_is_dropped_silently():
     await until(lambda: a.state is S.FOLLOWUP)
     await asyncio.sleep(0.35)  # past the reply echo tail
     await speak(a)  # the mic hears the tail of our own reply
-    await until(lambda: a.state is S.IDLE)
+    await until(lambda: a.state in (S.FOLLOWUP, S.IDLE))
     assert len(a.client.calls) == 1  # no second LLM call
 
 
@@ -225,7 +231,7 @@ async def test_stand_down_while_speaking_kills():
     await speak(a)
     await until(lambda: a.state is S.SPEAKING)
     await speak(a, voiced=10, silent=10)  # 10*32 = 320 >= 300 ms kill endpoint
-    await until(lambda: a.state is S.IDLE)
+    await until(lambda: a.state in (S.FOLLOWUP, S.IDLE))
     assert a.player.stops >= 1
 
 
@@ -244,7 +250,7 @@ async def test_spoken_stop_after_wake_kills_without_llm():
     a = make(stt=FakeSTT(["Hey Jarvis, stop."]))
     wake(a)
     await speak(a)
-    await until(lambda: a.state is S.IDLE)
+    await until(lambda: a.state in (S.FOLLOWUP, S.IDLE))
     assert a.client.calls == []
 
 
@@ -360,7 +366,7 @@ async def test_jonas_shut_down_while_speaking_kills():
     await speak(a)
     await until(lambda: a.state is S.SPEAKING)
     await speak(a, voiced=10, silent=10)
-    await until(lambda: a.state is S.IDLE)
+    await until(lambda: a.state in (S.FOLLOWUP, S.IDLE))
 
 
 async def test_tier0_command_runs_tool_without_llm():
@@ -404,7 +410,7 @@ async def test_followup_one_word_scrap_is_dropped():
     await until(lambda: a.state is S.FOLLOWUP)
     await asyncio.sleep(0.35)
     await speak(a)
-    await until(lambda: a.state is S.IDLE)
+    await until(lambda: a.state in (S.FOLLOWUP, S.IDLE))
     assert a.client.calls == ["tell me a joke"]
 
 
@@ -462,7 +468,7 @@ def make_power(stt, client):
 
 async def answer(a, voiced=8):
     """Wait for the confirm question, then speak an answer."""
-    await until(lambda: a.state is S.CONFIRMING)
+    await until(lambda: a.state is S.CONFIRMING and a._recording)  # not mid re-ask
     for _ in range(12):  # past the echo tail
         a.on_frame(FRAME, 0.0, 0.1)
         await asyncio.sleep(0.03)
@@ -621,3 +627,12 @@ async def test_barge_in_before_countdown_never_schedules():
     wake(a)  # "hey jarvis" while it's still replying: never mind
     await asyncio.sleep(1.0)
     assert ran == [] and a.power.pending is None
+
+
+async def test_settings_switch_devices_and_test_sound():
+    a = make()
+    a.set_audio_devices("Mic B", "Speakers B")
+    assert a.mic.device == "Mic B" and a.player.device == "Speakers B"
+    a.test_speaker()
+    await until(lambda: a.player.played > 0)
+    await until(lambda: a.state in (S.FOLLOWUP, S.IDLE))

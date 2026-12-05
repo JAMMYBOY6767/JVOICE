@@ -1,0 +1,257 @@
+"""The settings window: which mic and speaker to use, a live meter to prove the mic
+hears you, a test sound, and start with Windows. Changes apply at once and are saved
+to config.yaml, so there is nothing to "apply" and nothing to forget."""
+
+from collections.abc import Callable
+from pathlib import Path
+
+from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QPainter
+from PySide6.QtWidgets import (
+    QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
+)
+
+from jammyvoice.ui.icon import BRASS, NIGHT, RULE, dial_icon
+
+PAPER, MIST, SIGNAL = "#F1EEE6", "#8D9BB0", "#F0544F"
+DEFAULT = "System default"
+_IMG = (Path(__file__).parent / "img").as_posix()
+
+_QSS = f"""
+QWidget#settings {{ background: {NIGHT}; }}
+QLabel {{ color: {PAPER}; font-family: "Segoe UI Variable Text", "Segoe UI"; font-size: 10pt; }}
+QLabel[role="title"] {{ font-family: Bahnschrift; font-size: 18pt; font-weight: 600; }}
+QLabel[role="label"] {{ color: {PAPER}; font-weight: 600; }}
+QLabel[role="hint"] {{ color: {MIST}; font-size: 9pt; }}
+QComboBox {{
+    color: {PAPER}; background: #152036; border: 1px solid {RULE}; border-radius: 8px;
+    padding: 7px 12px; font-family: "Segoe UI Variable Text", "Segoe UI"; font-size: 10pt;
+}}
+QComboBox:hover, QComboBox:focus {{ border-color: {BRASS}; }}
+QComboBox::drop-down {{ border: none; width: 26px; }}
+QComboBox::down-arrow {{ image: url({_IMG}/chevron.svg); width: 12px; height: 8px; margin-right: 12px; }}
+QComboBox QAbstractItemView {{
+    color: {PAPER}; background: #152036; border: 1px solid {RULE}; outline: none; padding: 4px;
+    selection-background-color: #23324d; selection-color: {PAPER};
+}}
+QPushButton {{
+    color: {BRASS}; background: transparent; border: 1px solid {BRASS}; border-radius: 8px;
+    padding: 7px 14px; font-family: "Segoe UI Variable Text", "Segoe UI"; font-size: 10pt; font-weight: 600;
+}}
+QPushButton:hover {{ background: rgba(232, 182, 90, 0.12); }}
+QPushButton:focus {{ outline: none; border-width: 2px; }}
+QPushButton[role="primary"] {{ color: {NIGHT}; background: {BRASS}; }}
+QPushButton[role="primary"]:hover {{ background: #F0C673; }}
+QPushButton[role="link"] {{ color: {MIST}; border: none; padding: 7px 0; font-weight: 400; text-align: left; }}
+QPushButton[role="link"]:hover {{ color: {PAPER}; text-decoration: underline; background: transparent; }}
+QPushButton[role="link"]:focus {{ color: {PAPER}; text-decoration: underline; }}
+QCheckBox {{ color: {PAPER}; font-family: "Segoe UI Variable Text", "Segoe UI"; font-size: 10pt; spacing: 10px; }}
+QCheckBox::indicator {{ width: 18px; height: 18px; border: 1px solid {MIST}; border-radius: 5px; background: #152036; }}
+QCheckBox::indicator:checked {{ background: {BRASS}; border-color: {BRASS}; image: url({_IMG}/check.svg); }}
+QCheckBox:focus {{ color: {BRASS}; }}
+QFrame[role="rule"] {{ background: {RULE}; max-height: 1px; border: none; }}
+"""
+
+
+class TickMeter(QWidget):
+    """The dial's ticks laid flat: one lit tick per step of loudness. Same language as
+    the overlay, so 'the mic hears me' looks the same in both places."""
+
+    TICKS = 36
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._level = 0.0
+        self._peak = 0.0
+        self.setFixedHeight(22)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setAccessibleName("Microphone level")
+
+    def set_level(self, level: float) -> None:
+        level = max(0.0, min(1.0, level))
+        self._peak = max(level, self._peak - 0.02)  # the peak tick falls back slowly
+        if abs(level - self._level) > 0.005 or self._peak > 0:
+            self._level = level
+            self.update()
+
+    def paintEvent(self, _event) -> None:  # noqa: N802 -- Qt API
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h, n = self.width(), self.height(), self.TICKS
+        gap = w / n
+        lit = round(self._level * n)
+        peak = min(n - 1, round(self._peak * n) - 1)
+        for i in range(n):
+            x = i * gap + gap / 2 - 1.5
+            major = i % 6 == 0
+            th = h if major else h * 0.62
+            if i < lit:
+                color = QColor(SIGNAL if i >= n - 3 else BRASS)  # the last three: too loud
+            elif i == peak and peak >= 0:
+                color = QColor(BRASS)
+                color.setAlphaF(0.55)
+            else:
+                color = QColor(RULE)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(color)
+            p.drawRoundedRect(QRectF(x, (h - th) / 2, 3, th), 1.5, 1.5)
+        p.end()
+
+
+def _pick(combo: QComboBox, names: list[str], current: str | None) -> None:
+    """Fill a device list and select what config.yaml points at. config.yaml may hold
+    part of a name ('Microphone Array'): select the device it means. A device that is
+    unplugged stays listed, so the choice isn't silently lost."""
+    combo.blockSignals(True)
+    combo.clear()
+    combo.addItem(DEFAULT, None)
+    for n in names:
+        combo.addItem(n, n)
+    index = 0
+    if current:
+        want = current.lower()
+        hit = next((i for i, n in enumerate(names) if want in n.lower()), None)
+        if hit is None:
+            combo.addItem(f"{current} (not connected)", current)
+            index = combo.count() - 1
+        else:
+            index = hit + 1
+    combo.setCurrentIndex(index)
+    combo.blockSignals(False)
+
+
+class SettingsWindow(QWidget):
+    def __init__(self, *, inputs: list[str], outputs: list[str], current_input: str | None,
+                 current_output: str | None, on_devices: Callable[[str | None, str | None], str | None],
+                 on_test_sound: Callable[[], None], level: Callable[[], float],
+                 startup_on: bool | None, on_startup: Callable[[bool], bool], on_edit_config: Callable[[], None]):
+        super().__init__(None, Qt.WindowType.Window)
+        self.setObjectName("settings")
+        self.setWindowTitle("JammyVoice settings")
+        self.setWindowIcon(dial_icon())
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(_QSS)
+        self.setFixedWidth(460)
+        self._on_devices, self._level = on_devices, level
+
+        title = QLabel("Settings")
+        title.setProperty("role", "title")
+
+        self.mic = QComboBox()
+        self.mic.setAccessibleName("Microphone")
+        self.speaker = QComboBox()
+        self.speaker.setAccessibleName("Speaker")
+        _pick(self.mic, inputs, current_input)
+        _pick(self.speaker, outputs, current_output)
+        for c in (self.mic, self.speaker):
+            c.setMinimumHeight(38)
+            c.currentIndexChanged.connect(self._devices_changed)
+
+        self.meter = TickMeter()
+        mic_hint = QLabel("Say something. The ticks should move.")
+        mic_hint.setProperty("role", "hint")
+
+        test = QPushButton("Play test sound")
+        test.setCursor(Qt.CursorShape.PointingHandCursor)
+        test.clicked.connect(on_test_sound)
+        speaker_row = QHBoxLayout()
+        speaker_row.setSpacing(10)
+        speaker_row.addWidget(self.speaker, 1)
+        speaker_row.addWidget(test)
+
+        self.startup = QCheckBox("Start with Windows")
+        if startup_on is None:
+            self.startup.hide()
+        else:
+            self.startup.setChecked(startup_on)
+
+            def startup_changed(on: bool) -> None:
+                ok = on_startup(on)
+                if not ok:
+                    self.startup.blockSignals(True)
+                    self.startup.setChecked(not on)
+                    self.startup.blockSignals(False)
+                    self._say("Couldn't change start with Windows. See the log.", error=True)
+
+            self.startup.toggled.connect(startup_changed)
+
+        self.status = QLabel(" ")
+        self.status.setProperty("role", "hint")
+        self.status.setAccessibleName("Status")
+
+        edit = QPushButton("Edit config file")
+        edit.setProperty("role", "link")
+        edit.setCursor(Qt.CursorShape.PointingHandCursor)
+        edit.clicked.connect(on_edit_config)
+        done = QPushButton("Done")
+        done.setProperty("role", "primary")
+        done.setCursor(Qt.CursorShape.PointingHandCursor)
+        done.setDefault(True)
+        done.clicked.connect(self.close)
+
+        def label(text: str) -> QLabel:
+            lab = QLabel(text)
+            lab.setProperty("role", "label")
+            return lab
+
+        def rule() -> QFrame:
+            f = QFrame()
+            f.setProperty("role", "rule")
+            f.setFixedHeight(1)
+            return f
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(28, 24, 28, 22)
+        lay.setSpacing(0)
+        lay.addWidget(title)
+        lay.addSpacing(20)
+        lay.addWidget(label("Microphone"))
+        lay.addSpacing(8)
+        lay.addWidget(self.mic)
+        lay.addSpacing(12)
+        lay.addWidget(self.meter)
+        lay.addSpacing(6)
+        lay.addWidget(mic_hint)
+        lay.addSpacing(22)
+        lay.addWidget(label("Speaker"))
+        lay.addSpacing(8)
+        lay.addLayout(speaker_row)
+        lay.addSpacing(22)
+        lay.addWidget(rule())
+        lay.addSpacing(16)
+        lay.addWidget(self.startup)
+        lay.addSpacing(16)
+        lay.addWidget(self.status)
+        lay.addSpacing(10)
+        foot = QHBoxLayout()
+        foot.addWidget(edit)
+        foot.addStretch(1)
+        foot.addWidget(done)
+        lay.addLayout(foot)
+
+        title.setFont(QFont("Bahnschrift", 18, QFont.Weight.DemiBold))
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(lambda: self.meter.set_level(self._level()))
+        self._clear = QTimer(self)
+        self._clear.setSingleShot(True)
+        self._clear.timeout.connect(lambda: self.status.setText(" "))
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        self._timer.start(33)
+        super().showEvent(event)
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        self._timer.stop()
+        super().hideEvent(event)
+
+    def _say(self, text: str, error: bool = False) -> None:
+        self.status.setText(text)
+        self.status.setStyleSheet(f"color: {SIGNAL};" if error else "")
+        self._clear.start(5000)
+
+    def _devices_changed(self) -> None:
+        err = self._on_devices(self.mic.currentData(), self.speaker.currentData())
+        if err:
+            self._say(err, error=True)
+        else:
+            self._say("Saved. In use now.")

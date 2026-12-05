@@ -104,6 +104,8 @@ safety:
     find_files: SAFE
     open_file: SAFE
     open_folder: SAFE
+    create_file: SAFE        # new files only, inside files.roots; never overwrites
+    create_folder: SAFE
     screenshot: SAFE
     clipboard_read: SAFE
     clipboard_write: SAFE

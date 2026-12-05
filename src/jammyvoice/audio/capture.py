@@ -49,11 +49,38 @@ def find_device(
     devs = list(sd.query_devices()) if devices is None else list(devices)
     key = "max_input_channels" if kind == "input" else "max_output_channels"
     usable = [(i, d["name"]) for i, d in enumerate(devs) if d[key] > 0]
+    want = name.lower().strip()
     for i, n in usable:
-        if name.lower() in n.lower():
+        have = n.lower().strip()
+        # MME (listed first, the most forgiving about sample rates) cuts names at 31
+        # characters: "Microphone Array (Realtek High " is the same device as the full name
+        if want in have or (len(n) >= 31 and want.startswith(have)):
             return i
     choices = ", ".join(sorted({n for _, n in usable}))
     raise LookupError(f"no {kind} device matching '{name}'. Available: {choices}")
+
+
+_SKIP_NAMES = ("sound mapper", "primary sound", "primary sound capture")
+
+
+def list_devices(kind: Literal["input", "output"], devices: Sequence[dict[str, Any]] | None = None,
+                 hostapis: Sequence[dict[str, Any]] | None = None) -> list[str]:
+    """Full device names for a settings list: one entry per real device. DirectSound
+    gives untruncated names; find_device() maps them back to the MME entry."""
+    devs = list(sd.query_devices()) if devices is None else list(devices)
+    apis = list(sd.query_hostapis()) if hostapis is None else list(hostapis)
+    key = "max_input_channels" if kind == "input" else "max_output_channels"
+
+    def names_for(api_name: str) -> list[str]:
+        idx = [i for i, a in enumerate(apis) if a["name"] == api_name]
+        return [d["name"] for d in devs if d[key] > 0 and idx and d.get("hostapi") == idx[0]]
+
+    names = names_for("Windows DirectSound") or names_for("MME") or [d["name"] for d in devs if d[key] > 0]
+    out: list[str] = []
+    for n in names:
+        if not any(s in n.lower() for s in _SKIP_NAMES) and n not in out:
+            out.append(n)
+    return out
 
 
 def _open_sd_stream(device: int | None, rate: int, block: int, callback: Callable) -> Any:
@@ -79,6 +106,7 @@ class MicStream:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._stream: Any = None
         self._closed = False
+        self._switching = False
         self._level = 0.0
 
     # runs on the PortAudio thread: copy and hand off, nothing else
@@ -93,6 +121,18 @@ class MicStream:
 
     def level(self) -> float:
         return self._level
+
+    @property
+    def device(self) -> str | None:
+        return self._device
+
+    def switch(self, device: str | None) -> None:
+        """Use another mic from the next frame on (loop thread). No 'mic lost' flash."""
+        if device == self._device:
+            return
+        log.info("mic switch", extra={"to": device})
+        self._device, self._switching = device, True
+        self._close_stream()
 
     def _emit(self, kind: str, **data: Any) -> None:
         self._bus.publish(Event(kind, None, data))
@@ -132,6 +172,9 @@ class MicStream:
                 yield frame
 
             self._close_stream()
+            if self._switching:
+                self._switching = False
+                continue  # reopen at once with the new device
             if not self._closed:
                 log.warning("mic stream stopped")
                 self._emit("mic_lost", error="stream stopped")

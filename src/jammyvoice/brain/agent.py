@@ -44,7 +44,7 @@ ERROR_LINES = {
 # can't answer either, and trying doubles the wait (measured 6.2 s offline). A 5xx can
 # be one model's problem, so that one is worth a second try.
 _FALLBACK_KINDS = {"server"}
-_SECRET_TEXT_TOOLS = {"type_text", "clipboard_write"}  # log length + hash, never the text
+_SECRET_TEXT_TOOLS = {"type_text", "clipboard_write", "create_file"}  # log length + hash, never the text
 
 
 @dataclass(frozen=True)

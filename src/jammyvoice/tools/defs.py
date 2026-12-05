@@ -6,6 +6,8 @@ without them those tools are simply not registered.
 """
 
 import asyncio
+import logging
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -16,11 +18,14 @@ from urllib.parse import quote_plus
 from jammyvoice.config.schema import AppConfig
 from jammyvoice.tools import args as A
 from jammyvoice.tools.platform.base import Platform
-from jammyvoice.tools.paths import PathDenied, expand_roots, find_files, is_runnable, resolve_under_roots
+from jammyvoice.tools.apps import AppIndex
+from jammyvoice.tools.paths import PathDenied, expand_roots, find_files, is_runnable, new_path, resolve_under_roots
 from jammyvoice.tools.power import COUNTDOWN_S, PowerControl
 from jammyvoice.tools.registry import Registry, Tool, ToolResult
 from jammyvoice.tools.scheduler import Scheduler, say_span
 
+log = logging.getLogger(__name__)
+APPS_STALE_S = 300  # re-read the Start menu at most this often (and on a miss)
 CLIPBOARD_MAX = 4000  # what the model sees of the clipboard
 OUTPUT_MAX = 2000  # command output shown / given to the model
 
@@ -96,7 +101,7 @@ def say_clock(t: datetime, now: datetime, a: str) -> str:
 
 def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callable | None = None, *,
                  scheduler: Scheduler | None = None, power: PowerControl | None = None,
-                 on_power: Callable[[str], None] | None = None) -> None:
+                 on_power: Callable[[str], None] | None = None, app_index: AppIndex | None = None) -> None:
     a = cfg.brain.address
     run = run or PlatformThread()
     apps = {k.lower(): v for k, v in cfg.apps.items()}
@@ -104,6 +109,33 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
 
     def target_of(alias: str) -> str | None:
         return apps.get(alias.strip().lower())
+
+    index = app_index if app_index is not None else AppIndex()
+    read_at = [0.0]
+
+    async def refresh_apps() -> None:
+        if time.monotonic() - read_at[0] < APPS_STALE_S and len(index):
+            return
+        try:
+            index.set(await run(platform.list_apps))
+            read_at[0] = time.monotonic()
+        except Exception:
+            log.warning("couldn't read the Start menu", exc_info=True)
+
+    async def find_app(spoken: str) -> tuple[str, str, str | None] | None:
+        """(launch target, display name, exe for focus/close or None). Aliases first,
+        then any app in the Start menu ("minecraft", "spotify")."""
+        t = target_of(spoken)
+        if t is not None:
+            return t, spoken, t
+        app = index.resolve(spoken)
+        if app is None:
+            await refresh_apps()  # just installed? read the Start menu again
+            app = index.resolve(spoken)
+        if app is None:
+            return None
+        exe = app.app_id if app.app_id.lower().endswith(".exe") else None
+        return "shell:AppsFolder\\" + app.app_id, app.name, exe
 
     async def time_now(_: A.NoArgs) -> ToolResult:
         t = platform.now()
@@ -133,22 +165,26 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
         return ToolResult(True, {"action": x.action}, line)  # play/pause speaks nothing: it would talk over the music
 
     async def open_app(x: A.OpenApp) -> ToolResult:
-        t = target_of(x.alias)
-        if t is None:
-            return ToolResult(False, {"known_apps": sorted(apps)},
-                              f"I don't know an app called {x.alias}, {a}. You can add it to the apps list in the config.")
+        found = await find_app(x.alias)
+        if found is None:
+            return ToolResult(False, {"error": "not installed"},
+                              f"I can't find an app called {x.alias} in your Start menu, {a}.")
+        target, name, _ = found
         try:
-            await run(platform.launch, t)
+            await run(platform.launch, target)
         except OSError as e:
-            return ToolResult(False, {"error": type(e).__name__}, f"I couldn't open {x.alias}, {a}.")
-        return ToolResult(True, {"opened": x.alias}, f"Opening {x.alias}, {a}.")
+            return ToolResult(False, {"error": type(e).__name__}, f"I couldn't open {name}, {a}.")
+        return ToolResult(True, {"opened": name}, f"Opening {name}, {a}.")
 
     async def focus_app(x: A.FocusApp) -> ToolResult:
-        t = target_of(x.alias)
-        if t is None:
-            return ToolResult(False, {"known_apps": sorted(apps)}, f"I don't know an app called {x.alias}, {a}.")
-        ok = await run(platform.focus, t)
-        return ToolResult(ok, {"focused": ok}, f"Switched to {x.alias}, {a}." if ok else f"{x.alias.capitalize()} isn't open, {a}.")
+        found = await find_app(x.alias)
+        if found is None:
+            return ToolResult(False, {"error": "not installed"}, f"I can't find an app called {x.alias}, {a}.")
+        _, name, exe = found
+        if exe is None:
+            return ToolResult(False, {"error": "store app"}, f"I can't switch to {name} yet, {a}.")
+        ok = await run(platform.focus, exe)
+        return ToolResult(ok, {"focused": ok}, f"Switched to {name}, {a}." if ok else f"{name} isn't open, {a}.")
 
     async def system_info(x: A.SystemInfo) -> ToolResult:
         d = await run(platform.system_info, list(x.fields))
@@ -159,13 +195,16 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
         return ToolResult(True, {}, f"Locked, {a}.")
 
     async def close_app(x: A.CloseApp) -> ToolResult:
-        t = target_of(x.alias)
-        if t is None:
-            return ToolResult(False, {"known_apps": sorted(apps)}, f"I don't know an app called {x.alias}, {a}.")
-        n = await run(platform.close, t)
+        found = await find_app(x.alias)
+        if found is None:
+            return ToolResult(False, {"error": "not installed"}, f"I can't find an app called {x.alias}, {a}.")
+        _, name, exe = found
+        if exe is None:
+            return ToolResult(False, {"error": "store app"}, f"I can't close {name} yet, {a}.")
+        n = await run(platform.close, exe)
         if not n:
-            return ToolResult(False, {"closed": 0}, f"{x.alias.capitalize()} isn't open, {a}.")
-        return ToolResult(True, {"closed": n}, f"Closing {x.alias}, {a}.")
+            return ToolResult(False, {"closed": 0}, f"{name} isn't open, {a}.")
+        return ToolResult(True, {"closed": n}, f"Closing {name}, {a}.")
 
     async def open_url(x: A.OpenUrl) -> ToolResult:
         await run(platform.launch, str(x.url))
@@ -213,6 +252,36 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
             p = p.parent  # "open the folder with my resume"
         await run(platform.launch, str(p))
         return ToolResult(True, {"opened": str(p)}, f"Opening {p.name}, {a}.")
+
+    default_dir = next((r for r in roots if r.name.lower() == "documents"), roots[0] if roots else None)
+
+    def _where(p: Path) -> str:
+        root = next((r for r in roots if p.is_relative_to(r)), None)
+        return root.name if root is not None and p.parent == root else p.parent.name
+
+    async def create_file(x: A.CreateFile) -> ToolResult:
+        try:
+            p = new_path(x.path if Path(x.path).suffix else x.path + ".txt", roots, default_dir)
+        except PathDenied as e:
+            return ToolResult(False, {"error": e.message}, f"I can't create that: {e.message}, {a}.")
+        if is_runnable(p):  # a voice-made .bat or .ps1 is one double-click from running
+            return ToolResult(False, {"error": "runnable type"}, f"I won't create {p.suffix} files, {a}. They can run code.")
+
+        def write() -> None:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            with open(p, "x", encoding="utf-8", newline="") as f:  # "x": never overwrite
+                f.write(x.text)
+
+        await asyncio.get_running_loop().run_in_executor(None, write)
+        return ToolResult(True, {"created": str(p)}, f"Created {p.name} in {_where(p)}, {a}.", show=str(p))
+
+    async def create_folder(x: A.CreateFolder) -> ToolResult:
+        try:
+            p = new_path(x.path, roots, default_dir)
+        except PathDenied as e:
+            return ToolResult(False, {"error": e.message}, f"I can't create that: {e.message}, {a}.")
+        await asyncio.get_running_loop().run_in_executor(None, lambda: p.mkdir(parents=True))
+        return ToolResult(True, {"created": str(p)}, f"Created the folder {p.name} in {_where(p)}, {a}.", show=str(p))
 
     async def screenshot(_: A.NoArgs) -> ToolResult:
         path = Path.home() / "Pictures" / "JammyVoice" / f"{platform.now():%Y%m%d-%H%M%S}.png"
@@ -313,17 +382,21 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
         Tool("volume_step", "Raise or lower the volume by a number of percent (e.g. 10 or -10).", A.VolumeStep, volume_step),
         Tool("mute", "Mute (on=true), unmute (on=false) or toggle (on=null) the sound.", A.Mute, mute),
         Tool("media", "Media keys: play_pause, next, previous, stop.", A.Media, media),
-        Tool("open_app", f"Open an app by its alias. Known aliases: {names}.", A.OpenApp, open_app),
-        Tool("focus_app", f"Bring an already-open app to the front. Known aliases: {names}.", A.FocusApp, focus_app),
+        Tool("open_app", f"Open any installed app by name, as the user said it (e.g. Spotify, Minecraft), "
+             f"or an alias ({names}).", A.OpenApp, open_app),
+        Tool("focus_app", f"Bring an already-open app to the front, by name or alias ({names}).", A.FocusApp, focus_app),
         Tool("system_info", "Read cpu, ram, disk, battery, temps or gpu status.", A.SystemInfo, system_info),
         Tool("lock_screen", "Lock the computer.", A.NoArgs, lock_screen),
-        Tool("close_app", f"Close an open app by its alias (it may ask to save). Known aliases: {names}.", A.CloseApp, close_app),
+        Tool("close_app", f"Close an open app by name or alias (it may ask to save). Aliases: {names}.", A.CloseApp, close_app),
         Tool("open_url", "Open a web page (http or https) in the browser.", A.OpenUrl, open_url),
         Tool("web_search", "Search the web: opens the results in the browser. You can't read them.", A.WebSearch, web_search),
         Tool("find_files", f"Find files or folders by name in the user's folders ({where}). Newest first.",
              A.FindFiles, find, untrusted_output=True),
         Tool("open_file", "Open a document by full path (from find_files) or a path inside the user's folders.", A.OpenPath, open_file),
         Tool("open_folder", "Open a folder in Explorer, by path (a file path opens its folder).", A.OpenPath, open_folder),
+        Tool("create_file", f"Create a NEW text file (txt, md, csv, json, html...) with the given text, in the user's "
+             f"folders ({where}). Never overwrites: an existing name gets a number.", A.CreateFile, create_file),
+        Tool("create_folder", f"Create a new folder in the user's folders ({where}).", A.CreateFolder, create_folder),
         Tool("screenshot", "Save a screenshot of all screens to Pictures/JammyVoice.", A.NoArgs, screenshot),
         Tool("clipboard_read", "Read the text on the clipboard.", A.NoArgs, clipboard_read, untrusted_output=True),
         Tool("clipboard_write", "Put text on the clipboard.", A.ClipboardWrite, clipboard_write),

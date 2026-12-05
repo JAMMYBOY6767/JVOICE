@@ -24,6 +24,8 @@ class Platform(Protocol):
 
     def lock(self) -> None: ...
 
+    def list_apps(self) -> list: ...  # tools.apps.App for each Start menu entry
+
     def close(self, target: str) -> int: ...  # windows asked to close
 
     def screenshot(self, path: Path) -> Path: ...

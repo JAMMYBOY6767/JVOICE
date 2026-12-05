@@ -43,6 +43,7 @@ from jammyvoice.core.states import Trigger as T
 from jammyvoice.core.states import transition
 from jammyvoice.stt.factory import make_guarded_stt
 from jammyvoice.tools.commands import CommandAllowlist
+from jammyvoice.tools.apps import AppIndex
 from jammyvoice.tools.defs import PlatformThread, register_all
 from jammyvoice.tools.power import COUNTDOWN_S, PowerControl
 from jammyvoice.tools.scheduler import Scheduler
@@ -64,6 +65,16 @@ _LISTENING_STATES = (S.LISTENING, S.FOLLOWUP, S.CONFIRMING, S.COUNTDOWN)
 CONFIRM_WAIT_S = 8.0  # spec: listen for yes/no this long, then cancel
 SCHEDULER_TICK_S = 1.0
 _POWER_WORD = {"shutdown": "Shutdown", "restart": "Restart", "sleep": "Sleep"}
+
+
+class _AppNames:
+    """What 'open X' may name for the instant (no-AI) path: a config alias or a Start menu app."""
+
+    def __init__(self, aliases: set[str], index: AppIndex):
+        self._aliases, self._index = aliases, index
+
+    def __contains__(self, name: object) -> bool:
+        return isinstance(name, str) and (name in self._aliases or name in self._index)
 
 
 class Assistant:
@@ -111,12 +122,14 @@ class Assistant:
         self._countdown: asyncio.Task | None = None
         self._confirm_waiter: asyncio.Future | None = None
         self._say_line = None  # the current turn's "speak this and wait" (set by _respond)
+        self._platform = platform
+        self.app_index = AppIndex()  # Start menu apps, read while the models load
         self.registry = Registry()
         register_all(self.registry, platform, cfg, self._platform_thread, scheduler=scheduler,
-                     power=self.power, on_power=self._on_power)
+                     power=self.power, on_power=self._on_power, app_index=self.app_index)
         self.policy = Policy.from_config(cfg.safety)
         self.allowlist = CommandAllowlist(cfg.commands.allowlist)
-        self.aliases = {k.lower() for k in cfg.apps}
+        self.aliases = _AppNames({k.lower() for k in cfg.apps}, self.app_index)
         self.agent = Agent(self.client, self.registry, self.policy, self.allowlist, self.memory, cfg.brain, slots,
                            self._confirm, self.bus.publish)
         self._ack: list[np.ndarray] = []
@@ -166,6 +179,7 @@ class Assistant:
         self.emit("state", state="starting")
         t = time.perf_counter()
         await asyncio.gather(
+            self._read_apps(),
             self._loop.run_in_executor(None, self.stt.warmup),
             self._loop.run_in_executor(None, self._load_tts),
             self._loop.run_in_executor(self._audio_pool, self.wake.warmup),
@@ -174,6 +188,13 @@ class Assistant:
         self.emit("state", state=self.state.value)
         if self.scheduler is not None:
             self._ticker = asyncio.ensure_future(self._tick_scheduler())
+
+    async def _read_apps(self) -> None:
+        try:
+            self.app_index.set(await self._platform_thread(self._platform.list_apps))
+            log.info("start menu read", extra={"apps": len(self.app_index)})
+        except Exception:
+            log.warning("couldn't read the Start menu; only config aliases will open", exc_info=True)
 
     def _load_tts(self) -> None:
         if self.tts is None:
@@ -502,6 +523,16 @@ class Assistant:
         self.memory.add({"role": "user", "content": text})
         self.memory.add({"role": "assistant", "content": res.say or "Done."})
         return res.say
+
+    # ---------- settings window ----------
+    def set_audio_devices(self, input_device: str | None, output_device: str | None) -> None:
+        """Loop thread. The mic reopens at once; the speaker from the next reply."""
+        self.mic.switch(input_device)
+        self.player.switch(output_device)
+
+    def test_speaker(self) -> None:
+        """Loop thread. Says one line through the chosen speaker (skipped mid-turn)."""
+        asyncio.ensure_future(self._announce([f"This is how I sound, {self.cfg.brain.address}."]))
 
     # ---------- confirm (spec 7) ----------
     def resolve_confirm(self, yes: bool) -> None:

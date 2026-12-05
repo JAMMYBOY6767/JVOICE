@@ -80,6 +80,18 @@ class OpenPath(_A):
     path: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=260)]
 
 
+class CreateFile(_A):
+    path: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)] = Field(
+        description="File name, optionally in a folder: 'shopping list.txt', 'Desktop/notes.md', 'work/plan.txt'. "
+                    "Relative paths go in Documents. No extension = .txt.")
+    text: Annotated[str, StringConstraints(max_length=100_000)] = Field("", description="What to put in the file.")
+
+
+class CreateFolder(_A):
+    path: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)] = Field(
+        description="Folder name, e.g. 'Projects' or 'Desktop/Photos 2026'. Relative paths go in Documents.")
+
+
 class ClipboardWrite(_A):
     text: Annotated[str, StringConstraints(max_length=10_000)]
 
@@ -130,6 +142,8 @@ ARG_MODELS: dict[str, type[BaseModel]] = {
     "find_files": FindFiles,
     "open_file": OpenPath,
     "open_folder": OpenPath,
+    "create_file": CreateFile,
+    "create_folder": CreateFolder,
     "screenshot": NoArgs,
     "clipboard_read": NoArgs,
     "clipboard_write": ClipboardWrite,

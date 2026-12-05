@@ -5,13 +5,6 @@ from jammyvoice.core.events import Event
 QtCore = pytest.importorskip("PySide6.QtCore")
 
 
-@pytest.fixture(scope="module")
-def app():
-    from PySide6.QtCore import QCoreApplication
-
-    return QCoreApplication.instance() or QCoreApplication([])
-
-
 @pytest.fixture
 def bridge(app):
     from jammyvoice.ui.bridge import Bridge

@@ -124,3 +124,50 @@ def test_virtual_mics_are_flagged():
     assert is_virtual("Camo")
     assert not is_virtual("Microphone Array (Realtek High Definition Audio)")
     assert not is_virtual("Headset Microphone (Jabra)")
+
+
+def test_find_device_accepts_full_name_for_truncated_mme_entry():
+    devs = [
+        {"name": "Microphone Array (Realtek High ", "max_input_channels": 2, "max_output_channels": 0},
+        {"name": "Microphone Array (Realtek High Definition Audio)", "max_input_channels": 2, "max_output_channels": 0},
+    ]
+    assert find_device("Microphone Array (Realtek High Definition Audio)", "input", devs) == 0
+
+
+def test_list_devices_full_names_no_mappers():
+    from jammyvoice.audio.capture import list_devices
+
+    apis = [{"name": "MME"}, {"name": "Windows DirectSound"}]
+    devs = [
+        {"name": "Microsoft Sound Mapper - Input", "max_input_channels": 2, "max_output_channels": 0, "hostapi": 0},
+        {"name": "Microphone Array (Realtek High ", "max_input_channels": 2, "max_output_channels": 0, "hostapi": 0},
+        {"name": "Primary Sound Capture Driver", "max_input_channels": 2, "max_output_channels": 0, "hostapi": 1},
+        {"name": "Microphone Array (Realtek High Definition Audio)", "max_input_channels": 2, "max_output_channels": 0, "hostapi": 1},
+        {"name": "Speakers (Realtek)", "max_input_channels": 0, "max_output_channels": 2, "hostapi": 1},
+    ]
+    assert list_devices("input", devs, apis) == ["Microphone Array (Realtek High Definition Audio)"]
+    assert list_devices("output", devs, apis) == ["Speakers (Realtek)"]
+
+
+async def test_switch_reopens_without_mic_lost():
+    bus = EventBus()
+    events = bus.subscribe()
+    opened = []
+
+    def open_stream(device, rate, block, callback):
+        s = FakeStream(callback, 50)
+        opened.append(device)
+        return s
+
+    mic = MicStream(None, bus=bus, open_stream=open_stream, stall_timeout=0.05)
+    frames = mic.frames()
+    await asyncio.wait_for(anext(frames), 1)
+    mic.switch("Voicemod")
+    for _ in range(60):  # drain the old stream's frames until the new one opens
+        await asyncio.wait_for(anext(frames), 2)
+        if len(opened) == 2:
+            break
+    assert len(opened) == 2 and mic.device == "Voicemod"
+    types = [t for _ in range(events.qsize()) if (t := events.get_nowait().type) not in ("mic_open",)]
+    assert "mic_lost" not in types
+    mic.close()

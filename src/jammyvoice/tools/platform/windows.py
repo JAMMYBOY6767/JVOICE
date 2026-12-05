@@ -147,6 +147,15 @@ class WindowsPlatform:
         if not ctypes.windll.user32.LockWorkStation():
             raise OSError("LockWorkStation failed")
 
+    def list_apps(self) -> list:
+        """Everything in Start > All apps: desktop programs and Store apps alike."""
+        import win32com.client
+
+        from jammyvoice.tools.apps import App
+
+        items = win32com.client.Dispatch("Shell.Application").NameSpace("shell:AppsFolder").Items()
+        return [App(str(i.Name), str(i.Path)) for i in items if i.Name and i.Path]
+
     # ---------- phase 5 ----------
     @staticmethod
     def _windows_of(target: str) -> list[int]:

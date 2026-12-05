@@ -54,6 +54,34 @@ def resolve_under_roots(raw: str, roots: list[Path]) -> Path:
     raise PathDenied("I can't find that")
 
 
+def new_path(raw: str, roots: list[Path], default: Path | None = None) -> Path:
+    """Where a NEW file or folder may go: inside a root, never on top of something.
+    'notes.txt' -> <default>/notes.txt; 'Desktop/notes.txt' -> the Desktop root.
+    An existing name gets ' (2)', ' (3)'... Raises PathDenied."""
+    if not roots:
+        raise PathDenied("no folders are allowed (files.roots is empty)")
+    raw = os.path.expandvars(os.path.expanduser(raw.strip().strip('"')))
+    p = Path(raw)
+    if p.is_absolute():
+        target = p
+    else:
+        first = p.parts[0].lower() if p.parts else ""
+        named = [r for r in roots if r.name.lower() == first]
+        target = (named[0] / Path(*p.parts[1:])) if named and len(p.parts) > 1 else (default or roots[0]) / p
+    parent = target.parent.resolve()
+    root = next((r for r in roots if _inside(parent, r)), None)
+    if root is None or ".." in p.parts:
+        raise PathDenied("that's outside the folders I'm allowed to use")
+    target = parent / target.name
+    if not target.name or target.name in (".", ".."):
+        raise PathDenied("that isn't a valid name")
+    stem, suffix, n = target.stem, target.suffix, 2
+    while target.exists():
+        target = parent / f"{stem} ({n}){suffix}"
+        n += 1
+    return target
+
+
 def is_runnable(p: Path) -> bool:
     return p.suffix.lower() in RUNNABLE_EXT
 

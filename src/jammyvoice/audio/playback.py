@@ -25,6 +25,14 @@ class Player:
     def level(self) -> float:
         return self._level
 
+    @property
+    def device(self) -> str | None:
+        return self._device
+
+    def switch(self, device: str | None) -> None:
+        """Takes effect from the next thing said."""
+        self._device = device
+
     def stop(self) -> None:
         """Safe from any thread. Cuts audio within one slice."""
         self._stop.set()

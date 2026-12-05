@@ -41,6 +41,12 @@ class FakePlatform:
     def lock(self):
         self.calls.append(("lock",))
 
+    def list_apps(self):
+        from jammyvoice.tools.apps import App
+
+        return [App("Spotify", "C:/Users/x/AppData/Roaming/Spotify/Spotify.exe"),
+                App("Minecraft for Windows", "Microsoft.MinecraftUWP_8wekyb3d8bbwe!Game")]
+
     def close(self, target):
         self.calls.append(("close", target))
         return 1 if target == "notepad.exe" else 0
@@ -99,8 +105,8 @@ async def test_open_known_alias_case_insensitive(env):
 
 
 async def test_open_unknown_alias_runs_nothing(env):
-    res = await call(env, "open_app", {"alias": "spotify"})
-    assert not res.ok and "spotify" in res.say
+    res = await call(env, "open_app", {"alias": "photoshop"})
+    assert not res.ok and "photoshop" in res.say
     assert not [c for c in env[1].calls if c[0] == "launch"]
 
 
@@ -228,3 +234,45 @@ async def test_power_schedules_and_reports(full):
     # the assistant starts the timer when it starts listening for "cancel", not now
     assert full[3] == [] and full[4] == ["shutdown"]
     assert "10 seconds" in res.say
+
+
+async def test_open_installed_app_by_name(full):
+    res = await fcall(full, "open_app", {"alias": "minecraft"})
+    assert res.ok and res.say == "Opening Minecraft for Windows, sir."
+    assert ("launch", r"shell:AppsFolder\Microsoft.MinecraftUWP_8wekyb3d8bbwe!Game") in full[1].calls
+
+
+async def test_alias_wins_over_start_menu(full):
+    await fcall(full, "open_app", {"alias": "notepad"})
+    assert ("launch", "notepad.exe") in full[1].calls
+
+
+async def test_unknown_app(full):
+    res = await fcall(full, "open_app", {"alias": "photoshop"})
+    assert not res.ok and "Start menu" in res.say
+
+
+async def test_close_desktop_app_by_exe(full):
+    await fcall(full, "close_app", {"alias": "spotify"})
+    assert ("close", "C:/Users/x/AppData/Roaming/Spotify/Spotify.exe") in full[1].calls
+
+
+async def test_create_file_in_default_folder(full):
+    res = await fcall(full, "create_file", {"path": "shopping list", "text": "eggs\nmilk"})
+    p = full[2] / "shopping list.txt"
+    assert res.ok and p.read_text(encoding="utf-8") == "eggs\nmilk"
+    again = await fcall(full, "create_file", {"path": "shopping list.txt", "text": "new"})
+    assert again.data["created"].endswith("shopping list (2).txt")
+    assert p.read_text(encoding="utf-8") == "eggs\nmilk"  # never overwritten
+
+
+async def test_create_file_refuses_outside_and_scripts(full):
+    assert not (await fcall(full, "create_file", {"path": "../evil.txt"})).ok
+    assert not (await fcall(full, "create_file", {"path": "C:/Windows/evil.txt"})).ok
+    res = await fcall(full, "create_file", {"path": "run.bat", "text": "del *"})
+    assert not res.ok and not (full[2] / "run.bat").exists()
+
+
+async def test_create_folder(full):
+    res = await fcall(full, "create_folder", {"path": "Projects/2026"})
+    assert res.ok and (full[2] / "Projects" / "2026").is_dir()

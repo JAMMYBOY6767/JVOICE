@@ -1,0 +1,53 @@
+
+import pytest
+
+pytest.importorskip("PySide6.QtWidgets")
+
+MICS = ["Microphone Array (Realtek High Definition Audio)", "Microphone (Voicemod Virtual Audio Device (WDM))"]
+SPEAKERS = ["Speaker/HP (Realtek High Definition Audio)"]
+
+
+def make(app, **kw):
+    from jammyvoice.ui.settings import SettingsWindow
+
+    calls = []
+    args = dict(
+        inputs=MICS, outputs=SPEAKERS, current_input="Microphone Array", current_output=None,
+        on_devices=lambda m, s: calls.append((m, s)), on_test_sound=lambda: calls.append("test"),
+        level=lambda: 0.5, startup_on=False, on_startup=lambda on: True, on_edit_config=lambda: None,
+    )
+    args.update(kw)
+    return SettingsWindow(**args), calls
+
+
+def test_partial_config_name_selects_the_full_device(app):
+    w, _ = make(app)
+    assert w.mic.currentData() == MICS[0]
+    assert w.speaker.currentText() == "System default" and w.speaker.currentData() is None
+
+
+def test_unplugged_device_stays_listed(app):
+    w, _ = make(app, current_output="USB Headset")
+    assert w.speaker.currentText() == "USB Headset (not connected)"
+    assert w.speaker.currentData() == "USB Headset"
+
+
+def test_choosing_a_device_applies_both(app):
+    w, calls = make(app)
+    w.mic.setCurrentIndex(2)
+    assert calls == [(MICS[1], None)]
+    w.speaker.setCurrentIndex(1)
+    assert calls[-1] == (MICS[1], SPEAKERS[0])
+    assert "Saved" in w.status.text()
+
+
+def test_save_error_is_shown(app):
+    w, _ = make(app, on_devices=lambda m, s: "In use now, but not saved: locked")
+    w.mic.setCurrentIndex(0)
+    assert "not saved" in w.status.text()
+
+
+def test_startup_failure_unticks(app):
+    w, _ = make(app, on_startup=lambda on: False)
+    w.startup.setChecked(True)
+    assert not w.startup.isChecked() and "Couldn't" in w.status.text()

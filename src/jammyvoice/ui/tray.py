@@ -16,7 +16,7 @@ STATE_WORDS = {
 
 class Tray:
     def __init__(self, *, on_toggle_overlay: Callable[[], None], on_mute: Callable[[bool], None],
-                 on_settings: Callable[[], None], on_logs: Callable[[], None], on_quit: Callable[[], None],
+                 on_settings: Callable[[], None], on_edit_config: Callable[[], None], on_logs: Callable[[], None], on_quit: Callable[[], None],
                  on_startup: Callable[[bool], None] | None = None, startup_on: bool = False):
         self._icons = {"normal": dial_icon(BRASS), "alert": dial_icon(SIGNAL)}
         self.icon = QSystemTrayIcon(self._icons["normal"])
@@ -26,8 +26,10 @@ class Tray:
         self.show_action.triggered.connect(on_toggle_overlay)
         self.mute_action = QAction("Mute microphone", menu, checkable=True)
         self.mute_action.triggered.connect(on_mute)
-        settings = QAction("Open settings", menu)
+        settings = QAction("Settings…", menu)
         settings.triggered.connect(on_settings)
+        edit_config = QAction("Edit config file", menu)
+        edit_config.triggered.connect(on_edit_config)
         self.startup_action = QAction("Start with Windows", menu, checkable=True)
         self.startup_action.setChecked(startup_on)
         if on_startup is not None:
@@ -42,6 +44,7 @@ class Tray:
         if on_startup is not None:
             menu.addAction(self.startup_action)
         menu.addAction(settings)
+        menu.addAction(edit_config)
         menu.addAction(logs)
         menu.addSeparator()
         menu.addAction(quit_)

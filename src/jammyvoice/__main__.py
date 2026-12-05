@@ -187,12 +187,15 @@ def _main_overlay() -> int:
     from PySide6.QtCore import QMetaObject, Qt, QTimer
     from PySide6.QtWidgets import QApplication, QMessageBox
 
+    from jammyvoice.audio.capture import list_devices
+    from jammyvoice.config.edit import set_audio
     from jammyvoice.core.states import Trigger
     from jammyvoice.ui import shortcuts
     from jammyvoice.ui.bridge import Bridge
     from jammyvoice.ui.icon import dial_icon
     from jammyvoice.ui.motion import reduced_motion_enabled
     from jammyvoice.ui.overlay import create_overlay
+    from jammyvoice.ui.settings import SettingsWindow
     from jammyvoice.ui.tray import Tray
 
     shortcuts.set_process_app_id()
@@ -254,10 +257,63 @@ def _main_overlay() -> int:
             tray.startup_action.setChecked(shortcuts.startup_enabled())
             tray.icon.showMessage("JammyVoice", f"Couldn't change start with Windows: {e}")
 
+    def edit_config() -> None:
+        os.startfile(ROOT / "config.yaml")  # noqa: S606 -- the user's own file
+
+    def set_devices(mic: str | None, speaker: str | None) -> str | None:
+        """From the settings window: use them now, and keep them for next time."""
+        if core.asst is not None:
+            core.call(core.asst.set_audio_devices, mic, speaker)
+        try:
+            set_audio(ROOT / "config.yaml", mic, speaker)
+        except Exception as e:  # noqa: BLE001
+            log.exception("saving audio devices failed")
+            return f"In use now, but not saved: {e}"
+        return None
+
+    def startup_from_settings(on: bool) -> bool:
+        try:
+            shortcuts.set_startup(on)
+        except Exception:  # noqa: BLE001
+            log.exception("start with windows failed")
+            return False
+        tray.startup_action.setChecked(on)
+        return True
+
+    settings_win = None
+
+    def open_settings() -> None:
+        nonlocal settings_win
+        if settings_win is not None and settings_win.isVisible():
+            settings_win.raise_()
+            settings_win.activateWindow()
+            return
+        try:
+            inputs, outputs = list_devices("input"), list_devices("output")
+        except Exception:  # noqa: BLE001
+            log.exception("listing audio devices failed")
+            inputs, outputs = [], []
+        a = core.asst
+        settings_win = SettingsWindow(
+            inputs=inputs, outputs=outputs,
+            current_input=a.mic.device if a is not None else cfg.audio.input_device,
+            current_output=a.player.device if a is not None else cfg.audio.output_device,
+            on_devices=set_devices,
+            on_test_sound=lambda: core.asst is not None and core.call(core.asst.test_speaker),
+            level=lambda: bridge.micLevel,
+            startup_on=shortcuts.startup_enabled(),
+            on_startup=startup_from_settings,
+            on_edit_config=edit_config,
+        )
+        settings_win.show()
+        settings_win.raise_()
+        settings_win.activateWindow()
+
     tray = Tray(
         on_toggle_overlay=toggle_overlay,
         on_mute=mute,
-        on_settings=lambda: os.startfile(ROOT / "config.yaml"),  # noqa: S606 -- the user's own file
+        on_settings=open_settings,
+        on_edit_config=edit_config,
         on_logs=lambda: os.startfile(ROOT / "logs"),  # noqa: S606
         on_quit=quit_,
         on_startup=startup,

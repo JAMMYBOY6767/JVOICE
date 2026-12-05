@@ -163,6 +163,36 @@ class LearnedForget(_A):
     word: _s(1, 40) = Field(description="The word or name to stop reinterpreting, as heard or as meant")
 
 
+class DjPlay(_A):
+    mood: str = Field("", max_length=80, description="A preset (late night, gaming, focus, energetic, chill, "
+                      "cinematic, discovery, minecraft building, coding, relaxing) or any mood in words")
+    count: int = Field(5, ge=3, le=10)
+    start_now: bool = Field(False, description="true only if the user asked to play it now / switch the music; "
+                            "otherwise it's queued after what's playing")
+
+
+class MusicRate(_A):
+    stars: int = Field(ge=1, le=5)
+
+
+class TasteEdit(_A):
+    action: Literal["add", "remove"]
+    which: Literal["likes", "dislikes"]
+    value: _s(1, 40) = Field(description="A genre or artist")
+
+
+class GameStart(_A):
+    game: Literal["trivia", "music_trivia", "riddles", "twenty_questions", "would_you_rather", "guess_the_song",
+                  "guess_the_artist", "roulette", "random"]
+    difficulty: Literal["easy", "medium", "hard"] = "medium"
+    rounds: int = Field(5, ge=1, le=10)
+    genre: str = Field("", max_length=40, description="For music games: a genre to stick to")
+
+
+class GameAnswer(_A):
+    text: _s(1, 200)
+
+
 class TutorialStart(_A):
     goal: str = Field("", max_length=200,
                       description="What the user wants to do, e.g. 'install OBS'. Empty if they didn't say.")
@@ -267,6 +297,16 @@ ARG_MODELS: dict[str, type[BaseModel]] = {
     "learned_list": NoArgs,
     "learned_forget": LearnedForget,
     "learned_clear": NoArgs,
+    "dj_play": DjPlay,
+    "dj_why": NoArgs,
+    "music_rate": MusicRate,
+    "taste_show": NoArgs,
+    "taste_edit": TasteEdit,
+    "taste_clear": NoArgs,
+    "game_start": GameStart,
+    "game_answer": GameAnswer,
+    "game_stop": NoArgs,
+    "game_again": NoArgs,
     "spotify_now_playing": NoArgs,
     "spotify_like": SpotifyLike,
     "spotify_queue": SpotifyQueue,

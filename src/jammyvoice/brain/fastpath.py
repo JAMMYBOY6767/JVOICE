@@ -313,13 +313,84 @@ def _shortcut(text: str) -> FastIntent | None:
     return None
 
 
+# ---------- After Hours: the DJ, roulette and games ----------
+_PRESET = "|".join(re.escape(w) for w in sorted(
+    ["late night", "night", "after hours", "midnight", "gaming", "focus", "study", "studying", "work", "working",
+     "concentration", "energetic", "workout", "gym", "party", "hype", "upbeat", "chill", "chilled", "calm",
+     "mellow", "cinematic", "epic", "movie", "film", "discovery", "random discovery", "minecraft",
+     "minecraft building", "building", "coding", "programming", "relaxing", "relax", "sleep", "soothing"],
+    key=len, reverse=True))
+_GAME = {"trivia": "trivia", "a quiz": "trivia", "quiz": "trivia", "music trivia": "music_trivia",
+         "music quiz": "music_trivia", "riddles": "riddles", "a riddle": "riddles", "riddle": "riddles",
+         "20 questions": "twenty_questions", "twenty questions": "twenty_questions",
+         "would you rather": "would_you_rather", "guess the song": "guess_the_song",
+         "name that tune": "guess_the_song", "guess the artist": "guess_the_artist",
+         "music roulette": "roulette", "roulette": "roulette", "a random challenge": "random",
+         "random challenge": "random", "a random game": "random", "a game": "random", "random game": "random"}
+_GAME_RX = "|".join(re.escape(g) for g in sorted(_GAME, key=len, reverse=True))
+_FUN = [
+    (re.compile(rf"(?:(?P<v>play|put on|start|give me|queue(?: up)?|line up|i want|i need|dj)(?: me)? )?"
+                rf"(?:a |an |some |my )?(?P<p>{_PRESET})(?: music| set| mix| session| playlist| vibes?| songs| "
+                rf"tunes| tracks| soundtrack)+(?: please)?"), "dj"),
+    (re.compile(rf"(?:soundtrack|dj) mode(?: for| on)?(?: (?P<p>.{{2,60}}))?"), "dj"),
+    (re.compile(r"(?:be my dj|dj (?:for me|something|me something)|(?:start|play) (?:a )?dj (?:set|session))"
+                r"(?: for (?P<p>.{2,60}))?"), "dj"),
+    (re.compile(rf"(?:let'?s |can we |shall we |i want to |start |play |begin )?(?:play )?(?:a )?(?:game of |round of )?"
+                rf"(?P<g>{_GAME_RX})(?: game| round)?(?:,? (?:on )?(?P<d>easy|medium|hard)(?: mode| difficulty)?)?"
+                rf"(?: (?:with |of )?(?P<genre>[a-z &'-]{{2,30}}?)(?: music| songs| tracks)?)?(?: please)?"), "game"),
+    (re.compile(r"(?:play (?:that |it )?again|another (?:game|round)|rematch|same again|one more (?:game|round))"),
+     "again"),
+    (re.compile(r"(?:why (?:did you (?:pick|choose)|these|those) (?:these |those |that |this |them )?(?:songs?|tracks?|"
+                r"ones?|one|set)?|explain (?:your|the|those) (?:picks|choices|songs)|why (?:that|this) (?:song|one|set))"),
+     "why"),
+    (re.compile(r"(?:rate (?:this|it|this song|this track|the song)|i(?:'d| would) (?:rate|give) (?:this|it)) "
+                r"(?P<n>[a-z0-9]+)(?: stars?)?(?: out of (?:five|5))?"), "rate"),
+    (re.compile(r"i (?P<f>love|adore|like|hate|dislike|can't stand|cannot stand|loathe) (?:this|this song|this track|"
+                r"this one|that song)"), "rate"),
+    (re.compile(r"(?:what(?:'s| is) my (?:music )?taste|what do you know about my (?:music|taste)|"
+                r"what (?:music|songs) do i like|show my (?:music )?(?:taste|profile))"), "taste"),
+]
+_FEEL = {"love": 5, "adore": 5, "like": 4, "dislike": 2, "hate": 1, "can't stand": 1, "cannot stand": 1, "loathe": 1}
+
+
+def _fun(t: str) -> FastIntent | None:
+    t = t.strip()
+    for rx, kind in _FUN:
+        mo = rx.fullmatch(t)
+        if not mo:
+            continue
+        g = {k: v for k, v in mo.groupdict().items() if v}
+        if kind == "dj":
+            p = (g.get("p") or "").strip()
+            now = g.get("v") in ("play", "put on") or t.startswith(("play ", "put on "))
+            return FastIntent("dj_play", {"mood": p, "start_now": now})
+        if kind == "game":
+            game = _GAME[g["g"]]
+            genre = g.get("genre", "").strip() if game in ("music_trivia", "guess_the_song", "roulette") else ""
+            if g.get("genre") and not genre:
+                continue  # "trivia about cats": the model can set that up
+            return FastIntent("game_start", {"game": game, "difficulty": g.get("d", "medium"), "genre": genre})
+        if kind == "again":
+            return FastIntent("game_again", {})
+        if kind == "why":
+            return FastIntent("dj_why", {})
+        if kind == "rate":
+            n = _FEEL[g["f"]] if g.get("f") else words_to_int(g["n"])
+            if n is None or not 1 <= n <= 5:
+                return None
+            return FastIntent("music_rate", {"stars": n})
+        if kind == "taste":
+            return FastIntent("taste_show", {})
+    return None
+
+
 def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
     t = normalise(text)
     if not t:
         return None
     if is_kill(t):
         return KillIntent()
-    made = _shortcut(text) or _tutorial(text)
+    made = _shortcut(text) or _tutorial(text) or _fun(t) or _fun(" ".join(re.sub(r"[^a-z0-9' ]+", " ", strip_wake(text).lower()).split()))
     if made is not None:
         return made
     for rx, tool, args in _RULES:

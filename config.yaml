@@ -142,6 +142,16 @@ safety:
     learned_list: SAFE       # what I've learned you mean ("Sean" -> Chon)
     learned_forget: SAFE
     learned_clear: CONFIRM
+    dj_play: SAFE            # After Hours: DJ sets are queued after the current song unless you say play
+    dj_why: SAFE
+    music_rate: SAFE
+    taste_show: SAFE
+    taste_edit: SAFE
+    taste_clear: CONFIRM
+    game_start: SAFE         # the arcade: trivia, riddles, 20 questions, music roulette...
+    game_answer: SAFE
+    game_stop: SAFE
+    game_again: SAFE
     find_files: SAFE
     open_file: SAFE
     open_folder: SAFE

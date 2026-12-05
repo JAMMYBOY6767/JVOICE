@@ -215,6 +215,7 @@ class Assistant:
         self._last_heard = ""  # your last request as I heard it, for "I meant ..."
         self._lex_made: list[str] = []  # what I reinterpreted last turn, not yet challenged
         self._register_learning()
+        self._register_fun()
         self.tutor = Tutor(cfg.tutorial, cfg.brain.address, self._tutor_fingerprint, self._tutor_look,
                            self._tutor_say, self._tutor_free,
                            lambda goal: self.emit("tutorial", None, goal=goal or ""))
@@ -697,7 +698,9 @@ class Assistant:
             self._log_turn(tid, origin, text, "", "kill", timer, raw=raw)
             return "kill"
         too_short = r.tier != 0 and len(text.split()) < 2  # one-word scraps in a follow-up are noise
-        if quiet and (r.tier is None or too_short or is_echo(text, self._last_reply)):
+        # a game answer often repeats words of the question ("fly, or be invisible?" - "fly")
+        echo = is_echo(text, self._last_reply) and not (r.reason == "game" and len(text.split()) <= 5)
+        if quiet and (r.tier is None or too_short or echo):
             self._log_turn(tid, origin, text, "", "echo" if text else "empty", timer, raw=raw)
             return "drop"
         spoke = await self._respond(tid, timer, text, origin, r, audio_s=round(audio.size / 16000, 2), raw=raw)
@@ -878,6 +881,8 @@ class Assistant:
             log.info("shortcut", extra={"phrase": sc.phrase, "does": sc.does})
             text = sc.does
         r = route(text, self.cfg.brain, self.aliases, self._routines)
+        if self.arcade.active and r.tier in (1, 2):  # a game is on: what you say is your answer
+            return text, Route(0, FastIntent("game_answer", {"text": text[:200]}), "game")
         if hints and r.tier in (1, 2):  # not sure enough to change your words: let the model weigh it
             text += " [" + "; ".join(f'"{h.entry.heard}" may mean "{h.entry.meant}"' for h in hints) + "]"
         return text, r
@@ -913,6 +918,37 @@ class Assistant:
                        flags=re.I)
         again, r = self._route(fixed)  # the corrected request runs like any other, through the same gate
         return again, replace(r, preface=f"Ah, {t.meant}. My apologies, {a}.")
+
+    def _register_fun(self) -> None:
+        """After Hours: the DJ, Music Roulette and the arcade."""
+        from jammyvoice.arcade.games import Arcade
+        from jammyvoice.core.lines import Voice
+        from jammyvoice.music.dj import DJ
+        from jammyvoice.music.port import MusicPort
+        from jammyvoice.music.taste import Taste
+        from jammyvoice.tools.fun import register_fun
+
+        a = self.cfg.brain.address
+        self.taste = Taste(self.root / "data" / "taste.json" if self.root is not None else None)
+        voice = Voice(a)
+        port = MusicPort(self.registry)
+        self.dj = DJ(self._ask_fast, port, self.taste, voice)
+        self.arcade = Arcade(self._ask_fast, port, self.taste, voice)
+        register_fun(self.registry, self.dj, self.arcade, self.taste, a)
+
+    async def _ask_fast(self, system: str, user: str, max_tokens: int = 400) -> str:
+        """One quick answer from the fast model, for the DJ and the games. Never sees tools."""
+        from jammyvoice.brain.client import TextDelta
+        from jammyvoice.brain.prompts import request_options
+
+        slot = self.agent.models[1]
+        extra = request_options(slot.cfg, False).get("extra_body")
+        msgs = [{"role": "system", "content": system}, {"role": "user", "content": user[:4000]}]
+        out = ""
+        async for d in self.client.stream_chat(slot.id, msgs, extra_body=extra, max_tokens=max_tokens):
+            if isinstance(d, TextDelta):
+                out += d.text
+        return out
 
     def _register_learning(self) -> None:
         a = self.cfg.brain.address

@@ -82,7 +82,7 @@ class BrainConfig(_S):
 
 
 class HotkeyConfig(_S):
-    push_to_talk: str = "right ctrl"
+    push_to_talk: str = "ctrl"  # either Ctrl, held on its own (Ctrl+C etc. never count)
     kill: str = "ctrl+alt+q"
     toggle_overlay: str = "ctrl+alt+j"
     type_request: str = "ctrl+alt+k"  # open the text box

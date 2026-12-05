@@ -80,3 +80,10 @@ def test_unsided_key_still_matches_by_scan_code():
 
     is_ptt = ptt_matcher("f9", (67,))
     assert is_ptt("f9", 67) and is_ptt(None, 67) and not is_ptt("f10", 68)
+
+
+def test_plain_ctrl_means_either_ctrl():
+    from jammyvoice.core.hotkeys import ptt_matcher
+
+    is_ptt = ptt_matcher("ctrl", (29, 57629, 57373))
+    assert is_ptt("ctrl", 29) and is_ptt("right ctrl", 29) and not is_ptt("c", 46)

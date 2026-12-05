@@ -417,7 +417,7 @@ class Assistant:
                 self._finish_recording(speech_end_at=time.perf_counter())
 
     def kill(self, source: str = "kill_hotkey") -> None:
-        # Right Ctrl is push-to-talk, so Right-Ctrl+Alt+Q starts a recording first: drop it
+        # Ctrl is push-to-talk, so Ctrl+Alt+Q may start a recording first: drop it
         self._ptt_held, self._recording, self._frames, self._ptt_tail = False, False, [], None
         self.dispatch(T.KILL, source=source)
 

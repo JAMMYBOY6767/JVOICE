@@ -3,6 +3,7 @@
 Pure functions; the router (phase 4) reuses is_kill as part of tier 0.
 """
 
+import difflib
 import re
 
 _WORD = re.compile(r"[a-z0-9']+")
@@ -55,27 +56,60 @@ def is_kill(text: str, strict: bool = False, said: str = "") -> bool:
     return rest in _KILL
 
 
+# little words every sentence shares: "do you like cheese?" is not an echo of "I do like trees"
+_SMALL = {"i", "you", "we", "they", "he", "she", "it", "me", "us", "them", "my", "your", "a", "an", "the", "to", "of",
+          "and", "or", "but", "is", "are", "was", "were", "be", "do", "does", "did", "have", "has", "had", "in", "on",
+          "at", "for", "with", "what", "how", "why", "can", "could", "would", "will", "that", "this", "so", "like",
+          "just", "sir", "there", "about", "it's", "i'm", "you're", "any", "some", "if"}
+
+
 def is_echo(text: str, last_reply: str, min_words: int = 2, overlap: float = 0.75) -> bool:
-    """True when a transcript is mostly words from what we just said (speaker bleed)."""
+    """True when a transcript is mostly words from what we just said (speaker bleed).
+    Only the words that carry meaning are compared."""
     w = words(text)
     said = set(words(last_reply))
     if len(w) < min_words or not said:
         return False
-    return sum(x in said for x in w) / len(w) >= overlap
+    content = [x for x in w if x not in _SMALL]
+    if not content:
+        return sum(x in said for x in w) / len(w) >= overlap and len(w) >= 3
+    return sum(x in said for x in content) / len(content) >= overlap
 
 
 # what people say before a name: "morning, Jarvis", "good evening Jarvis", "oi Jarvis"
-_GREETING = (r"(?:hey|hi|hiya|hello|hallo|yo|oi|ok|okay|alright|right|morning|evening|afternoon|night|good|there|"
-             r"so|um|uh|er|ah|oh|well|excuse me|sup|howdy|greetings|cheers|thanks|thank you|and)")
-_CALLED_FIRST = re.compile(rf"^\W*(?:{_GREETING}\W+){{0,3}}{_WAKE_NAMES}\b[\s,.!?:;-]*(?P<rest>.*)$", re.I)
-_CALLED_LAST = re.compile(rf"^(?P<rest>.+?)\s*,\s*{_WAKE_NAMES}[\s.!?]*$", re.I)
+_GREETING = {"hey", "hi", "hiya", "hello", "hallo", "yo", "oi", "ok", "okay", "alright", "right", "morning",
+             "evening", "afternoon", "night", "good", "there", "so", "um", "uh", "er", "ah", "oh", "well", "excuse",
+             "me", "sup", "wassup", "whatsup", "howdy", "greetings", "cheers", "thanks", "thank", "you", "and", "ay",
+             "aye", "hola", "evenin", "mornin", "g'day", "sir", "mr", "mister", "dear", "man", "bro", "dude"}
+# one word before the name is a greeting ("Wassup Jarvis") unless it's one of these ("the Jarvis thing")
+_NOT_GREETING = {"the", "a", "an", "to", "of", "about", "for", "with", "from", "by", "in", "on", "at", "that",
+                 "this", "my", "your", "our", "their", "his", "her", "its", "is", "was", "and", "or", "but", "like"}
+_NAME = "jarvis"
+_NAME_LIKE = {"jarvis", "travis", "jervis", "javis", "jarvas", "jarvus", "garvis", "charvis", "jarviss", "jarvi"}
+_WORD_SPAN = re.compile(r"[A-Za-z0-9']+")
+
+
+def _is_name(word: str) -> bool:
+    w = word.lower().strip("'")
+    if w.endswith("'s"):
+        return False  # "Jarvis's settings" is about me, not to me
+    return w in _NAME_LIKE or difflib.SequenceMatcher(None, w, _NAME).ratio() >= 0.75
 
 
 def called_by_name(text: str) -> str | None:
     """'Morning Jarvis' -> '' and 'Jarvis, what time is it' -> 'what time is it': you spoke to me.
-    None when the name is not said to me ('I told Jarvis yesterday')."""
-    for rx in (_CALLED_FIRST, _CALLED_LAST):
-        mo = rx.match(text.strip())
-        if mo:
-            return mo.group("rest").strip(" ,.!?")
+    None when the name is not said to me ('I told Jarvis yesterday'). Whisper's spellings count
+    (Jervis, Javis, Charvis), and any one word may come before it ('Wassup Jarvis')."""
+    text = text.strip()
+    spans = list(_WORD_SPAN.finditer(text))
+    for i, m in enumerate(spans[:5]):
+        if not _is_name(m.group()):
+            continue
+        before = [w.group().lower() for w in spans[:i]]
+        if all(w in _GREETING for w in before) or (len(before) == 1 and before[0] not in _NOT_GREETING):
+            return text[m.end():].strip(" ,.!?:;-")
+        break
+    # "What time is it, Jarvis?"
+    if len(spans) >= 2 and _is_name(spans[-1].group()) and text[: spans[-1].start()].rstrip().endswith(","):
+        return text[: spans[-1].start()].strip(" ,.!?:;-")
     return None

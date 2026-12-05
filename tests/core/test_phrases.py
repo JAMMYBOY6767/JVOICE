@@ -74,3 +74,23 @@ def test_called_by_name(text, rest):
 @pytest.mark.parametrize("text", ["I told Jarvis about it", "Harvest", "the jarvis thing is cool", "", "hello there"])
 def test_not_called_by_name(text):
     assert called_by_name(text) is None
+
+
+@pytest.mark.parametrize("text,rest", [
+    ("Wassup Jarvis", ""), ("Ay, Jarvis.", ""), ("Hello, Charvis.", ""), ("Yo Javis, play some music", "play some music"),
+    ("Good morning there, Jervis!", ""), ("Jarvus", ""),
+])
+def test_called_by_name_forgives_spellings(text, rest):
+    assert called_by_name(text) == rest
+
+
+@pytest.mark.parametrize("text", ["I told Jarvis about it", "my friend Davis came over", "Jarvis's settings are odd",
+                                  "the harvest was good", "we watched a film about Jarvis"])
+def test_not_called_by_name_either(text):
+    assert called_by_name(text) is None
+
+
+def test_a_new_question_is_not_an_echo():
+    reply = "I do like trees, sir. They give us shade. What sort of tree were you thinking of?"
+    assert not is_echo("Do you like cheese?", reply)
+    assert is_echo("they give us shade", reply)

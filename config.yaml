@@ -63,7 +63,7 @@ brain:
   auto_remember: true       # remember lasting facts you mention (he says so); false = only when asked
 
 hotkeys:
-  push_to_talk: right ctrl  # hold to talk
+  push_to_talk: ctrl        # hold either Ctrl on its own to talk (Ctrl+C, Ctrl+V never count)
   kill: ctrl+alt+q          # stop everything now
   toggle_overlay: ctrl+alt+j
   type_request: ctrl+alt+k  # type to Jarvis instead of talking

@@ -1198,7 +1198,7 @@ class Assistant:
             try:
                 if r.tier is None:
                     status = "empty"
-                    put(f"I didn't catch that, {a}.")
+                    put(f"I'm afraid I didn't quite catch that, {a}.")
                 elif r.tier == 0:
                     model = "tier0"
                     timer.mark(FIRST_TOKEN)  # no model: the "first token" is the routing decision

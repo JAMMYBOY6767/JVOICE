@@ -151,7 +151,7 @@ async def test_agent_offline_message():
     script = Script(BrainError("network"), BrainError("network"))
     agent, *_ = make(script)
     out = await run(agent)
-    assert out == ["I can't reach my brain, sir. Simple commands still work."]
+    assert out == ["I'm afraid I can't reach my brain, sir. Simple commands still work, mind you."]
     assert len(script.requests) == 1  # same host for both tiers: don't double the wait
 
 
@@ -166,7 +166,7 @@ async def test_agent_rate_limit():
     script = Script(BrainError("rate_limit", 1.0), say("Back, sir."))
     agent, *_ = make(script)
     out = await run(agent)
-    assert out == ["I'm being rate-limited, sir. Give me a moment.", "Back, sir."]
+    assert out == ["I'm being asked to wait my turn, sir. One moment, if I may.", "Back, sir."]
 
 
 async def test_auth_error_is_spoken_plainly():

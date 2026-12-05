@@ -74,7 +74,7 @@ class BrainConfig(_S):
     max_spoken_sentences: int = Field(6, ge=1, le=20)
     max_tool_rounds: int = 4
     memory_tokens: int = 6000
-    ack_phrases: list[str] = ["Sir?", "Yes, sir?"]
+    ack_phrases: list[str] = ["Sir?", "Yes, sir?", "You rang, sir?", "At your service, sir."]
     followup_seconds: float = 4.0
     greet_on_start: bool = True  # "Good morning, sir." when the app starts
     vision_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"  # for "what's on my screen"

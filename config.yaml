@@ -56,7 +56,7 @@ brain:
   max_spoken_sentences: 6      # longer answers are shown in full on screen, spoken up to here
   max_tool_rounds: 4
   memory_tokens: 6000
-  ack_phrases: ["Sir?", "Yes, sir?"]
+  ack_phrases: ["Sir?", "Yes, sir?", "You rang, sir?", "At your service, sir."]
   followup_seconds: 4.0
   greet_on_start: true        # a time-of-day welcome when the app starts
   vision_model: nvidia/nemotron-3.5-super-vl-120b-a12b   # "what's on my screen"

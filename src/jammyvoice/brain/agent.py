@@ -37,12 +37,12 @@ _APP_TOOLS = {"open_app", "close_app", "focus_app"}
 _APP_NOISE = {"the", "app", "up", "my", "a", "exe", "launcher", "application", "program", "for", "windows"}
 
 ERROR_LINES = {
-    "network": "I can't reach my brain, {a}. Simple commands still work.",
-    "timeout": "My brain is taking too long to answer, {a}. Simple commands still work.",
-    "rate_limit": "I'm being rate-limited, {a}. Give me a moment.",
-    "auth": "My API key was refused, {a}. Please check the key in the dot env file.",
-    "server": "The language service is having trouble, {a}. Simple commands still work.",
-    "bad_request": "The language service rejected that request, {a}.",
+    "network": "I'm afraid I can't reach my brain, {a}. Simple commands still work, mind you.",
+    "timeout": "My brain is being frightfully slow, {a}. Simple commands still work, mind you.",
+    "rate_limit": "I'm being asked to wait my turn, {a}. One moment, if I may.",
+    "auth": "My API key was refused, {a}. Rather awkward. Do check the key in the dot env file.",
+    "server": "The language service is having a spot of bother, {a}. Simple commands still work.",
+    "bad_request": "I'm afraid the language service turned that one down, {a}.",
 }
 # Both tiers live on the same host: after a network failure or timeout the other model
 # can't answer either, and trying doubles the wait (measured 6.2 s offline). A 5xx can

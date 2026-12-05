@@ -301,6 +301,11 @@ class WindowsPlatform:
 
         return windows_ui.capture_screen()
 
+    def screen_fingerprint(self) -> bytes:
+        from jammyvoice.tools.platform import windows_ui
+
+        return windows_ui.screen_fingerprint()
+
     def browser_url(self) -> str | None:
         from jammyvoice.tools.platform import windows_ui
 

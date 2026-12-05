@@ -66,8 +66,8 @@ def _monitor_rect(hwnd: int, work: bool = False) -> tuple[int, int, int, int]:
     return win32api.GetMonitorInfo(mon)["Work" if work else "Monitor"]
 
 
-def capture_screen(max_width: int = 1600, quality: int = 72) -> bytes:
-    """The monitor with the window you are using, as JPEG bytes. Never written to disk."""
+def _grab():
+    """The monitor with the window you are using, as a QImage. Never written to disk."""
     import win32con
     import win32gui
     import win32ui
@@ -91,6 +91,26 @@ def capture_screen(max_width: int = 1600, quality: int = 72) -> bytes:
         mem.DeleteDC()
         src.DeleteDC()
         win32gui.ReleaseDC(desk, hdc)
+    return img
+
+
+def screen_fingerprint(w: int = 64, h: int = 36) -> bytes:
+    """A tiny grey copy of the screen, w*h bytes: only for telling whether it changed. Stays on this PC."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QImage
+
+    img = _grab().scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation)
+    grey = img.convertToFormat(QImage.Format.Format_Grayscale8)
+    row = grey.bytesPerLine()
+    raw = bytes(grey.constBits())
+    return b"".join(raw[y * row: y * row + w] for y in range(h))
+
+
+def capture_screen(max_width: int = 1600, quality: int = 72) -> bytes:
+    """The monitor with the window you are using, as JPEG bytes. Never written to disk."""
+    from PySide6.QtCore import QBuffer, QIODevice, Qt
+
+    img = _grab()
     if img.width() > max_width:
         img = img.scaledToWidth(max_width, Qt.TransformationMode.SmoothTransformation)
     buf = QBuffer()

@@ -83,6 +83,9 @@ class FakePlatform:
         self.calls.append(("capture",))
         return b"JPEG-BYTES"
 
+    def screen_fingerprint(self):
+        return bytes(64 * 36)
+
     def browser_url(self):
         return self.url
 

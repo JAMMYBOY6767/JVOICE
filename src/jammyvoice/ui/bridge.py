@@ -41,6 +41,7 @@ class Bridge(QObject):
     micLevelChanged = Signal()
     outLevelChanged = Signal()
     noticeChanged = Signal()
+    tutorialChanged = Signal()
     confirmTextChanged = Signal()
     reducedMotionChanged = Signal()
     toggleRequested = Signal()  # hotkey: show/hide the overlay
@@ -61,6 +62,7 @@ class Bridge(QObject):
         self._micLevel = 0.0
         self._outLevel = 0.0
         self._notice = ""
+        self._tutorial = ""  # the goal while tutorial mode watches the screen
         self._confirmText = ""
         self.on_confirm: Callable[[bool], None] = lambda yes: None
         self._reducedMotion = reduced_motion
@@ -77,6 +79,7 @@ class Bridge(QObject):
     micLevel = Property(float, lambda s: s._micLevel, notify=micLevelChanged)
     outLevel = Property(float, lambda s: s._outLevel, notify=outLevelChanged)
     notice = Property(str, lambda s: s._notice, notify=noticeChanged)
+    tutorial = Property(str, lambda s: s._tutorial, notify=tutorialChanged)
     confirmText = Property(str, lambda s: s._confirmText, notify=confirmTextChanged)
     reducedMotion = Property(bool, lambda s: s._reducedMotion, notify=reducedMotionChanged)
     hint = Property(str, lambda s: s._hint, constant=True)
@@ -124,6 +127,8 @@ class Bridge(QObject):
             }
             self._actions = ([entry] + self._actions)[:MAX_ACTIONS]
             self.actionsChanged.emit()
+        elif ev.type == "tutorial":
+            self._set("tutorial", d.get("goal") or "")
         elif ev.type == "mic_lost":
             self._set("notice", "Microphone unplugged. Trying again every 2 seconds.")
         elif ev.type == "mic_restored":

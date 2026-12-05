@@ -35,6 +35,7 @@ Window {
     })
     readonly property string subline: {
         if (bridge.notice) return bridge.notice
+        if (bridge.tutorial && (st === "idle" || st === "followup")) return "Watching your screen: " + bridge.tutorial
         if (st === "starting") return "Loading voice models"
         if (st === "muted") return "Microphone off. Unmute from the tray."
         if (st === "listening" && !bridge.heard) return "Go ahead"
@@ -81,11 +82,18 @@ Window {
         if (busy || st === "starting" || st === "error") { expanded = true; idleCollapse.stop() }
         else if (st === "idle") idleCollapse.restart()
     }
+    Connections {   // tutorial mode: the sign stays up the whole time it watches
+        target: bridge
+        function onTutorialChanged() {
+            if (bridge.tutorial) { win.expanded = true; idleCollapse.stop() }
+            else if (win.st === "idle") idleCollapse.restart()
+        }
+    }
     Timer {
         id: idleCollapse
         // long answers stay up long enough to read (about 4 words a second), up to 40 s
         interval: Math.min(40000, 6000 + bridge.reply.split(" ").length * 250)
-        onTriggered: if (!hover.hovered && win.st === "idle" && !bridge.notice && !typeBox.visible) win.expanded = false
+        onTriggered: if (!hover.hovered && win.st === "idle" && !bridge.notice && !bridge.tutorial && !typeBox.visible) win.expanded = false
     }
 
     // ---------- the text box: its own window, because the overlay never takes focus ----------
@@ -340,7 +348,7 @@ Window {
 
                 Text {
                     width: parent.width
-                    text: bridge.notice && win.st !== "error" ? "No microphone" : (win.words[win.st] || win.st)
+                    text: bridge.notice && win.st !== "error" ? "No microphone" : (bridge.tutorial && win.st === "idle") ? "Tutorial mode" : (win.words[win.st] || win.st)
                     color: bridge.notice || win.st === "muted" || win.st === "error" ? win.signal : win.busy ? win.brass : win.paper
                     font.family: win.numFace
                     font.pixelSize: 22

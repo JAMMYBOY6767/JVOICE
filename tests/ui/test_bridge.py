@@ -97,3 +97,21 @@ def test_text_box_slots(bridge):
     bridge.closeTyping(True)
     bridge.openTyping()
     assert sent == ["what's the weather"] and closed == [True] and opened == [1]
+
+
+def test_tutorial_sign_follows_the_event(bridge):
+    bridge.apply(Event("tutorial", None, {"goal": "install OBS"}))
+    assert bridge.tutorial == "install OBS"
+    bridge.apply(Event("tutorial", None, {"goal": ""}))
+    assert bridge.tutorial == ""
+
+
+def test_tray_tooltip_says_tutorial_mode(app):
+    from jammyvoice.ui.tray import Tray
+
+    t = Tray(on_toggle_overlay=lambda: None, on_mute=lambda on: None, on_settings=lambda: None,
+             on_edit_config=lambda: None, on_logs=lambda: None, on_quit=lambda: None)
+    t.set_state("idle", "", "install OBS")
+    assert "tutorial mode" in t.icon.toolTip()
+    t.set_state("idle")
+    assert "tutorial" not in t.icon.toolTip()

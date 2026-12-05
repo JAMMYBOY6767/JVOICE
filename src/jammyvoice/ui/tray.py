@@ -59,9 +59,9 @@ class Tray:
     def hide(self) -> None:
         self.icon.hide()
 
-    def set_state(self, state: str, notice: str = "") -> None:
+    def set_state(self, state: str, notice: str = "", tutorial: str = "") -> None:
         word = "No microphone" if notice and state != "error" else STATE_WORDS.get(state, state)
-        self.icon.setToolTip(f"JammyVoice: {word}")
+        self.icon.setToolTip(f"JammyVoice: {word}" + (" (tutorial mode: watching your screen)" if tutorial else ""))
         alert = bool(notice) or state in ("muted", "error")
         self.icon.setIcon(self._icons["alert" if alert else "normal"])
         self.mute_action.setChecked(state == "muted")

@@ -439,8 +439,8 @@ def _main_overlay() -> int:
         startup_on=shortcuts.startup_enabled(),
     )
     bridge.toggleRequested.connect(toggle_overlay, Qt.ConnectionType.QueuedConnection)  # hook thread
-    for sig in (bridge.stateChanged, bridge.noticeChanged):
-        sig.connect(lambda: tray.set_state(bridge.state, bridge.notice))
+    for sig in (bridge.stateChanged, bridge.noticeChanged, bridge.tutorialChanged):
+        sig.connect(lambda: tray.set_state(bridge.state, bridge.notice, bridge.tutorial))
     tray.show()
     if sys.stdin is None and "--startup" not in sys.argv:  # opened from a shortcut, not a terminal
         tray.icon.showMessage("JammyVoice is starting",

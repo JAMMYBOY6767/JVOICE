@@ -86,5 +86,5 @@ and only through the gate.
 
 ## Tests
 
-`uv run pytest`: 876 tests. The new parts are `tests/core/test_lexicon.py`,
+`uv run pytest`: 884 tests. The new parts are `tests/core/test_lexicon.py`,
 `tests/test_after_hours.py` and `tests/test_api.py`. The API tests use real sockets.

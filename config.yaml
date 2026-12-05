@@ -20,6 +20,7 @@ vad:
 stt:
   engine: moonshine         # moonshine | whisper
   size: base                # moonshine: tiny|base ; whisper: tiny.en|base.en|small.en
+  fallback: tiny.en         # whisper size used only when moonshine hears nothing; null = off
 
 tts:
   engine: piper

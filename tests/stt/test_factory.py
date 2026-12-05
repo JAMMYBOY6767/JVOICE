@@ -37,3 +37,16 @@ def test_too_short_audio_returns_empty_without_loading():
     stt = make_stt(SttConfig(engine="moonshine", size="tiny"))
     assert stt.transcribe(np.zeros(800, dtype=np.int16)) == ""  # 50 ms: below model minimum
     assert stt._model is None
+
+
+def test_guarded_default_has_whisper_fallback():
+    from jammyvoice.stt.factory import make_guarded_stt
+
+    g = make_guarded_stt(SttConfig())
+    assert g.name == "moonshine/base+whisper/tiny.en"
+
+
+def test_guarded_fallback_can_be_off():
+    from jammyvoice.stt.factory import make_guarded_stt
+
+    assert make_guarded_stt(SttConfig(fallback=None)).fallback is None

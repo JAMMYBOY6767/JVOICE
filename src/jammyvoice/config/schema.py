@@ -33,6 +33,7 @@ class VadConfig(_S):
 class SttConfig(_S):
     engine: str = "moonshine"  # moonshine | whisper
     size: str = "base"
+    fallback: str | None = "tiny.en"  # whisper size tried when the primary hears nothing; null = off
 
 
 class TtsConfig(_S):

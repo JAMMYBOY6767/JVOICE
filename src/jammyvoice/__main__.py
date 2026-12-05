@@ -55,7 +55,7 @@ async def _amain() -> int:
     ptt = cfg.hotkeys.push_to_talk
     keyboard.on_press_key(ptt, lambda e: loop.call_soon_threadsafe(asst.ptt_down))
     keyboard.on_release_key(ptt, lambda e: loop.call_soon_threadsafe(asst.ptt_up))
-    keyboard.add_hotkey(cfg.hotkeys.kill, lambda: loop.call_soon_threadsafe(asst.cancel_turn))
+    keyboard.add_hotkey(cfg.hotkeys.kill, lambda: loop.call_soon_threadsafe(asst.cancel_turn, "kill_hotkey"))
     print(f"Ready. Hold [{ptt}] and talk. [{cfg.hotkeys.kill}] stops. Ctrl+C quits.", flush=True)
     log.info("started", extra={"fast_model": asst.fast_model, "stt": asst.stt.name})
     try:

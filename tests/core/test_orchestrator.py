@@ -556,9 +556,22 @@ async def test_kill_during_countdown_aborts():
     await speak(a)
     await answer(a)
     await until(lambda: a.state is S.COUNTDOWN)
+    await until(lambda: ran == [["shutdown", "/r", "/t", "10"]])  # Windows' timer is running
     a.kill()
     await until(lambda: ran[-1] == ["shutdown", "/a"])
-    assert a.state is S.IDLE
+    assert a.state is S.IDLE and a.power.pending is None
+
+
+async def test_kill_at_countdown_start_never_schedules():
+    a, ran = make_power(FakeSTT(["restart"], quick=["yes"]), ToolThenText("power", '{"action":"restart"}'))
+    wake(a)
+    await speak(a)
+    await answer(a)
+    await until(lambda: a.state is S.COUNTDOWN)
+    a.kill()  # same tick the countdown began: the schedule never reaches Windows
+    await asyncio.sleep(0.3)
+    assert a.power.pending is None
+    assert ran in ([], [["shutdown", "/r", "/t", "10"], ["shutdown", "/a"]])
 
 
 async def test_timer_announces_when_idle(tmp_path):

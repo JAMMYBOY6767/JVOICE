@@ -50,13 +50,12 @@ async def _console(bus: EventBus) -> None:
 
 
 def _prepare():
-    """Config, secrets, logging. Returns (cfg, secrets) or an exit code."""
+    """Config, secrets, logging. Returns (cfg, secrets), or the reason it can't start."""
     try:
         cfg = load_config(ROOT / "config.yaml")
         secrets = load_secrets(ROOT / ".env")
     except ConfigError as e:
-        print(f"Can't start: {e}")
-        return 2
+        return str(e)
     setup_logging(
         ROOT / "logs", [secrets.nvidia_api_key.get_secret_value(), secrets.api_token.get_secret_value()]
     )
@@ -154,19 +153,73 @@ class _Core:
         self.thread.join(timeout)
 
 
-def _main_overlay(cfg, secrets) -> int:
-    from PySide6.QtCore import Qt, QTimer
-    from PySide6.QtWidgets import QApplication
+def _single_instance(on_again):
+    """Returns a server if we are the only copy; None if another copy is running
+    (that copy is asked to show itself)."""
+    import getpass
+
+    from PySide6.QtNetwork import QLocalServer, QLocalSocket
+
+    key = f"jammyvoice-{getpass.getuser()}"
+    sock = QLocalSocket()
+    sock.connectToServer(key)
+    if sock.waitForConnected(500):
+        sock.write(b"show")
+        sock.flush()
+        sock.waitForBytesWritten(500)
+        sock.disconnectFromServer()
+        return None
+    QLocalServer.removeServer(key)  # a crashed copy may have left it behind
+    server = QLocalServer()
+    server.listen(key)
+
+    def knock() -> None:
+        conn = server.nextPendingConnection()
+        if conn is not None:
+            conn.disconnectFromServer()
+        on_again()
+
+    server.newConnection.connect(knock)
+    return server
+
+
+def _main_overlay() -> int:
+    from PySide6.QtCore import QMetaObject, Qt, QTimer
+    from PySide6.QtWidgets import QApplication, QMessageBox
 
     from jammyvoice.core.states import Trigger
+    from jammyvoice.ui import shortcuts
     from jammyvoice.ui.bridge import Bridge
+    from jammyvoice.ui.icon import dial_icon
     from jammyvoice.ui.motion import reduced_motion_enabled
     from jammyvoice.ui.overlay import create_overlay
     from jammyvoice.ui.tray import Tray
 
+    shortcuts.set_process_app_id()
     app = QApplication(sys.argv)
     app.setApplicationName("JammyVoice")
+    app.setWindowIcon(dial_icon())
     app.setQuitOnLastWindowClosed(False)
+    win = None
+
+    def show_overlay() -> None:
+        if win is None:
+            return
+        win.show()
+        tray.set_overlay_visible(True)
+        if not win.property("expanded"):
+            QMetaObject.invokeMethod(win, "toggle")
+
+    server = _single_instance(lambda: show_overlay())
+    if server is None:
+        return 0  # already running: it has been asked to show itself
+
+    prepared = _prepare()
+    if isinstance(prepared, str):
+        QMessageBox.critical(None, "JammyVoice can't start",
+                             f"{prepared}\n\nFix it in config.yaml or .env in:\n{ROOT}")
+        return 2
+    cfg, secrets = prepared
     hk = cfg.hotkeys
     bridge = Bridge(
         reduced_motion=reduced_motion_enabled(cfg.ui.reduced_motion),
@@ -190,7 +243,16 @@ def _main_overlay(cfg, secrets) -> int:
         tray.hide()
         win.hide()
         core.stop()
+        server.close()
         app.quit()
+
+    def startup(on: bool) -> None:
+        try:
+            shortcuts.set_startup(on)
+        except Exception as e:  # noqa: BLE001
+            log.exception("start with windows failed")
+            tray.startup_action.setChecked(shortcuts.startup_enabled())
+            tray.icon.showMessage("JammyVoice", f"Couldn't change start with Windows: {e}")
 
     tray = Tray(
         on_toggle_overlay=toggle_overlay,
@@ -198,11 +260,17 @@ def _main_overlay(cfg, secrets) -> int:
         on_settings=lambda: os.startfile(ROOT / "config.yaml"),  # noqa: S606 -- the user's own file
         on_logs=lambda: os.startfile(ROOT / "logs"),  # noqa: S606
         on_quit=quit_,
+        on_startup=startup,
+        startup_on=shortcuts.startup_enabled(),
     )
     bridge.toggleRequested.connect(toggle_overlay, Qt.ConnectionType.QueuedConnection)  # hook thread
     for sig in (bridge.stateChanged, bridge.noticeChanged):
         sig.connect(lambda: tray.set_state(bridge.state, bridge.notice))
     tray.show()
+    if sys.stdin is None and "--startup" not in sys.argv:  # opened from a shortcut, not a terminal
+        tray.icon.showMessage("JammyVoice is starting",
+                              f"Say \u201CHey Jarvis\u201D or hold {_key_label(hk.push_to_talk)}. "
+                              "It lives in the tray, by the clock.", dial_icon(), 6000)
 
     def poll_levels() -> None:
         a = core.asst
@@ -225,15 +293,26 @@ def _main_overlay(cfg, secrets) -> int:
     return code
 
 
+def _fix_streams() -> None:
+    """pythonw (the shortcuts) has no console: printing would crash. Send it nowhere;
+    everything that matters is in logs/jammyvoice.log."""
+    for name in ("stdout", "stderr"):
+        stream = getattr(sys, name)
+        if stream is None:
+            setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))  # noqa: SIM115
+        else:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def main() -> None:
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    prepared = _prepare()
-    if isinstance(prepared, int):
-        sys.exit(prepared)
-    cfg, secrets = prepared
+    _fix_streams()
     if "--console" in sys.argv:
-        sys.exit(_main_console(cfg, secrets))
-    sys.exit(_main_overlay(cfg, secrets))
+        prepared = _prepare()
+        if isinstance(prepared, str):
+            print(f"Can't start: {prepared}")
+            sys.exit(2)
+        sys.exit(_main_console(*prepared))
+    sys.exit(_main_overlay())
 
 
 if __name__ == "__main__":

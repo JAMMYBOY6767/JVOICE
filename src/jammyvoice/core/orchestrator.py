@@ -410,8 +410,9 @@ class Assistant:
         if quiet and (r.tier is None or is_echo(text, self._last_reply)):
             self._log_turn(tid, origin, text, "", "echo" if text else "empty", timer, raw=raw)
             return "drop"
-        await self._respond(tid, timer, text, origin, r, audio_s=round(audio.size / 16000, 2), raw=raw)
-        return "done"
+        spoke = await self._respond(tid, timer, text, origin, r, audio_s=round(audio.size / 16000, 2), raw=raw)
+        # a silent action ("play") must not open a follow-up window: it would transcribe the music
+        return "done" if spoke else "drop"
 
     async def handle_text(self, text: str, origin: str) -> None:
         tid = uuid.uuid4().hex[:8]
@@ -462,7 +463,8 @@ class Assistant:
         log.info("confirm needed but not wired yet", extra={"readback": readback})
         return False
 
-    async def _respond(self, tid: str, timer: TurnTimer, text: str, origin: str, r: Route, **extra) -> None:
+    async def _respond(self, tid: str, timer: TurnTimer, text: str, origin: str, r: Route, **extra) -> bool:
+        """Speaks the reply. Returns whether anything was said."""
         a = self.cfg.brain.address
         status, said, model = "ok", [], ""
         sentences: asyncio.Queue[str | None] = asyncio.Queue()
@@ -498,6 +500,7 @@ class Assistant:
                 speaker.cancel()  # cancelled turn: stop the speaker task too
             self._log_turn(tid, origin, text, " ".join(said), status, timer, tier=r.tier, route=r.reason,
                            model=model, **extra)
+        return bool(said)
 
     # ---------- speech ----------
     async def _speak_lines(self, tid: str, timer: TurnTimer, lines: list[str]) -> None:

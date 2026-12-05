@@ -108,8 +108,9 @@ def make(stt=None, client=None, player=None, **cfg):
     a = Assistant(
         AppConfig(**cfg), secrets, EventBus(), root=None,
         stt=stt or FakeSTT(), tts=FakeTTS(), player=player or FakePlayer(),
-        mic=Null(), wake=Null(), vad=Null(), client=client or FakeClient(), platform=FakePlatform(),
+        mic=Null(), wake=Null(), vad=Null(), client=client or FakeClient(), platform=(fp := FakePlatform()),
     )
+    a.fake_platform = fp
     a._loop = asyncio.get_running_loop()
     a._ack = [np.zeros(160, np.int16)]
     return a
@@ -384,3 +385,13 @@ async def test_open_unknown_app_goes_to_the_model():
     await speak(a)
     await until(lambda: a.state is S.FOLLOWUP)
     assert a.client.calls == ["open spotify"]  # not an alias: tier 1 decides
+
+
+async def test_silent_action_goes_idle_not_followup():
+    """'play' speaks nothing; a follow-up window now would transcribe the music."""
+    a = make(stt=FakeSTT(["play"]))
+    wake(a)
+    await speak(a)
+    await until(lambda: a.state is S.IDLE and a._turn_id is None)
+    assert ("media", "play_pause") in a.fake_platform.calls
+    assert a.client.calls == []

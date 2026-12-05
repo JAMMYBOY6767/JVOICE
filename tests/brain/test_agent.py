@@ -152,6 +152,13 @@ async def test_agent_offline_message():
     agent, *_ = make(script)
     out = await run(agent)
     assert out == ["I can't reach my brain, sir. Simple commands still work."]
+    assert len(script.requests) == 1  # same host for both tiers: don't double the wait
+
+
+async def test_server_error_tries_the_other_model():
+    script = Script(BrainError("server"), say("Fine, sir."))
+    agent, *_ = make(script)
+    assert await run(agent) == ["Fine, sir."]
     assert [r["model"] for r in script.requests] == ["fast-model", "ultra-model"]
 
 
@@ -225,3 +232,28 @@ async def test_reasoning_switch_sent(reasoning):
     await run(agent, tier=2, reasoning=reasoning)
     # kwargs switch from phase 1: the agent passes enable_thinking per request
     assert agent.last_extra_body == {"chat_template_kwargs": {"enable_thinking": reasoning}}
+
+
+async def test_cancel_mid_tool_leaves_memory_paired():
+    """Barge-in while a tool runs: every saved tool call still gets a result, so the
+    next request is well-formed."""
+    started = asyncio.Event()
+    script = Script(call("volume_set", '{"level": 40}'))
+    agent, w, _, _, memory = make(script)
+
+    async def slow(args):
+        started.set()
+        await asyncio.sleep(10)
+
+    agent.registry._tools["volume_set"] = agent.registry._tools["volume_set"].__class__(
+        "volume_set", "v", VolumeSet, slow)
+    task = asyncio.ensure_future(run(agent))
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    msgs = memory.window()
+    call_ids = [c["id"] for m in msgs for c in m.get("tool_calls") or []]
+    result_ids = [m["tool_call_id"] for m in msgs if m["role"] == "tool"]
+    assert call_ids == result_ids == ["c1"]
+    assert "cancelled" in msgs[-1]["content"]

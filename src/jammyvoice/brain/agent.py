@@ -39,7 +39,10 @@ ERROR_LINES = {
     "server": "The language service is having trouble, {a}. Simple commands still work.",
     "bad_request": "The language service rejected that request, {a}.",
 }
-_FALLBACK_KINDS = {"network", "timeout", "server"}  # worth trying the other model once
+# Both tiers live on the same host: after a network failure or timeout the other model
+# can't answer either, and trying doubles the wait (measured 6.2 s offline). A 5xx can
+# be one model's problem, so that one is worth a second try.
+_FALLBACK_KINDS = {"server"}
 _SECRET_TEXT_TOOLS = {"type_text", "clipboard_write"}  # log length + hash, never the text
 
 
@@ -81,6 +84,7 @@ class Agent:
         self.confirm, self.emit, self.sleep = confirm, emit, sleep
         self.last_extra_body: dict | None = None
         self.last_model = ""
+        self._last_say = ""
 
     # ---------- public ----------
     async def run(self, text: str, route: Route, ctx: TurnContext, turn_id: str | None = None,
@@ -159,22 +163,36 @@ class Agent:
             rounds += 1
             self._remember_calls(slot, text_out, calls)
             escalated = False
-            for c in calls:
-                if c.name == "escalate":
-                    if tier == 1:
+            answered: set[str] = set()
+            try:
+                for c in calls:
+                    await self._answer_call(c, tier, slot, answered)
+                    if c.name == "escalate" and tier == 1:
                         tier, escalated = 2, True
-                        content = "Escalated to the senior model. Answer the user's request now."
-                    else:
-                        content = "error: you are already the senior model; answer directly."
-                else:
-                    content, res = await self._do_call(c)
-                    if res is not None and res.ok and res.say:
-                        last_tool_say = res.say
-                    if res is not None and res.show:
-                        self.emit(Event("show", self._tid, {"text": res.show}))
-                self._remember_result(slot, c, content)
+                    if c.id in answered and self._last_say:
+                        last_tool_say = self._last_say
+            except asyncio.CancelledError:
+                # barge-in/kill mid-tool: pair every saved call with a result, then stop
+                for c in calls:
+                    if c.id not in answered:
+                        self._remember_result(slot, c, "error: cancelled by the user")
+                raise
             if escalated:
                 log.info("escalate", extra={"turn_id": self._tid})
+
+    async def _answer_call(self, c: ToolCall, tier: int, slot: ModelSlot, answered: set[str]) -> None:
+        self._last_say = ""
+        if c.name == "escalate":
+            content = ("Escalated to the senior model. Answer the user's request now." if tier == 1
+                       else "error: you are already the senior model; answer directly.")
+        else:
+            content, res = await self._do_call(c)
+            if res is not None and res.ok and res.say:
+                self._last_say = res.say
+            if res is not None and res.show:
+                self.emit(Event("show", self._tid, {"text": res.show}))
+        self._remember_result(slot, c, content)
+        answered.add(c.id)
 
     # ---------- one model request ----------
     def _prepare(self, slot: ModelSlot, tier: int, reasoning: bool, json_mode: bool) -> tuple[list[dict], dict | None]:

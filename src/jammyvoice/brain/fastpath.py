@@ -218,6 +218,27 @@ def _more(t: str) -> FastIntent | None:
 
 _MAKE = (r"(?:(?:please |can you |could you )?(?:make|create|add|set up|give)(?: me)? (?:a |an )?(?:new )?"
          r"(?:voice )?shortcut,?\s*(?:so that|that|where|so|for|which)?,?\s*)?")
+# tutorial mode: "tutorial mode, help me install OBS", "walk me through changing my wallpaper"
+_TUTORIAL_RAW = [
+    re.compile(r"(?:start |turn on |use )?tutorial mode(?:[,:.]?\s*(?:please\s*)?(?:(?:help me|show me how to|i want to"
+               r"|i'd like to|for|to)\s+)?(?P<g>.{2,200}))?", re.I),
+    re.compile(r"(?:can you |could you |please )?(?:walk|guide) me through (?P<g>.{2,200})", re.I),
+]
+_TUTORIAL_STOP = re.compile(r"(?:stop|end|exit|quit|cancel|close|turn off|finish)(?: the| this)? tutorial(?: mode)?"
+                            r"|tutorial(?: mode)? off", re.I)
+
+
+def _tutorial(text: str) -> FastIntent | None:
+    raw = strip_wake(text).strip().rstrip(".!?")
+    if _TUTORIAL_STOP.fullmatch(raw):
+        return FastIntent("tutorial_stop", {})
+    for rx in _TUTORIAL_RAW:
+        mo = rx.fullmatch(raw)
+        if mo:
+            return FastIntent("tutorial_start", {"goal": (mo.group("g") or "").strip(" ,.")})
+    return None
+
+
 _SHORTCUT_RAW = [
     # 'make a shortcut that when I say, "Play bedrock", it opens OderSo launcher' (the phrase in quotes)
     re.compile(_MAKE + r"(?:when(?:ever)?|if) i say,?:?\s*[\"“'](?P<p>[^\"”]{2,60}?)[,.]?[\"”']\s*[,;:.]?\s*"
@@ -298,7 +319,7 @@ def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
         return None
     if is_kill(t):
         return KillIntent()
-    made = _shortcut(text)
+    made = _shortcut(text) or _tutorial(text)
     if made is not None:
         return made
     for rx, tool, args in _RULES:

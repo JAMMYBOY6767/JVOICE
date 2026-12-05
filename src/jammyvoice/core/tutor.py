@@ -74,14 +74,18 @@ class Tutor:
     def active(self) -> bool:
         return self.goal is not None
 
-    def start(self, goal: str) -> None:
+    def start(self, goal: str, announce: bool = True) -> str:
+        """Returns the opening line; announce=False when the caller says it (mid-turn)."""
         self._gen += 1
         self.goal = " ".join(goal.split())[:200]
         self._reset()
         self._force = True
         log.info("tutorial start", extra={"goal": self.goal})
         self._on_sign(self.goal)
-        self._say(f"Right, {self.a}. I'll watch and tell you each step.")
+        line = f"Right, {self.a}. I'll watch and tell you each step."
+        if announce:
+            self._say(line)
+        return line
 
     def stop(self, reason: str) -> None:
         if self.goal is None:

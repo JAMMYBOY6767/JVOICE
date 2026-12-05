@@ -205,3 +205,26 @@ def test_music_pause_is_direct(text):
 def test_list_and_remove_shortcuts():
     assert m("what shortcuts do I have").tool == "list_shortcuts"
     assert m("delete the shortcut movie night").args == {"phrase": "movie night"}
+
+
+@pytest.mark.parametrize("text,goal", [
+    ("Tutorial mode, help me install OBS.", "install OBS"),
+    ("Jarvis, tutorial mode: I want to change my wallpaper", "change my wallpaper"),
+    ("tutorial mode", ""),
+    ("walk me through setting up a printer", "setting up a printer"),
+    ("can you guide me through installing Python?", "installing Python"),
+])
+def test_tutorial_start_phrases(text, goal):
+    r = m(text)
+    assert (r.tool, r.args) == ("tutorial_start", {"goal": goal})
+
+
+@pytest.mark.parametrize("text", ["stop the tutorial", "end tutorial mode", "tutorial mode off", "exit tutorial"])
+def test_tutorial_stop_phrases(text):
+    assert m(text).tool == "tutorial_stop"
+
+
+@pytest.mark.parametrize("text", ["teach me to cook", "talk me through the french revolution"])
+def test_ordinary_questions_are_not_tutorials(text):
+    r = m(text)
+    assert not (isinstance(r, FastIntent) and r.tool.startswith("tutorial"))

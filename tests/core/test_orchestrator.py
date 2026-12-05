@@ -961,3 +961,61 @@ async def test_no_welcome_when_turned_off():
     a._read_apps = lambda: asyncio.sleep(0)
     await a.start()
     assert said == []
+
+
+class FakeVision:
+    def __init__(self, *replies):
+        self.replies, self.asked = list(replies), []
+
+    async def tutor(self, jpeg, goal, steps):
+        self.asked.append((goal, list(steps)))
+        return self.replies.pop(0) if self.replies else "SAME"
+
+
+def with_tutor(stt, *replies):
+    a = make(stt=stt)
+    a.vision = FakeVision(*replies)
+    return a
+
+
+async def test_tutorial_starts_then_speaks_the_first_step():
+    a = with_tutor(FakeSTT(["Tutorial mode, help me install OBS."]), "Double-click the installer.")
+    q = a.bus.subscribe()
+    wake(a)
+    await speak(a)
+    await until(lambda: a.tutor.active and a._turn_id is None and a.state in (S.FOLLOWUP, S.IDLE))
+    await a.tutor.tick()
+    assert a.vision.asked == [("install OBS", [])] and a.tutor.steps == ["Double-click the installer."]
+    assert a.client.calls == []  # no LLM involved
+    signs = []
+    while not q.empty():
+        e = q.get_nowait()
+        if e.type == "tutorial":
+            signs.append(e.data["goal"])
+    assert "install OBS" in signs
+
+
+async def test_next_routes_to_tutor_only_while_active():
+    a = make()
+    before = a._route("next")[1].intent
+    assert before is None or before.tool != "tutorial_next"
+    a.vision = FakeVision()
+    a.tutor.start("install OBS", announce=False)
+    assert a._route("What now?")[1].intent.tool == "tutorial_next"
+    assert a._route("next")[1].intent.tool == "tutorial_next"
+
+
+async def test_kill_ends_the_tutorial():
+    a = make()
+    a.vision = FakeVision()
+    a.tutor.start("install OBS", announce=False)
+    a.kill()
+    assert not a.tutor.active
+
+
+async def test_tutorial_mode_without_a_goal_asks():
+    a = with_tutor(FakeSTT(["tutorial mode"]))
+    wake(a)
+    await speak(a)
+    await until(lambda: a.state is S.FOLLOWUP)
+    assert not a.tutor.active

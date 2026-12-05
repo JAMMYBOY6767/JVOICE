@@ -39,6 +39,7 @@ from jammyvoice.config.schema import AppConfig
 from jammyvoice.core.events import Event, EventBus
 from jammyvoice.core.latency import FIRST_AUDIO, FIRST_TOKEN, ROUTED, SPEECH_END, STT_DONE, TurnTimer
 from jammyvoice.core.greeting import welcome
+from jammyvoice.core.tutor import Tutor
 from jammyvoice.core.phrases import called_by_name, is_echo, is_kill, strip_wake, words
 from jammyvoice.safety.gate import Deny, NeedConfirm, TurnContext, check
 from jammyvoice.safety.policy import Policy
@@ -80,6 +81,10 @@ FRAME_MS = 32  # 512 samples at 16 kHz
 ACK_WAIT_S = 0.6  # quiet this long after "hey jarvis" -> say "Sir?"; a comma pause is ~0.4 s
 ACK_TAIL_S = 0.15  # mic stays shut this long after our ack ends
 REPLY_TAIL_S = 0.30  # ...and this long after a reply ends (room echo, output buffer)
+# said during tutorial mode: "look again and tell me what's next" (otherwise "next" skips a song)
+TUTOR_NEXT = {"next", "what now", "what next", "whats next", "what's next", "what do i do now", "what do i do next",
+              "now what", "done", "ok done", "okay done", "i've done that", "i did that", "done that", "ok", "okay",
+              "next step", "what's the next step", "whats the next step", "and now", "then what"}
 PTT_TAP_S = 0.2  # held for less: a tap, not speech (a longer press that heard nothing is dropped after STT)
 WAKE_TAIL_MAX_FRAMES = 10  # the "...vis" after a wake hit lasts ~0.1 s; past 0.3 s it's you talking
 PREROLL_FRAMES = 6  # ~200 ms kept before the kill listener's speech start
@@ -197,6 +202,18 @@ class Assistant:
             from jammyvoice.tools.shortcuts import register_shortcuts
 
             register_shortcuts(self.registry, shortcuts, cfg.brain.address, check=self._shortcut_problem)
+        self.tutor = Tutor(cfg.tutorial, cfg.brain.address, self._tutor_fingerprint, self._tutor_look,
+                           self._tutor_say, self._tutor_free,
+                           lambda goal: self.emit("tutorial", None, goal=goal or ""))
+        for name, desc, model, fn in [
+            ("tutorial_start", "Tutorial mode: watch the screen and talk the user through a task step by step "
+             "(installing software, changing a setting). The user does the clicking.", A.TutorialStart,
+             self._tutorial_start_tool),
+            ("tutorial_stop", "End tutorial mode.", A.NoArgs, self._tutorial_stop_tool),
+            ("tutorial_next", "In tutorial mode: look at the screen now and say the next step.", A.NoArgs,
+             self._tutorial_next_tool),
+        ]:
+            self.registry.register(Tool(name, desc, model, fn))
         if hasattr(self.stt, "set_vocabulary"):
             self.stt.set_vocabulary(self._vocabulary)
         self._routines = {normalise(p): name for name, r in cfg.routines.items() for p in r.phrases}
@@ -276,6 +293,7 @@ class Assistant:
                 await self.spotify_link.start()
             except OSError:
                 log.warning("couldn't open the Spotify link port; Spotify control by voice is off", exc_info=True)
+        self._tutor_task = asyncio.ensure_future(self._tutor_loop())
         if self.cfg.brain.greet_on_start and self.cfg.tts.speak:
             await self._announce([welcome(datetime.now(), self.cfg.brain.address)], followup=False)
 
@@ -296,6 +314,8 @@ class Assistant:
     async def aclose(self) -> None:
         if getattr(self, "_ticker", None):
             self._ticker.cancel()
+        if getattr(self, "_tutor_task", None):
+            self._tutor_task.cancel()
         self.dispatch(T.KILL, source="shutdown")
         self.mic.close()
         self._audio_pool.shutdown(wait=False, cancel_futures=True)
@@ -311,6 +331,8 @@ class Assistant:
         """Apply one trigger. Loop thread only."""
         old = self.state
         new, effects = transition(old, trigger)
+        if trigger is T.KILL and getattr(self, "tutor", None) is not None:
+            self.tutor.stop(source or "kill")  # "stand down" ends the tutorial too
         if trigger in (T.KILL, T.WAKE) or source:
             log.info("trigger", extra={"trigger": trigger.value, "source": source, "from": old.value,
                                        "to": new.value, "effects": [e.value for e in effects]})
@@ -809,6 +831,8 @@ class Assistant:
 
     def _route(self, text: str) -> tuple[str, Route]:
         """Your shortcuts first ("Minecraft Bedrock" -> "open OderSo launcher"), once, then the router."""
+        if self.tutor.active and " ".join(words(strip_wake(text))) in TUTOR_NEXT:
+            return text, Route(0, FastIntent("tutorial_next", {}), "tutorial")
         sc = self.shortcuts.expand(text) if self.shortcuts is not None else None
         if sc is not None:
             log.info("shortcut", extra={"phrase": sc.phrase, "does": sc.does})
@@ -911,6 +935,54 @@ class Assistant:
             set_values(self.root / "config.yaml", section, values)
         except Exception:  # noqa: BLE001 -- the change still applies until restart
             log.warning("couldn't save the setting", exc_info=True)
+
+    # ---------- tutorial mode ----------
+    async def _tutor_loop(self) -> None:
+        while True:
+            await asyncio.sleep(self.cfg.tutorial.settle_s)
+            try:
+                await self.tutor.tick()
+            except Exception:  # noqa: BLE001 -- never let the watcher die
+                log.warning("tutorial tick failed", exc_info=True)
+
+    def _tutor_free(self) -> bool:
+        """Free to look and talk: not mid-turn, not muted."""
+        return self.state in (S.IDLE, S.FOLLOWUP) and self._turn_id is None
+
+    async def _tutor_fingerprint(self) -> bytes:
+        return await self._platform_thread(self._platform.screen_fingerprint)
+
+    async def _tutor_look(self, goal: str, steps: list[str]) -> str:
+        jpeg = await self._platform_thread(self._platform.capture_screen)
+        return await self.vision.tutor(jpeg, goal, steps)
+
+    def _tutor_say(self, line: str) -> None:
+        if self._tutor_free():
+            asyncio.ensure_future(self._announce([line]))
+        else:  # you started talking while I looked: at least it's on screen
+            self.emit("show", None, text=line)
+
+    async def _tutorial_start_tool(self, x: A.TutorialStart) -> ToolResult:
+        a = self.cfg.brain.address
+        if self.vision is None:
+            return ToolResult(False, {}, f"I can't see the screen on this setup, {a}.")
+        if not x.goal.strip():
+            return ToolResult(True, {}, f"What would you like to do, {a}?")
+        line = self.tutor.start(x.goal, announce=False)
+        return ToolResult(True, {"goal": self.tutor.goal}, line)
+
+    async def _tutorial_stop_tool(self, _: A.NoArgs) -> ToolResult:
+        a = self.cfg.brain.address
+        if not self.tutor.active:
+            return ToolResult(True, {}, f"Tutorial mode isn't on, {a}.")
+        self.tutor.stop("asked")
+        return ToolResult(True, {}, f"Tutorial mode off, {a}.")
+
+    async def _tutorial_next_tool(self, _: A.NoArgs) -> ToolResult:
+        if not self.tutor.active:
+            return ToolResult(False, {}, f"Tutorial mode isn't on, {self.cfg.brain.address}.")
+        self.tutor.next()
+        return ToolResult(True, {}, "")
 
     async def _voice_speed_tool(self, x: A.VoiceSpeed) -> ToolResult:
         a = self.cfg.brain.address

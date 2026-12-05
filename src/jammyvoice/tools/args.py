@@ -159,6 +159,11 @@ class RemoveShortcut(_A):
     phrase: _s(1, 60)
 
 
+class TutorialStart(_A):
+    goal: str = Field("", max_length=200,
+                      description="What the user wants to do, e.g. 'install OBS'. Empty if they didn't say.")
+
+
 class VoiceSpeed(_A):
     change: Literal["faster", "slower", "normal"] | None = None
     speed: float | None = Field(None, ge=0.5, le=2.0, description="An exact speed, 1.0 = normal")
@@ -252,6 +257,9 @@ ARG_MODELS: dict[str, type[BaseModel]] = {
     "window": WindowAction,
     "spotify_play": SpotifyPlay,
     "voice_speed": VoiceSpeed,
+    "tutorial_start": TutorialStart,
+    "tutorial_stop": NoArgs,
+    "tutorial_next": NoArgs,
     "spotify_now_playing": NoArgs,
     "spotify_like": SpotifyLike,
     "spotify_queue": SpotifyQueue,

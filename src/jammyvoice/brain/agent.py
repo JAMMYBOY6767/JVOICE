@@ -1,0 +1,290 @@
+"""The agent loop: model -> tool calls -> gate -> tools -> model, at most N rounds.
+
+Everything the model asks for goes through registry.validate() (typed, bounded
+args) and safety.gate.check() (SAFE / CONFIRM / BLOCKED, taint). Nothing else can
+run. Spoken output is yielded sentence by sentence as the model streams it.
+"""
+
+import asyncio
+import hashlib
+import json
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass
+
+from pydantic import BaseModel
+
+from jammyvoice.brain.client import BrainError, TextDelta, ToolCallDelta
+from jammyvoice.brain.json_actions import JSON_INSTRUCTIONS, FinalText, ParseError, parse_action
+from jammyvoice.brain.memory import SessionMemory
+from jammyvoice.brain.prompts import request_options, system_prompt
+from jammyvoice.brain.router import Route
+from jammyvoice.brain.spoken import SpokenReply
+from jammyvoice.brain.toolcalls import ToolCall, assemble
+from jammyvoice.config.schema import BrainConfig, ModelConfig
+from jammyvoice.core.events import Event
+from jammyvoice.safety.gate import Allow, Deny, NeedConfirm, TurnContext, check
+from jammyvoice.safety.policy import Policy
+from jammyvoice.safety.untrusted import wrap_untrusted
+from jammyvoice.tools.commands import CommandAllowlist
+from jammyvoice.tools.registry import Registry, ToolArgError, ToolResult
+
+log = logging.getLogger(__name__)
+
+ERROR_LINES = {
+    "network": "I can't reach my brain, {a}. Simple commands still work.",
+    "timeout": "My brain is taking too long to answer, {a}. Simple commands still work.",
+    "rate_limit": "I'm being rate-limited, {a}. Give me a moment.",
+    "auth": "My API key was refused, {a}. Please check the key in the dot env file.",
+    "server": "The language service is having trouble, {a}. Simple commands still work.",
+    "bad_request": "The language service rejected that request, {a}.",
+}
+_FALLBACK_KINDS = {"network", "timeout", "server"}  # worth trying the other model once
+_SECRET_TEXT_TOOLS = {"type_text", "clipboard_write"}  # log length + hash, never the text
+
+
+@dataclass(frozen=True)
+class ModelSlot:
+    id: str
+    cfg: ModelConfig
+
+
+def safe_args(tool: str, args: BaseModel) -> dict:
+    d = args.model_dump(mode="json")
+    if tool in _SECRET_TEXT_TOOLS and "text" in d:
+        t = d.pop("text")
+        d["text_len"], d["text_sha256"] = len(t), hashlib.sha256(t.encode()).hexdigest()[:12]
+    return d
+
+
+class _RoundFailed(Exception):
+    def __init__(self, err: BrainError):
+        self.err = err
+
+
+class Agent:
+    def __init__(
+        self,
+        client,
+        registry: Registry,
+        policy: Policy,
+        allowlist: CommandAllowlist,
+        memory: SessionMemory,
+        cfg: BrainConfig,
+        models: dict[int, ModelSlot],
+        confirm: Callable[[str], Awaitable[bool]],
+        emit: Callable[[Event], None],
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ):
+        self.client, self.registry, self.policy, self.allowlist = client, registry, policy, allowlist
+        self.memory, self.cfg, self.models = memory, cfg, models
+        self.confirm, self.emit, self.sleep = confirm, emit, sleep
+        self.last_extra_body: dict | None = None
+        self.last_model = ""
+
+    # ---------- public ----------
+    async def run(self, text: str, route: Route, ctx: TurnContext, turn_id: str | None = None) -> AsyncIterator[str]:
+        a = self.cfg.address
+        self._tid, self._text = turn_id, text
+        self._tainted = ctx.tainted
+        self._origin = ctx.origin
+        tier = 2 if route.tier == 2 else 1
+        reasoning = route.reasoning
+        reply = SpokenReply(self.cfg.max_spoken_sentences, a)
+        self.memory.add({"role": "user", "content": text})
+        last_tool_say = ""
+        tried_other = rate_waited = json_retry = False
+        rounds = 0
+        while True:
+            if rounds >= self.cfg.max_tool_rounds:
+                line = f"I seem to be going in circles, {a}."
+                self.memory.add({"role": "assistant", "content": line})
+                for s in reply.flush():
+                    yield s
+                yield line
+                return
+            slot = self.models[tier]
+            self.last_model = slot.id
+            try:
+                if slot.cfg.tool_mode == "json":
+                    text_out, calls, parse_err = await self._json_round(slot, tier, reasoning)
+                    if parse_err is not None:
+                        if not json_retry:
+                            json_retry = True
+                            self._json_feedback = parse_err
+                            continue
+                        yield f"Sorry, {a}, I got muddled. Please try again."
+                        return
+                    self._json_feedback = None
+                    for s in reply.feed(text_out):
+                        yield s
+                else:
+                    text_out, calls = "", []
+                    async for kind, value in self._native_round(slot, tier, reasoning):
+                        if kind == "text":
+                            text_out += value
+                            for s in reply.feed(value):
+                                yield s
+                        else:
+                            calls = value
+            except _RoundFailed as rf:
+                e = rf.err
+                log.warning("brain error", extra={"turn_id": self._tid, "kind": e.kind, "model": slot.id})
+                if e.kind == "rate_limit" and not rate_waited:
+                    rate_waited = True
+                    yield ERROR_LINES["rate_limit"].format(a=a)
+                    await self.sleep(e.retry_after or 1.0)
+                    continue
+                if e.kind in _FALLBACK_KINDS and not tried_other and not reply.full_text:
+                    tried_other = True
+                    tier = 1 if tier == 2 else 2
+                    continue
+                if not reply.full_text:
+                    yield ERROR_LINES[e.kind].format(a=a)
+                return
+
+            if not calls:
+                for s in reply.flush():
+                    yield s
+                if not reply.full_text and last_tool_say:
+                    yield last_tool_say  # model said nothing after acting: use the tool's line
+                if reply.full_text:
+                    self.memory.add({"role": "assistant", "content": reply.full_text})
+                if reply.screen_text:
+                    self.emit(Event("show", self._tid, {"text": reply.screen_text}))
+                return
+
+            rounds += 1
+            self._remember_calls(slot, text_out, calls)
+            escalated = False
+            for c in calls:
+                if c.name == "escalate":
+                    if tier == 1:
+                        tier, escalated = 2, True
+                        content = "Escalated to the senior model. Answer the user's request now."
+                    else:
+                        content = "error: you are already the senior model; answer directly."
+                else:
+                    content, res = await self._do_call(c)
+                    if res is not None and res.ok and res.say:
+                        last_tool_say = res.say
+                    if res is not None and res.show:
+                        self.emit(Event("show", self._tid, {"text": res.show}))
+                self._remember_result(slot, c, content)
+            if escalated:
+                log.info("escalate", extra={"turn_id": self._tid})
+
+    # ---------- one model request ----------
+    def _prepare(self, slot: ModelSlot, tier: int, reasoning: bool, json_mode: bool) -> tuple[list[dict], dict | None]:
+        opts = request_options(slot.cfg, reasoning)
+        prompt = system_prompt(self.cfg, tier, reasoning, opts.get("system_prefix", ""), has_tools=True)
+        if json_mode:
+            schemas = self.registry.openai_schemas(self._offered(tier))
+            catalogue = "\n".join(
+                f"- {s['function']['name']}: {s['function']['description']} args schema: "
+                f"{json.dumps(s['function']['parameters'].get('properties', {}))}" for s in schemas
+            )
+            prompt += f"\n\n{JSON_INSTRUCTIONS}\nTools:\n{catalogue}"
+        self.memory.set_system({"role": "system", "content": prompt})
+        self.last_extra_body = opts.get("extra_body")
+        return self.memory.window(), self.last_extra_body
+
+    def _offered(self, tier: int) -> list[str]:
+        names = [n for n in self.policy.allowed_names() if n in self.registry.names()]
+        return [n for n in names if not (n == "escalate" and tier == 2)]
+
+    async def _native_round(self, slot: ModelSlot, tier: int, reasoning: bool):
+        messages, extra = self._prepare(slot, tier, reasoning, json_mode=False)
+        tools = self.registry.openai_schemas(self._offered(tier))
+        deltas: list[ToolCallDelta] = []
+        try:
+            async for d in self.client.stream_chat(slot.id, messages, tools=tools, extra_body=extra):
+                if isinstance(d, TextDelta):
+                    yield "text", d.text
+                elif isinstance(d, ToolCallDelta):
+                    deltas.append(d)
+        except BrainError as e:
+            raise _RoundFailed(e) from e
+        yield "calls", assemble(deltas) if deltas else []
+
+    _json_feedback: str | None = None
+
+    async def _json_round(self, slot: ModelSlot, tier: int, reasoning: bool):
+        messages, extra = self._prepare(slot, tier, reasoning, json_mode=True)
+        if self._json_feedback:
+            messages = messages + [{"role": "user", "content":
+                                    f"Your last reply could not be used: {self._json_feedback}. {JSON_INSTRUCTIONS}"}]
+        raw = ""
+        try:
+            async for d in self.client.stream_chat(slot.id, messages, extra_body=extra):
+                if isinstance(d, TextDelta):
+                    raw += d.text
+        except BrainError as e:
+            raise _RoundFailed(e) from e
+        parsed = parse_action(raw)
+        if isinstance(parsed, ParseError):
+            return "", [], parsed.reason
+        if isinstance(parsed, FinalText):
+            return parsed.text, [], None
+        return "", [parsed], None
+
+    # ---------- memory ----------
+    def _remember_calls(self, slot: ModelSlot, text: str, calls: list[ToolCall]) -> None:
+        if slot.cfg.tool_mode == "json":
+            c = calls[0]
+            self.memory.add({"role": "assistant", "content": json.dumps(
+                {"action": "tool", "name": c.name, "args": json.loads(c.args_json or "{}")})})
+            return
+        self.memory.add({
+            "role": "assistant",
+            "content": text or None,
+            "tool_calls": [{"id": c.id, "type": "function", "function": {"name": c.name, "arguments": c.args_json}}
+                           for c in calls],
+        })
+
+    def _remember_result(self, slot: ModelSlot, c: ToolCall, content: str) -> None:
+        if slot.cfg.tool_mode == "json":
+            self.memory.add({"role": "user", "content": f"[result of {c.name}] {content}"})
+        else:
+            self.memory.add({"role": "tool", "tool_call_id": c.id, "content": content})
+
+    # ---------- one tool call ----------
+    async def _do_call(self, c: ToolCall) -> tuple[str, ToolResult | None]:
+        """Returns (content for the model, result or None if nothing ran)."""
+        try:
+            args = self.registry.validate(c.name, c.args_json)
+        except ToolArgError as e:
+            self._log_action(c.name, None, "rejected", e.message)
+            return f"error: {e.message}", None
+        ctx = TurnContext(self._origin, self._tainted)
+        decision = check(c.name, args, ctx, self.policy, self.allowlist, self.cfg.address)
+        if isinstance(decision, Deny):
+            self._log_action(c.name, args, "denied", decision.reason)
+            return f"error: not allowed ({decision.reason}). Tell the user you can't do that.", None
+        if isinstance(decision, NeedConfirm):
+            self.emit(Event("tool", self._tid, {"name": c.name, "status": "confirm"}))
+            if not await self.confirm(decision.readback):
+                self._log_action(c.name, args, "declined", "")
+                return "error: the user declined. Do not retry; acknowledge briefly.", None
+        assert isinstance(decision, (Allow, NeedConfirm))
+        tool = self.registry.get(c.name)
+        self.emit(Event("tool", self._tid, {"name": c.name, "status": "running"}))
+        try:
+            res = await tool.run(args)
+        except Exception as e:  # a broken tool must not break the turn
+            log.exception("tool crashed", extra={"tool": c.name})
+            self._log_action(c.name, args, "failed", type(e).__name__)
+            return f"error: the {c.name} tool failed ({type(e).__name__}).", None
+        self._log_action(c.name, args, "ok" if res.ok else "failed", res.say)
+        payload = json.dumps({"ok": res.ok, "say": res.say, **res.data}, default=str)
+        if tool.untrusted_output:
+            self._tainted = True  # every later call this turn needs a confirm
+            return wrap_untrusted(c.name, payload), res
+        return payload, res
+
+    def _log_action(self, tool: str, args: BaseModel | None, result: str, detail: str) -> None:
+        log.info("action", extra={
+            "turn_id": self._tid, "transcript": self._text, "tool": tool,
+            "tool_args": safe_args(tool, args) if args is not None else None,
+            "result": result, "detail": detail, "tainted": self._tainted, "origin": self._origin,
+        })

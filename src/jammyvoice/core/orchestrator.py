@@ -434,6 +434,10 @@ class Assistant:
         self.emit("turn_done", tid, status=status, latency_ms=timer.durations())
 
     # ---------- tier 0 ----------
+    def _action(self, tid, text, tool, args, result, detail, tainted, origin) -> None:
+        log_action(tid, text, tool, args, result, detail, tainted, origin)
+        self.emit("action", tid, tool=tool, result=result, detail=detail)
+
     async def _run_fast(self, tid: str, text: str, intent: FastIntent, origin: str) -> str:
         """A grammar hit: validate, gate, run. No LLM. Returns the line to speak."""
         a = self.cfg.brain.address
@@ -444,18 +448,18 @@ class Assistant:
             return f"I can't do that yet, {a}."
         decision = check(intent.tool, args, TurnContext(origin), self.policy, self.allowlist, a)
         if isinstance(decision, Deny):
-            log_action(tid, text, intent.tool, args, "denied", decision.reason, False, origin)
+            self._action(tid, text, intent.tool, args, "denied", decision.reason, False, origin)
             return f"I'm not allowed to do that, {a}."
         if isinstance(decision, NeedConfirm) and not await self._confirm(decision.readback):
-            log_action(tid, text, intent.tool, args, "declined", "", False, origin)
+            self._action(tid, text, intent.tool, args, "declined", "", False, origin)
             return f"Cancelled, {a}."
         try:
             res = await self.registry.get(intent.tool).run(args)
         except Exception as e:
             log.exception("tool crashed", extra={"tool": intent.tool})
-            log_action(tid, text, intent.tool, args, "failed", type(e).__name__, False, origin)
+            self._action(tid, text, intent.tool, args, "failed", type(e).__name__, False, origin)
             return f"That didn't work, {a}."
-        log_action(tid, text, intent.tool, args, "ok" if res.ok else "failed", res.say, False, origin)
+        self._action(tid, text, intent.tool, args, "ok" if res.ok else "failed", res.say, False, origin)
         # keep the exchange in memory so "a bit louder" after "volume 40" has context
         self.memory.add({"role": "user", "content": text})
         self.memory.add({"role": "assistant", "content": res.say or "Done."})

@@ -310,6 +310,7 @@ class Agent:
 
     def _log_action(self, tool: str, args: BaseModel | None, result: str, detail: str) -> None:
         log_action(self._tid, self._text, tool, args, result, detail, self._tainted, self._origin)
+        self.emit(Event("action", self._tid, {"tool": tool, "result": result, "detail": detail}))
 
 
 def log_action(tid, transcript, tool: str, args: BaseModel | None, result: str, detail: str,

@@ -1,12 +1,22 @@
-"""Start JammyVoice:  uv run jammyvoice   (or double-click start.bat)."""
+"""Start JammyVoice:  uv run jammyvoice   (or double-click start.bat).
+
+The overlay and tray run on the main (Qt) thread. The assistant runs its own asyncio
+loop on a background thread; events cross over through Bridge.post (a queued signal)
+and UI actions cross back with loop.call_soon_threadsafe.
+
+    uv run jammyvoice --console    no window, prints to the terminal (the old mode)
+"""
 
 import asyncio
 import logging
+import os
+import signal
 import sys
+import threading
 from pathlib import Path
 
 from jammyvoice.config.loader import ConfigError, load_config, load_secrets
-from jammyvoice.core.events import EventBus
+from jammyvoice.core.events import Event, EventBus
 from jammyvoice.core.logging import setup_logging
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -14,7 +24,7 @@ log = logging.getLogger("jammyvoice")
 
 
 async def _console(bus: EventBus) -> None:
-    """Phase 2 stand-in for the overlay: print what's happening."""
+    """Print what's happening (also useful under the overlay when started from a terminal)."""
     q = bus.subscribe()
     while True:
         ev = await q.get()
@@ -39,10 +49,8 @@ async def _console(bus: EventBus) -> None:
             print(f"  ! {ev.type}", flush=True)
 
 
-async def _amain() -> int:
-    from jammyvoice.core.hotkeys import Hotkeys
-    from jammyvoice.core.orchestrator import Assistant
-
+def _prepare():
+    """Config, secrets, logging. Returns (cfg, secrets) or an exit code."""
     try:
         cfg = load_config(ROOT / "config.yaml")
         secrets = load_secrets(ROOT / ".env")
@@ -52,31 +60,179 @@ async def _amain() -> int:
     setup_logging(
         ROOT / "logs", [secrets.nvidia_api_key.get_secret_value(), secrets.api_token.get_secret_value()]
     )
+    return cfg, secrets
+
+
+def _key_label(combo: str) -> str:
+    return "+".join(p.strip().title() for p in combo.split("+"))
+
+
+async def _run_core(cfg, secrets, on_ready=None, on_event=None, on_toggle=None) -> None:
+    from jammyvoice.core.hotkeys import Hotkeys
+    from jammyvoice.core.orchestrator import Assistant
+
     bus = EventBus()
     asst = Assistant(cfg, secrets, bus, ROOT)
-    console = asyncio.ensure_future(_console(bus))
-    print("Loading models...", flush=True)
-    await asst.start()
-    hk = Hotkeys(cfg.hotkeys, asyncio.get_running_loop(), asst.ptt_down, asst.ptt_up, asst.kill)
-    hk.start()
-    print(f'Ready. Say "Hey Jarvis", or hold [{cfg.hotkeys.push_to_talk}] and talk. '
-          f'"Stand down" or [{cfg.hotkeys.kill}] stops it. Ctrl+C quits.', flush=True)
-    log.info("started", extra={"fast_model": asst.fast_model, "stt": asst.stt.name})
+    tasks = [asyncio.ensure_future(_console(bus))]
+    if on_event is not None:
+        async def forward() -> None:
+            q = bus.subscribe()
+            while True:
+                on_event(await q.get())
+
+        tasks.append(asyncio.ensure_future(forward()))
+        await asyncio.sleep(0)  # let the subscriber attach before "starting" goes out
+    hk = None
     try:
+        print("Loading models...", flush=True)
+        await asst.start()
+        hk = Hotkeys(cfg.hotkeys, asyncio.get_running_loop(), asst.ptt_down, asst.ptt_up, asst.kill, on_toggle)
+        hk.start()
+        print(f'Ready. Say "Hey Jarvis", or hold [{cfg.hotkeys.push_to_talk}] and talk. '
+              f'"Stand down" or [{cfg.hotkeys.kill}] stops it.', flush=True)
+        log.info("started", extra={"fast_model": asst.fast_model, "stt": asst.stt.name})
+        if on_ready is not None:
+            on_ready(asst)
         await asst.run_mic()
     finally:
-        hk.stop()
-        console.cancel()
+        if hk is not None:
+            hk.stop()
+        for t in tasks:
+            t.cancel()
         await asst.aclose()
+
+
+# ---------- console mode ----------
+def _main_console(cfg, secrets) -> int:
+    try:
+        asyncio.run(_run_core(cfg, secrets))
+    except KeyboardInterrupt:
+        print("Goodbye, sir.")
     return 0
+
+
+# ---------- overlay mode ----------
+class _Core:
+    """The assistant's asyncio loop, on its own thread."""
+
+    def __init__(self, cfg, secrets, bridge):
+        self.cfg, self.secrets, self.bridge = cfg, secrets, bridge
+        self.loop = asyncio.new_event_loop()
+        self.asst = None
+        self._task: asyncio.Task | None = None
+        self.thread = threading.Thread(target=self._run, name="jv-core", daemon=True)
+
+    def start(self) -> None:
+        self.thread.start()
+
+    def _ready(self, asst) -> None:
+        self.asst = asst
+
+    def _run(self) -> None:
+        asyncio.set_event_loop(self.loop)
+        try:
+            self._task = self.loop.create_task(_run_core(
+                self.cfg, self.secrets, on_ready=self._ready, on_event=self.bridge.post,
+                on_toggle=self.bridge.toggleRequested.emit))
+            self.loop.run_until_complete(self._task)
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:  # noqa: BLE001 -- show it on screen, not just in a dead thread
+            log.exception("core crashed")
+            self.bridge.post(Event("fatal", None, {"message": f"{type(e).__name__}: {e}. See the logs folder."}))
+        finally:
+            self.loop.close()
+
+    def call(self, fn, *args) -> None:
+        """From the Qt thread: run fn on the assistant's loop."""
+        if self.asst is not None and not self.loop.is_closed():
+            self.loop.call_soon_threadsafe(fn, *args)
+
+    def stop(self, timeout: float = 4.0) -> None:
+        if self._task is not None and not self.loop.is_closed():
+            self.loop.call_soon_threadsafe(self._task.cancel)
+        self.thread.join(timeout)
+
+
+def _main_overlay(cfg, secrets) -> int:
+    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtWidgets import QApplication
+
+    from jammyvoice.core.states import Trigger
+    from jammyvoice.ui.bridge import Bridge
+    from jammyvoice.ui.motion import reduced_motion_enabled
+    from jammyvoice.ui.overlay import create_overlay
+    from jammyvoice.ui.tray import Tray
+
+    app = QApplication(sys.argv)
+    app.setApplicationName("JammyVoice")
+    app.setQuitOnLastWindowClosed(False)
+    hk = cfg.hotkeys
+    bridge = Bridge(
+        reduced_motion=reduced_motion_enabled(cfg.ui.reduced_motion),
+        hint=f"Say “Hey Jarvis” or hold {_key_label(hk.push_to_talk)}",
+        stop_key=_key_label(hk.kill),
+    )
+    engine, win = create_overlay(bridge)
+    core = _Core(cfg, secrets, bridge)
+    bridge.on_stop = lambda: core.asst is not None and core.call(core.asst.kill, "overlay")
+
+    def toggle_overlay() -> None:
+        win.setVisible(not win.isVisible())
+        tray.set_overlay_visible(win.isVisible())
+
+    def mute(on: bool) -> None:
+        if core.asst is not None:
+            core.call(core.asst.dispatch, Trigger.MUTE if on else Trigger.UNMUTE, "tray")
+
+    def quit_() -> None:
+        tray.hide()
+        win.hide()
+        core.stop()
+        app.quit()
+
+    tray = Tray(
+        on_toggle_overlay=toggle_overlay,
+        on_mute=mute,
+        on_settings=lambda: os.startfile(ROOT / "config.yaml"),  # noqa: S606 -- the user's own file
+        on_logs=lambda: os.startfile(ROOT / "logs"),  # noqa: S606
+        on_quit=quit_,
+    )
+    bridge.toggleRequested.connect(toggle_overlay, Qt.ConnectionType.QueuedConnection)  # hook thread
+    for sig in (bridge.stateChanged, bridge.noticeChanged):
+        sig.connect(lambda: tray.set_state(bridge.state, bridge.notice))
+    tray.show()
+
+    def poll_levels() -> None:
+        a = core.asst
+        if a is not None:
+            bridge.feed_levels(a.mic.level(), a.player.level())
+
+    levels = QTimer()
+    levels.timeout.connect(poll_levels)
+    levels.start(33)
+
+    signal.signal(signal.SIGINT, lambda *_: quit_())  # Ctrl+C in the terminal
+    wake_py = QTimer()  # Qt's loop blocks Python signal handling; wake it up now and then
+    wake_py.timeout.connect(lambda: None)
+    wake_py.start(250)
+
+    core.start()
+    code = app.exec()
+    del engine
+    print("Goodbye, sir.")
+    return code
 
 
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    try:
-        sys.exit(asyncio.run(_amain()))
-    except KeyboardInterrupt:
-        print("Goodbye, sir.")
+    prepared = _prepare()
+    if isinstance(prepared, int):
+        sys.exit(prepared)
+    cfg, secrets = prepared
+    if "--console" in sys.argv:
+        sys.exit(_main_console(cfg, secrets))
+    sys.exit(_main_overlay(cfg, secrets))
 
 
 if __name__ == "__main__":

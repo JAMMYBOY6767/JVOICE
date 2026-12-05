@@ -226,13 +226,20 @@ def register_more(reg: Registry, c: Ctx, *, vision=None, spotify=None, link=None
 
     async def spotify_play(x: A.SpotifyPlay) -> ToolResult:
         if await linked(start=True):
-            try:
-                got = await link.call("play", timeout=10, query=x.query, kind=x.kind)
-                return ToolResult(True, {"playing": _short(got.get("label"))}, f"Playing {_short(got.get('label'))}, {a}.")
-            except SpicetifyError as e:
-                if "found nothing" in e.message:
-                    return ToolResult(False, {"error": e.message}, f"Spotify found nothing for {x.query}, {a}.")
-                # anything else: try the other ways below
+            # "play Chon" is a band, not a song: when no song has that name, try it as an artist, then an album
+            kinds = [x.kind] + ([k for k in ("artist", "album") if k != x.kind] if x.kind == "track" else [])
+            nothing = None
+            for i, kind in enumerate(kinds):
+                try:
+                    got = await link.call("play", timeout=10 if i == 0 else 6, query=x.query, kind=kind)
+                    return ToolResult(True, {"playing": _short(got.get("label")), "kind": kind},
+                                      f"Playing {_short(got.get('label'))}, {a}.")
+                except SpicetifyError as e:
+                    if "found nothing" not in e.message:
+                        break  # not a miss but a fault: try the other ways below
+                    nothing = e
+            else:
+                return ToolResult(False, {"error": nothing.message}, f"Spotify found nothing for {x.query}, {a}.")
         if get_control() != "search" and spotify is not None and spotify.connected:
             try:
                 label = await blocking(spotify.play, x.query, x.kind, lambda: platform.launch("spotify:"))

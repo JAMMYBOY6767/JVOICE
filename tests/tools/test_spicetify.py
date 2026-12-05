@@ -206,9 +206,34 @@ async def test_play_nothing_found_and_other_modes():
     lk.answers["play"] = S.SpicetifyError("Spotify found nothing for qqq")
     call, _, _ = tools(lk)
     assert "found nothing" in (await call("spotify_play", {"query": "qqq"})).say
+    assert [c[1]["kind"] for c in lk.calls] == ["track", "artist", "album"]  # every kind tried before giving up
+    lk.calls.clear()
     call, p, _ = tools(lk, control="search")
     await call("spotify_play", {"query": "qqq"})
-    assert len(lk.calls) == 1 and ("launch", "spotify:search:qqq") in p.calls
+    assert lk.calls == [] and ("launch", "spotify:search:qqq") in p.calls
+
+
+async def test_a_band_with_no_song_of_that_name_plays_as_the_artist():
+    class BandLink(FakeLink):
+        async def call(self, cmd, timeout=8.0, **args):
+            self.calls.append((cmd, args))
+            if args["kind"] == "track":
+                raise S.SpicetifyError("Spotify found nothing for chon")
+            return {"label": "Chon"}
+
+    lk = BandLink()
+    call, _, _ = tools(lk)
+    res = await call("spotify_play", {"query": "chon"})
+    assert res.ok and res.say == "Playing Chon, sir." and res.data["kind"] == "artist"
+    assert [c[1]["kind"] for c in lk.calls] == ["track", "artist"]
+
+
+async def test_an_album_or_artist_request_is_not_retried():
+    lk = FakeLink()
+    lk.answers["play"] = S.SpicetifyError("Spotify found nothing for zzz")
+    call, _, _ = tools(lk)
+    await call("spotify_play", {"query": "zzz", "kind": "album"})
+    assert len(lk.calls) == 1
 
 
 async def test_now_playing_like_queue_shuffle():

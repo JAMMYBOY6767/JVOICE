@@ -35,3 +35,17 @@ def test_none_switch_sends_nothing():
 def test_system_prompt_places_prefix_first():
     p = system_prompt(BrainConfig(), tier=1, reasoning=False, prefix="/no_think")
     assert p.startswith("/no_think\n")
+
+
+def test_prompt_forbids_made_up_live_data_and_actions():
+    p = system_prompt(BrainConfig(), tier=1, reasoning=False).lower()
+    assert "no live data" in p  # weather/news/prices only via tools
+    assert "never claim you did something" in p
+    assert "---" not in p  # spoken/screen split is done by the cap, not the model
+
+
+def test_no_tools_prompt_says_it_cannot_act():
+    p = system_prompt(BrainConfig(), tier=1, reasoning=False, has_tools=False).lower()
+    assert "you have no tools right now" in p
+    p2 = system_prompt(BrainConfig(), tier=1, reasoning=False, has_tools=True).lower()
+    assert "you have no tools right now" not in p2

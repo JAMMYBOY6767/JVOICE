@@ -1,2 +1,1 @@
-def main() -> None:
-    print("Hello from jammyvoice!")
+"""JammyVoice: local JARVIS-style voice assistant."""

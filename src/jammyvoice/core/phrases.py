@@ -62,3 +62,20 @@ def is_echo(text: str, last_reply: str, min_words: int = 2, overlap: float = 0.7
     if len(w) < min_words or not said:
         return False
     return sum(x in said for x in w) / len(w) >= overlap
+
+
+# what people say before a name: "morning, Jarvis", "good evening Jarvis", "oi Jarvis"
+_GREETING = (r"(?:hey|hi|hiya|hello|hallo|yo|oi|ok|okay|alright|right|morning|evening|afternoon|night|good|there|"
+             r"so|um|uh|er|ah|oh|well|excuse me|sup|howdy|greetings|cheers|thanks|thank you|and)")
+_CALLED_FIRST = re.compile(rf"^\W*(?:{_GREETING}\W+){{0,3}}{_WAKE_NAMES}\b[\s,.!?:;-]*(?P<rest>.*)$", re.I)
+_CALLED_LAST = re.compile(rf"^(?P<rest>.+?)\s*,\s*{_WAKE_NAMES}[\s.!?]*$", re.I)
+
+
+def called_by_name(text: str) -> str | None:
+    """'Morning Jarvis' -> '' and 'Jarvis, what time is it' -> 'what time is it': you spoke to me.
+    None when the name is not said to me ('I told Jarvis yesterday')."""
+    for rx in (_CALLED_FIRST, _CALLED_LAST):
+        mo = rx.match(text.strip())
+        if mo:
+            return mo.group("rest").strip(" ,.!?")
+    return None

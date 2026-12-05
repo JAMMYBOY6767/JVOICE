@@ -1,6 +1,6 @@
 import pytest
 
-from jammyvoice.core.phrases import is_echo, is_kill, strip_wake
+from jammyvoice.core.phrases import called_by_name, is_echo, is_kill, strip_wake
 
 
 @pytest.mark.parametrize(
@@ -60,3 +60,17 @@ def test_echo_of_last_reply_is_detected():
 @pytest.mark.parametrize("text", ["shut down the computer", "Shut down my PC.", "shut down the laptop"])
 def test_power_request_is_not_a_kill(text):
     assert not is_kill(text) and not is_kill(text, strict=True)
+
+
+@pytest.mark.parametrize("text,rest", [
+    ("Jarvis.", ""), ("Morning, Jarvis.", ""), ("Good evening Jarvis", ""), ("Hello there, Jarvis!", ""),
+    ("Yo Jarvis, what time is it?", "what time is it"), ("What time is it, Jarvis?", "What time is it"),
+    ("Hey Jervis", ""),
+])
+def test_called_by_name(text, rest):
+    assert called_by_name(text) == rest
+
+
+@pytest.mark.parametrize("text", ["I told Jarvis about it", "Harvest", "the jarvis thing is cool", "", "hello there"])
+def test_not_called_by_name(text):
+    assert called_by_name(text) is None

@@ -37,7 +37,7 @@ from jammyvoice.config.edit import set_values
 from jammyvoice.config.schema import AppConfig
 from jammyvoice.core.events import Event, EventBus
 from jammyvoice.core.latency import FIRST_AUDIO, FIRST_TOKEN, ROUTED, SPEECH_END, STT_DONE, TurnTimer
-from jammyvoice.core.phrases import is_echo, is_kill, strip_wake, words
+from jammyvoice.core.phrases import called_by_name, is_echo, is_kill, strip_wake, words
 from jammyvoice.safety.gate import Deny, NeedConfirm, TurnContext, check
 from jammyvoice.safety.policy import Policy
 from jammyvoice.safety.untrusted import wrap_untrusted
@@ -78,6 +78,7 @@ FRAME_MS = 32  # 512 samples at 16 kHz
 ACK_WAIT_S = 0.6  # quiet this long after "hey jarvis" -> say "Sir?"; a comma pause is ~0.4 s
 ACK_TAIL_S = 0.15  # mic stays shut this long after our ack ends
 REPLY_TAIL_S = 0.30  # ...and this long after a reply ends (room echo, output buffer)
+PTT_TAP_S = 0.2  # held for less: a tap, not speech (a longer press that heard nothing is dropped after STT)
 WAKE_TAIL_MAX_FRAMES = 10  # the "...vis" after a wake hit lasts ~0.1 s; past 0.3 s it's you talking
 PREROLL_FRAMES = 6  # ~200 ms kept before the kill listener's speech start
 _LISTENING_STATES = (S.LISTENING, S.FOLLOWUP, S.CONFIRMING, S.COUNTDOWN)
@@ -216,6 +217,8 @@ class Assistant:
         self._ep = self._new_endpointer()
         self._ptt_held = False
         self._ptt_tail: tuple[int, float] | None = None  # frames still queued when the key came up
+        self._by_ptt = False  # this recording was started with the key, not the wake word
+        self._ptt_since = self._ptt_held_s = 0.0
         self._origin = "voice"
         # the wake word fires before "...jarvis" has finished; that tail is not the request
         self._in_wake_tail = False
@@ -230,6 +233,11 @@ class Assistant:
         self._kill_ep = self._new_kill_endpointer()
         self._kill_frames: list[np.ndarray] = []
         self._kill_pre: deque[np.ndarray] = deque(maxlen=PREROLL_FRAMES)
+        # idle: "morning, Jarvis" scores under the wake threshold; a near miss gets its words checked
+        self._name_pre: deque[np.ndarray] = deque(maxlen=PREROLL_FRAMES)
+        self._name_busy = False
+        self._name_stale = False
+        self._reset_name_listener()
         self._kill_busy = False
 
     def _new_endpointer(self, **over) -> Endpointer:
@@ -334,6 +342,7 @@ class Assistant:
     def _start_recording(self, new: S) -> None:
         self._frames, self._recording = [], True
         self._quiet_since = None
+        self._by_ptt = False
         if new is S.LISTENING:
             self._origin = "voice"
             self._ep = self._new_endpointer()
@@ -352,12 +361,15 @@ class Assistant:
         if self._ptt_held:
             return  # key auto-repeat
         self._ptt_held, self._ptt_tail = True, None
+        self._ptt_since = time.perf_counter()
         self.dispatch(T.PTT_DOWN, source="ptt")
+        self._by_ptt = self._recording
 
     def ptt_up(self) -> None:
         if not self._ptt_held:
             return
         self._ptt_held = False
+        self._ptt_held_s = time.perf_counter() - self._ptt_since
         if self._recording and self.state in _LISTENING_STATES:
             # a busy CPU leaves frames waiting in the mic queue: they hold the end of what you
             # said, so finish once they're in (live: a 6 s press came out as 0 s of audio)
@@ -405,6 +417,13 @@ class Assistant:
                 log.info("barge_in", extra={"from": st.value, "stop_ms": round(1000 * (time.perf_counter() - t0)),
                                             "backlog_ms": backlog * FRAME_MS, "score": round(score, 3)})
             return
+        if st is S.IDLE and self.cfg.wake.by_name and not self._ptt_held:
+            if self._name_stale:
+                self._name_stale = False
+                self._reset_name_listener()
+            self._name_listen(frame, score, prob)
+            return
+        self._name_stale = True  # back to idle later: start the name listener fresh
         if st is S.SPEAKING:
             self._kill_listen(frame, prob)
             return
@@ -452,11 +471,15 @@ class Assistant:
             asyncio.ensure_future(self._countdown_heard(audio))
             return
         origin = self._origin
+        by_ptt, self._by_ptt = self._by_ptt, False
+        if by_ptt and self._ptt_held_s < PTT_TAP_S:
+            self.dispatch(T.NO_SPEECH, source="ptt_tap")  # a tap of the key, not a request: say nothing
+            return
         self._power_pending = None  # a new turn: nothing left over from an old one may fire
         self.dispatch(T.SPEECH_END)
         tid = uuid.uuid4().hex[:8]
         self._turn_id = tid
-        self._turn = asyncio.ensure_future(self._run_turn(tid, audio, origin, speech_end_at))
+        self._turn = asyncio.ensure_future(self._run_turn(tid, audio, origin, speech_end_at, by_ptt=by_ptt))
 
     # ---------- the "Sir?" ack ----------
     def _play_ack_now(self) -> None:
@@ -485,6 +508,55 @@ class Assistant:
             self._gate.reopen()
 
     # ---------- kill phrase while speaking ----------
+    def _reset_name_listener(self) -> None:
+        self._name_ep = self._new_endpointer(silence_ms=350, no_speech_ms=10**9, max_ms=4000)
+        self._name_frames: list[np.ndarray] = []
+        self._name_pre.clear()
+        self._name_peak = 0.0
+
+    def _name_listen(self, frame: np.ndarray, score: float, prob: float) -> None:
+        """Idle only. One spoken stretch at a time; its best wake score says whether it's worth a listen."""
+        was_started = self._name_ep.started
+        ev = self._name_ep.feed(prob)
+        if not was_started:
+            self._name_pre.append(frame)
+            if ev == "start":
+                self._name_frames = list(self._name_pre)
+                self._name_peak = score
+            return
+        self._name_frames.append(frame)
+        self._name_peak = max(self._name_peak, score)
+        if ev in ("end", "max"):
+            seg, peak = np.concatenate(self._name_frames), self._name_peak
+            self._reset_name_listener()
+            if peak >= self.cfg.wake.name_check_from and not self._name_busy:
+                self._name_busy = True
+                asyncio.ensure_future(self._check_name(seg, peak))
+
+    async def _check_name(self, seg: np.ndarray, peak: float) -> None:
+        """Were you talking to me? What was overheard is never logged, only whether it was."""
+        t = time.perf_counter()
+        try:
+            text = await self._loop.run_in_executor(None, self.stt.transcribe_quick, seg)
+        finally:
+            self._name_busy = False
+        rest = called_by_name(text)
+        log.info("name check", extra={"called": rest is not None, "score": round(peak, 3),
+                                      "stt_ms": round(1000 * (time.perf_counter() - t))})
+        if rest is None or self.state is not S.IDLE or self._ptt_held:
+            return
+        self.wake.reset()
+        log.info("wake", extra={"score": round(peak, 3), "state": "idle", "by": "name"})
+        self.emit("wake", score=round(peak, 3))
+        if len(words(rest)) >= 2 and not is_kill(rest):  # "Jarvis, what time is it": that's the request
+            self.dispatch(T.TYPED, source="name_call")
+            self.emit("transcript", None, text=rest)
+            tid = uuid.uuid4().hex[:8]
+            self._turn_id = tid
+            self._turn = asyncio.ensure_future(self._run_turn(tid, None, "voice", time.perf_counter(), text=rest))
+        else:  # "Morning, Jarvis": I'm listening
+            self.dispatch(T.WAKE, source="name_call")
+
     def _reset_kill_listener(self) -> None:
         self._kill_ep = self._new_kill_endpointer()
         self._kill_frames = []
@@ -523,12 +595,12 @@ class Assistant:
 
     # ---------- a turn ----------
     async def _run_turn(self, tid: str, audio: np.ndarray | None, origin: str, speech_end_at: float,
-                        text: str | None = None) -> None:
+                        text: str | None = None, by_ptt: bool = False) -> None:
         try:
             if text is not None:
                 outcome = await self.handle_text(text, origin, tid)
             else:
-                outcome = await self.handle_utterance(audio, origin, speech_end_at, tid)
+                outcome = await self.handle_utterance(audio, origin, speech_end_at, tid, by_ptt=by_ptt)
         except asyncio.CancelledError:
             raise
         except Exception:  # never let a turn crash the assistant
@@ -552,8 +624,9 @@ class Assistant:
                 self._recording, self._frames = False, []  # typing isn't talking: don't take the room as the next request
 
     async def handle_utterance(self, audio: np.ndarray, origin: str, speech_end_at: float | None = None,
-                               tid: str | None = None) -> str:
-        """Returns 'done', 'kill' or 'drop'."""
+                               tid: str | None = None, by_ptt: bool = False) -> str:
+        """Returns 'done', 'kill' or 'drop'. by_ptt: a key press that heard nothing is dropped quietly
+        (you may have just knocked Ctrl), not answered or logged as a turn."""
         tid = tid or uuid.uuid4().hex[:8]
         timer = TurnTimer(tid)
         timer.mark(SPEECH_END, at=speech_end_at)
@@ -566,6 +639,9 @@ class Assistant:
         self.emit("transcript", tid, text=text)
         text, r = self._route(text)
         timer.mark(ROUTED)
+        if by_ptt and r.tier is None:
+            log.debug("push-to-talk heard nothing", extra={"turn_id": tid})
+            return "drop"
         quiet = origin != "voice"  # follow-up etc: noise and echo end the window silently
         if isinstance(r.intent, KillIntent):
             self._log_turn(tid, origin, text, "", "kill", timer, raw=raw)

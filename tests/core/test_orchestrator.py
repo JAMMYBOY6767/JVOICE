@@ -874,3 +874,60 @@ async def test_ptt_release_waits_for_frames_still_queued():
         a.on_frame(FRAME, 0.0, 0.9)
     await until(lambda: a.state is S.FOLLOWUP)
     assert heard and heard[0] == 4 * FRAME.size and a._ptt_tail is None
+
+
+async def test_name_with_any_greeting_wakes():
+    stt = FakeSTT(quick=["Morning, Jarvis."])
+    a = make(stt=stt)
+    await speak(a, voiced=12, score=0.2)  # "morning jarvis": a near miss for the "hey jarvis" model
+    await until(lambda: a.state is S.LISTENING)
+
+
+async def test_name_then_request_in_one_breath_runs_it():
+    a = make(stt=FakeSTT(quick=["Jarvis, what is six plus seven?"]))
+    await speak(a, voiced=20, score=0.3)
+    await until(lambda: a.state is S.FOLLOWUP)
+    assert a.client.calls == ["what is six plus seven"]
+
+
+@pytest.mark.parametrize("heard", ["I told Jarvis about it yesterday", "harvest festival"])
+async def test_name_said_about_me_does_not_wake(heard):
+    a = make(stt=FakeSTT(quick=[heard]))
+    await speak(a, voiced=12, score=0.2)
+    await asyncio.sleep(0.05)
+    assert a.state is S.IDLE and a.client.calls == []
+
+
+async def test_ordinary_talk_is_never_transcribed():
+    stt = FakeSTT(quick=["Morning, Jarvis."])
+    a = make(stt=stt)
+    await speak(a, voiced=12, score=0.0)
+    await asyncio.sleep(0.05)
+    assert a.state is S.IDLE and stt.quick == ["Morning, Jarvis."]
+
+
+async def test_name_check_can_be_turned_off():
+    a = make(stt=FakeSTT(quick=["Morning, Jarvis."]), wake={"by_name": False})
+    await speak(a, voiced=12, score=0.2)
+    await asyncio.sleep(0.05)
+    assert a.state is S.IDLE
+
+
+async def test_ptt_tap_says_nothing():
+    stt = FakeSTT(["should not be used"])
+    a = make(stt=stt)
+    a.ptt_down()
+    a.ptt_up()
+    await asyncio.sleep(0.05)
+    assert a.state is S.IDLE and stt.answers == ["should not be used"] and a.client.calls == []
+
+
+async def test_ptt_with_nothing_said_is_dropped_quietly():
+    a = make(stt=FakeSTT([""]))
+    a.ptt_down()
+    await asyncio.sleep(0.25)
+    await speak(a, voiced=0, silent=20)
+    a.ptt_up()
+    await until(lambda: a.state is S.IDLE)
+    await asyncio.sleep(0.05)
+    assert a.state is S.IDLE and a.client.calls == []

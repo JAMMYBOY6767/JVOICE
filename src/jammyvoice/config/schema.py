@@ -21,6 +21,9 @@ class WakeConfig(_S):
     model: str = "hey_jarvis"
     threshold: float = Field(0.5, gt=0, lt=1)
     threshold_while_speaking: float = Field(0.7, gt=0, lt=1)
+    # "Jarvis" with any greeting: when the "hey jarvis" model nearly fires, check the words themselves
+    by_name: bool = True
+    name_check_from: float = Field(0.03, gt=0, lt=1)  # how near a miss is worth a listen
 
 
 class VadConfig(_S):

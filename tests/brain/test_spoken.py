@@ -44,3 +44,15 @@ def test_separator_split_across_chunks():
 def test_full_text_kept():
     r, _ = run(["Hello. ", "World."])
     assert r.full_text == "Hello. World."
+
+
+def test_copied_data_markers_are_never_said():
+    from jammyvoice.brain.spoken import SpokenReply
+
+    r = SpokenReply(3, "sir")
+    out = []
+    for chunk in ['<untrusted', '_data source="spotify_play">', " Paused, sir. It's 2 < 3.", "</untrusted_data>"]:
+        out += r.feed(chunk)
+    out += r.flush()
+    assert " ".join(out) == "Paused, sir. It's 2 < 3."
+    assert "untrusted" not in r.full_text

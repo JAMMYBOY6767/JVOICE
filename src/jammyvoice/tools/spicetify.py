@@ -22,7 +22,7 @@ log = logging.getLogger(__name__)
 EXT_NAME = "jammyvoice.js"
 # Spotify's own pages are served from this origin. A web page elsewhere can't fake it.
 ORIGINS = ["https://xpui.app.spotify.com"]
-COMMANDS = {"play", "now_playing", "like", "queue", "shuffle"}
+COMMANDS = {"play", "find", "now_playing", "like", "queue", "shuffle"}
 
 
 class SpicetifyError(Exception):

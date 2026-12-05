@@ -160,3 +160,40 @@ def test_forecast_units():
 ])
 def test_spoken_url(said, url):
     assert web.spoken_url(said) == url
+
+
+SEARCH_RSS = (b'<?xml version="1.0"?><rss><channel><title>Bing</title>'
+              b'<item><title>How to get the Pirate Token</title><link>https://beebom.com/pirate-token</link>'
+              b'<description>Open chests in Treasure Hunters.</description></item>'
+              b'<item><title>Video</title><link>javascript:alert(1)</link><description>x</description></item>'
+              b'</channel></rss>')
+
+
+def test_parse_search_keeps_only_web_links():
+    from jammyvoice.tools.web import parse_search, search_url
+
+    hits = parse_search(SEARCH_RSS)
+    assert [(h.title, h.url) for h in hits] == [("How to get the Pirate Token", "https://beebom.com/pirate-token")]
+    assert "format=rss" in search_url("a b", "en-GB") and "q=a+b" in search_url("a b")
+
+
+async def test_ask_web_reads_the_top_page_and_marks_it_untrusted():
+    from jammyvoice.config.schema import AppConfig
+    from jammyvoice.tools.defs import register_all
+    from jammyvoice.tools.registry import Registry
+    from tests.tools.test_defs import FakePlatform, direct
+
+    page = ("<html><title>Pirate Token</title><body><p>" + "Open every chest in the Treasure Hunters "
+            "mini-season to find the token. " * 12 + "</p></body></html>").encode()
+
+    def fetch(url):
+        if "bing.com" in url:
+            return url, "text/xml", SEARCH_RSS
+        return url, "text/html", page
+
+    r, p = Registry(), FakePlatform()
+    register_all(r, p, AppConfig(), run=direct, fetch=fetch)
+    res = await r.get("ask_web").run(r.validate("ask_web", {"query": "fortnite pirate token"}))
+    assert res.ok and res.data["page"]["site"] == "beebom.com" and "Treasure Hunters" in res.data["page"]["text"]
+    assert r.get("ask_web").untrusted_output
+    assert not [c for c in p.calls if c[0] == "launch"]  # the browser stays shut

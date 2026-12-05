@@ -352,3 +352,35 @@ def parse_definition(body: bytes, limit: int = 3) -> list[tuple[str, str]]:
             if len(out) >= limit:
                 return out
     return out
+
+
+# ---------- answering from a web search ----------
+@dataclass
+class Hit:
+    title: str
+    url: str
+    snippet: str
+
+
+def search_url(query: str, locale: str = "en-GB") -> str:
+    """Bing's results as RSS: plain titles, links and summaries, no script, no key."""
+    lang, _, country = locale.partition("-")
+    return "https://www.bing.com/search?" + urllib.parse.urlencode(
+        {"format": "rss", "q": query, "setlang": lang or "en", "cc": (country or "GB").upper()})
+
+
+def parse_search(xml: bytes, limit: int = 6) -> list[Hit]:
+    try:
+        root = ET.fromstring(xml)  # noqa: S314 -- see the import
+    except ET.ParseError:
+        raise WebError("the search results didn't make sense") from None
+    out = []
+    for item in root.iter("item"):
+        title = (item.findtext("title") or "").strip()
+        link = (item.findtext("link") or "").strip()
+        desc = re.sub(r"\s+", " ", item.findtext("description") or "").strip()
+        if title and link.startswith(("http://", "https://")):
+            out.append(Hit(title[:150], link, desc[:400]))
+        if len(out) >= limit:
+            break
+    return out

@@ -72,53 +72,130 @@
 		var items = (res && res[kind + "s"] && res[kind + "s"].items) || [];
 		items = items.filter(Boolean);
 		if (!items.length) {
+			if (res && res.error) {
+				throw new Error("web api " + (res.error.status || "") + " " + (res.error.message || ""));
+			}
 			return null;
 		}
 		return { uri: items[0].uri, label: label(kind, items[0]) };
 	}
 
+	var GQL_VARS = {
+		offset: 0, limit: 10, numberOfTopResults: 5, includeAudiobooks: false, includeArtistHasConcertsField: false,
+		includePreReleases: false, includeLocalConcertsField: false, includeAuthors: false,
+	};
+
+	// Search answers change shape between Spotify versions: walk them for the first thing of the right kind.
+	function gqlPick(root, kind, query) {
+		var want = "spotify:" + kind + ":";
+		var queue = [root];
+		var seen = 0;
+		var found = [];
+		var uris = {};
+		while (queue.length && seen < 5000 && found.length < 12) {
+			var o = queue.shift();
+			seen++;
+			if (!o || typeof o !== "object") {
+				continue;
+			}
+			if (typeof o.uri === "string" && o.uri.indexOf(want) === 0 && (o.name || o.profile)) {
+				var by = o.artists && o.artists.items
+					? o.artists.items.map(function (a) { return a.profile && a.profile.name; }) : [];
+				by = by.filter(Boolean).slice(0, 2).join(" and ");
+				var name = o.name || (o.profile && o.profile.name) || query;
+				if (!uris[o.uri]) {
+					uris[o.uri] = 1;
+					found.push({ uri: o.uri, label: name + (by && kind !== "artist" ? " by " + by : "") });
+				}
+				continue;
+			}
+			for (var k in o) {
+				if (Object.prototype.hasOwnProperty.call(o, k) && o[k] && typeof o[k] === "object") {
+					queue.push(o[k]);
+				}
+			}
+		}
+		return best(found, query);
+	}
+
+	var ODD = ["live", "remix", "cover", "karaoke", "tribute", "acoustic", "demo", "sped", "slowed",
+		"8d", "version", "nightcore", "reverb", "rendition"];
+
+	// The closest match: most of the words asked for, fewest extra (a cover or remix adds words).
+	function best(found, query) {
+		var words = clean(query).split(" ").filter(function (w) { return w && w !== "by" && w !== "or"; });
+		var top = null;
+		var topScore = -1e9;
+		found.forEach(function (f, i) {
+			var have = clean(f.label.replace(/ by | and /g, " ")).split(" ");
+			var hit = words.filter(function (w) { return have.indexOf(w) >= 0; }).length;
+			var extra = have.filter(function (w) { return words.indexOf(w) < 0; }).length;
+			var odd = have.filter(function (w) { return ODD.indexOf(w) >= 0 && words.indexOf(w) < 0; }).length;
+			var score = 2 * hit - extra - 3 * odd - 0.1 * i;
+			if (score > topScore) {
+				top = f;
+				topScore = score;
+			}
+		});
+		return top;
+	}
+
 	async function gqlSearch(query, kind) {
 		var G = Spicetify.GraphQL;
-		if (!G || !G.Request || !G.Definitions || !G.Definitions.searchDesktop) {
-			return null;
+		if (!G || !G.Request || !G.Definitions) {
+			throw new Error("no graphql");
 		}
-		var res = await G.Request(G.Definitions.searchDesktop, {
-			searchTerm: query, offset: 0, limit: 5, numberOfTopResults: 5,
-			includeAudiobooks: false, includeArtistHasConcertsField: false,
-			includePreReleases: false, includeLocalConcertsField: false,
-		});
-		var s = res && res.data && res.data.searchV2;
-		if (!s) {
-			return null;
+		var name = { track: "searchTracks", album: "searchAlbums", artist: "searchArtists",
+			playlist: "searchPlaylists" }[kind];
+		var defs = [G.Definitions[name], G.Definitions.searchDesktop, G.Definitions.searchModalResults,
+			G.Definitions.searchSuggestions].filter(Boolean);
+		if (!defs.length) {
+			throw new Error("no search definitions");
 		}
-		var key = { track: "tracksV2", album: "albums", artist: "artists", playlist: "playlists" }[kind];
-		var items = (s[key] && s[key].items) || [];
-		for (var i = 0; i < items.length; i++) {
-			var d = items[i].item ? items[i].item.data : items[i].data;
-			if (d && d.uri) {
-				var by = d.artists && d.artists.items ? d.artists.items.map(function (a) { return a.profile && a.profile.name; }) : [];
-				by = by.filter(Boolean).slice(0, 2).join(" and ");
-				var name = d.name || (d.profile && d.profile.name) || query;
-				return { uri: d.uri, label: name + (by && kind !== "artist" ? " by " + by : "") };
+		var why = [];
+		for (var i = 0; i < defs.length; i++) {
+			var vars = Object.assign({ searchTerm: query, query: query }, GQL_VARS);
+			var res = await G.Request(defs[i], vars);
+			if (res && res.errors && res.errors.length) {
+				why.push("graphql " + String(res.errors[0].message || "error").slice(0, 120));
 			}
+			var hit = res && res.data ? gqlPick(res.data, kind, query) : null;
+			if (hit) {
+				return hit;
+			}
+		}
+		if (why.length) {
+			throw new Error(why.join("; "));
 		}
 		return null;
 	}
 
+	// Each way of searching, in order. Errors are collected so "found nothing" is only said when true.
+	async function find(query, kind) {
+		var why = [];
+		var ways = [gqlSearch, webSearch]; // the web API is often rate-limited (429) inside the app
+		for (var i = 0; i < ways.length; i++) {
+			try {
+				var hit = await ways[i](query, kind);
+				if (hit) {
+					return { hit: hit, why: why };
+				}
+			} catch (e) {
+				why.push(String((e && e.message) || e).slice(0, 160));
+			}
+		}
+		return { hit: null, why: why };
+	}
+
 	async function search(query, kind) {
-		var hit = null;
-		try {
-			hit = await webSearch(query, kind);
-		} catch (e) {
-			hit = null;
+		var got = await find(query, kind);
+		if (got.hit) {
+			return got.hit;
 		}
-		if (!hit) {
-			hit = await gqlSearch(query, kind);
+		if (got.why.length) {
+			throw new Error("Spotify search failed: " + got.why.join(" | "));
 		}
-		if (!hit) {
-			throw new Error("Spotify found nothing for " + query);
-		}
-		return hit;
+		throw new Error("Spotify found nothing for " + query);
 	}
 
 	function clean(s) {
@@ -168,6 +245,11 @@
 			hit = hit || (await search(query, kind));
 			await Spicetify.Player.playUri(hit.uri);
 			return { label: hit.label, uri: hit.uri };
+		},
+		find: async function (a) {
+			var kind = ["track", "album", "artist", "playlist"].indexOf(a.kind) >= 0 ? a.kind : "track";
+			var got = await find(String(a.query || "").slice(0, 120), kind);
+			return { label: got.hit ? got.hit.label : "", uri: got.hit ? got.hit.uri : "", why: got.why };
 		},
 		now_playing: async function () {
 			var d = Spicetify.Player.data;

@@ -84,6 +84,10 @@ _TIMER = [
     re.compile(r"(?:set |start )?(?:a |an )?(?P<n>[a-z0-9 ]+?) (?P<u>second|minute|min|hour) timer"),
 ]
 _SEARCH = re.compile(r"(?:search (?:the web |the internet |google )?for|google|look up) (?P<q>.+)")
+# only these open the browser; any other search is answered out loud
+_SHOW_SEARCH = re.compile(r"(?:open|show me|show|pull up|bring up) (?:a |the )?(?:google |web |search )*(?:results |search )?"
+                          r"(?:for |on )?(?P<q>.+?)(?: in (?:my|the) browser| on google)|(?:google|search for) (?P<q2>.+?)"
+                          r" (?:in (?:my|the) browser|on screen)")
 _DAY = r"(?: (?P<d>today|tomorrow|right now|now|outside))?"
 _WEATHER = [
     # "what's the weather (like) (tomorrow) (in leeds) (tomorrow)", "weather in paris"
@@ -223,8 +227,10 @@ def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
     mo = _SEARCH.fullmatch(t)
     if mo and mo.group("q").endswith(" on wikipedia"):
         return FastIntent("lookup", {"query": mo.group("q")[: -len(" on wikipedia")]})
-    if mo and len(mo.group("q").split()) <= 12:
-        return FastIntent("web_search", {"query": mo.group("q")})
+    mo = _SHOW_SEARCH.fullmatch(t)
+    if mo:
+        return FastIntent("web_search", {"query": mo.group("q") or mo.group("q2")})
+    # any other search is a question: the model searches, reads and answers out loud (ask_web)
     for rx in _WEATHER:
         mo = rx.fullmatch(t)
         if mo:

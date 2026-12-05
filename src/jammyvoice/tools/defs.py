@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlsplit
 
 from jammyvoice.config.schema import AppConfig
 from jammyvoice.tools import args as A
@@ -260,6 +260,32 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
         return ToolResult(True, {"url": final, "title": title, "text": text},
                           f"I've read {title or 'the page'}, {a}.", show=title or final)
 
+    async def ask_web(x: A.WebSearch) -> ToolResult:
+        """Search, then read the best page, so the answer can be said out loud."""
+        try:
+            hits = web.parse_search((await get(web.search_url(x.query, loc)))[2])
+        except web.WebError as e:
+            return ToolResult(False, {"error": e.message}, f"I couldn't search the web: {e.message}, {a}.")
+        if not hits:
+            return ToolResult(False, {"query": x.query}, f"The web had nothing on {x.query}, {a}.")
+        page = None
+        for h in hits[:3]:
+            try:
+                final, ctype, body = await asyncio.wait_for(get(h.url), 6)
+            except (web.WebError, TimeoutError):
+                continue
+            if "html" not in ctype:
+                continue
+            title, text = web.page_text(web._decode(body, ctype), limit=3000)
+            if len(text) >= 300:
+                page = {"title": title or h.title, "site": urlsplit(final).hostname or "", "text": text}
+                break
+        results = [{"title": h.title, "site": urlsplit(h.url).hostname or "", "snippet": h.snippet} for h in hits]
+        data = {"query": x.query, "results": results, "page": page,
+                "note": "Answer the user's question from this in one to three spoken sentences. Say which site it "
+                        "came from if it matters. If it doesn't answer it, say so."}
+        return ToolResult(True, data, hits[0].snippet or f"I found {hits[0].title}, {a}.", show=hits[0].title)
+
     async def news(x: A.News) -> ToolResult:
         topic = x.topic or None
         try:
@@ -468,8 +494,11 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
         Tool("lock_screen", "Lock the computer.", A.NoArgs, lock_screen),
         Tool("close_app", f"Close an open app by name or alias (it may ask to save). Aliases: {names}.", A.CloseApp, close_app),
         Tool("open_url", "Open a web page (http or https) in the browser.", A.OpenUrl, open_url),
-        Tool("web_search", "Search the web: opens the results in the browser for the user to look at. "
-             "To answer from the web yourself, use news, weather or read_webpage instead.", A.WebSearch, web_search),
+        Tool("ask_web", "Search the web and read the top results, to answer a question out loud yourself "
+             "(facts, how-tos, games, prices, people, anything recent). Use this for questions; answer from what "
+             "it returns.", A.WebSearch, ask_web, untrusted_output=True),
+        Tool("web_search", "Open a search in the user's browser. Only when they ask to see or open the results "
+             "on screen; to answer a question use ask_web.", A.WebSearch, web_search),
         Tool("read_webpage", "Fetch a web page by its address (e.g. bbc.co.uk/news or a full https link) and get "
              "its text, to summarise or answer from. Not search result pages.", A.ReadWebpage, read_webpage,
              untrusted_output=True),

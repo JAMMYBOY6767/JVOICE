@@ -109,9 +109,8 @@ def test_battery_mishearings(text):
     ("timer for thirty seconds", "timer_set", {"seconds": 30}),
     ("set a ten minute timer", "timer_set", {"seconds": 600}),
     ("set a timer for one hour", "timer_set", {"seconds": 3600}),
-    ("Search for cheap flights to Rome.", "web_search", {"query": "cheap flights to rome"}),
-    ("google pasta recipes", "web_search", {"query": "pasta recipes"}),
-    ("look up the weather in Leeds", "web_search", {"query": "the weather in leeds"}),
+    ("Show me pasta recipes in my browser.", "web_search", {"query": "pasta recipes"}),
+    ("google cheap flights to rome in the browser", "web_search", {"query": "cheap flights to rome"}),
 ])
 def test_phase5_fast_hits(text, tool, args):
     r = m(text)
@@ -146,3 +145,9 @@ def test_spotify_extension_phrases(text, tool, args):
 
 def test_queue_needs_a_real_song():
     assert m("play it next") is None
+
+
+@pytest.mark.parametrize("text", ["Search for cheap flights to Rome.", "google pasta recipes",
+                                  "look up how to get the fortnite pirate token"])
+def test_plain_searches_go_to_the_model_to_be_answered(text):
+    assert m(text) is None

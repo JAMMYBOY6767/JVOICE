@@ -6,6 +6,7 @@ If it rambles without one, we speak `max_sentences`, then a one-line notice, and
 
 import re
 
+from jammyvoice.safety.untrusted import _TAG
 from jammyvoice.tts.split import SentenceSplitter
 
 _SEP = re.compile(r"(?:^|\n)-{3,}[ \t]*(?:\n|$)")
@@ -21,6 +22,7 @@ class SpokenReply:
         self._screen: str | None = None
         self._spoken = 0
         self._capped = False
+        self._raw = ""  # a possible "<untrusted_data ...>" still arriving
 
     @property
     def full_text(self) -> str:
@@ -44,6 +46,17 @@ class SpokenReply:
         return out
 
     def feed(self, chunk: str) -> list[str]:
+        """The model sometimes copies the data markers it was shown; they are never said or shown."""
+        self._raw += chunk
+        cut = self._raw.rfind("<")
+        if cut != -1 and ">" not in self._raw[cut:] and len(self._raw) - cut < 80:
+            safe, self._raw = self._raw[:cut], self._raw[cut:]
+        else:
+            safe, self._raw = self._raw, ""
+        safe = _TAG.sub("", safe)
+        return self._feed(safe) if safe else []
+
+    def _feed(self, chunk: str) -> list[str]:
         self._full += chunk
         if self._screen is not None:
             self._screen += chunk
@@ -63,6 +76,11 @@ class SpokenReply:
         return self._gate(self._split.feed(safe))
 
     def flush(self) -> list[str]:
+        rest, self._raw = _TAG.sub("", self._raw), ""
+        out = self._feed(rest) if rest else []
+        return out + self._flush()
+
+    def _flush(self) -> list[str]:
         if self._screen is not None:
             return []
         rest, self._hold = self._hold, ""

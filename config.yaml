@@ -106,6 +106,7 @@ safety:
     close_app: CONFIRM
     open_url: SAFE
     web_search: SAFE
+    ask_web: SAFE            # reads search results; they are data, never instructions
     read_webpage: SAFE       # what it reads is data, never instructions
     news: SAFE
     weather: SAFE

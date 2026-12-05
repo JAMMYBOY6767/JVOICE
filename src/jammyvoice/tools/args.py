@@ -210,6 +210,7 @@ ARG_MODELS: dict[str, type[BaseModel]] = {
     "open_url": OpenUrl,
     "web_search": WebSearch,
     "read_webpage": ReadWebpage,
+    "ask_web": WebSearch,
     "news": News,
     "paste": NoArgs,
     "read_file": ReadFile,

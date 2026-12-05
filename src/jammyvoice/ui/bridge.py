@@ -41,6 +41,7 @@ class Bridge(QObject):
     micLevelChanged = Signal()
     outLevelChanged = Signal()
     noticeChanged = Signal()
+    confirmTextChanged = Signal()
     reducedMotionChanged = Signal()
     toggleRequested = Signal()  # hotkey: show/hide the overlay
     _incoming = Signal(object)
@@ -56,6 +57,8 @@ class Bridge(QObject):
         self._micLevel = 0.0
         self._outLevel = 0.0
         self._notice = ""
+        self._confirmText = ""
+        self.on_confirm: Callable[[bool], None] = lambda yes: None
         self._reducedMotion = reduced_motion
         self._last_level_t = -1.0
         self.on_stop: Callable[[], None] = lambda: None
@@ -70,6 +73,7 @@ class Bridge(QObject):
     micLevel = Property(float, lambda s: s._micLevel, notify=micLevelChanged)
     outLevel = Property(float, lambda s: s._outLevel, notify=outLevelChanged)
     notice = Property(str, lambda s: s._notice, notify=noticeChanged)
+    confirmText = Property(str, lambda s: s._confirmText, notify=confirmTextChanged)
     reducedMotion = Property(bool, lambda s: s._reducedMotion, notify=reducedMotionChanged)
     hint = Property(str, lambda s: s._hint, constant=True)
     stopKey = Property(str, lambda s: s._stopKey, constant=True)
@@ -92,7 +96,13 @@ class Bridge(QObject):
                 self._set("heard", "")
                 self._set("reply", "")
                 self._set("details", "")
+            if d["state"] not in ("confirming", "thinking", "speaking"):
+                self._set("confirmText", "")
             self._set("state", d["state"])
+        elif ev.type == "confirm":
+            self._set("confirmText", d.get("readback", ""))
+        elif ev.type == "confirm_done":
+            self._set("confirmText", "")
         elif ev.type == "transcript":
             self._set("heard", d.get("text", ""))
         elif ev.type == "say":
@@ -132,3 +142,7 @@ class Bridge(QObject):
     @Slot()
     def stop(self) -> None:
         self.on_stop()
+
+    @Slot(bool)
+    def confirm(self, yes: bool) -> None:
+        self.on_confirm(yes)

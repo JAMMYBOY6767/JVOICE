@@ -100,3 +100,26 @@ def test_confirm_unclear(text):
 def test_battery_mishearings(text):
     r = m(text)
     assert isinstance(r, FastIntent) and r.tool == "system_info"
+
+
+@pytest.mark.parametrize("text,tool,args", [
+    ("Take a screenshot.", "screenshot", {}),
+    ("screenshot", "screenshot", {}),
+    ("Set a timer for 5 minutes.", "timer_set", {"seconds": 300}),
+    ("timer for thirty seconds", "timer_set", {"seconds": 30}),
+    ("set a ten minute timer", "timer_set", {"seconds": 600}),
+    ("set a timer for one hour", "timer_set", {"seconds": 3600}),
+    ("Search for cheap flights to Rome.", "web_search", {"query": "cheap flights to rome"}),
+    ("google pasta recipes", "web_search", {"query": "pasta recipes"}),
+    ("look up the weather in Leeds", "web_search", {"query": "the weather in leeds"}),
+])
+def test_phase5_fast_hits(text, tool, args):
+    r = m(text)
+    assert isinstance(r, FastIntent), text
+    assert (r.tool, r.args) == (tool, args)
+
+
+@pytest.mark.parametrize("text", ["set a timer", "timer for banana minutes", "take a screenshot and email it"])
+def test_phase5_misses(text):
+    r = m(text)
+    assert not (isinstance(r, FastIntent) and r.tool in ("screenshot", "timer_set"))

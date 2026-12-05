@@ -1,20 +1,28 @@
 """The tools themselves: validated args in, one short spoken line out.
 
 Platform calls block, so they run on one dedicated thread (COM needs a stable
-thread for the audio endpoint). Phase 4 registers the first SAFE tools; later
-phases add the rest.
+thread for the audio endpoint). Timers and power need their stores passed in;
+without them those tools are simply not registered.
 """
 
 import asyncio
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from pathlib import Path
 from typing import Any
+from urllib.parse import quote_plus
 
 from jammyvoice.config.schema import AppConfig
 from jammyvoice.tools import args as A
 from jammyvoice.tools.platform.base import Platform
+from jammyvoice.tools.paths import PathDenied, expand_roots, find_files, is_runnable, resolve_under_roots
+from jammyvoice.tools.power import COUNTDOWN_S, PowerControl
 from jammyvoice.tools.registry import Registry, Tool, ToolResult
+from jammyvoice.tools.scheduler import Scheduler, say_span
+
+CLIPBOARD_MAX = 4000  # what the model sees of the clipboard
+OUTPUT_MAX = 2000  # command output shown / given to the model
 
 
 def _com_init() -> None:
@@ -77,7 +85,18 @@ def say_info(d: dict, a: str) -> str:
     return f"{text[0].upper()}{text[1:]}, {a}."
 
 
-def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callable | None = None) -> None:
+def say_clock(t: datetime, now: datetime, a: str) -> str:
+    hm = t.strftime("%I:%M %p").lstrip("0")
+    if t.date() == now.date():
+        return hm
+    if (t.date() - now.date()).days == 1:
+        return f"{hm} tomorrow"
+    return f"{hm} on {t.strftime('%A')} the {_ordinal(t.day)}"
+
+
+def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callable | None = None, *,
+                 scheduler: Scheduler | None = None, power: PowerControl | None = None,
+                 on_power: Callable[[str], None] | None = None) -> None:
     a = cfg.brain.address
     run = run or PlatformThread()
     apps = {k.lower(): v for k, v in cfg.apps.items()}
@@ -139,6 +158,151 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
         await run(platform.lock)
         return ToolResult(True, {}, f"Locked, {a}.")
 
+    async def close_app(x: A.CloseApp) -> ToolResult:
+        t = target_of(x.alias)
+        if t is None:
+            return ToolResult(False, {"known_apps": sorted(apps)}, f"I don't know an app called {x.alias}, {a}.")
+        n = await run(platform.close, t)
+        if not n:
+            return ToolResult(False, {"closed": 0}, f"{x.alias.capitalize()} isn't open, {a}.")
+        return ToolResult(True, {"closed": n}, f"Closing {x.alias}, {a}.")
+
+    async def open_url(x: A.OpenUrl) -> ToolResult:
+        await run(platform.launch, str(x.url))
+        return ToolResult(True, {"opened": str(x.url)}, f"Opening that page, {a}.")
+
+    async def web_search(x: A.WebSearch) -> ToolResult:
+        url = cfg.web.search_url.replace("{q}", quote_plus(x.query))
+        await run(platform.launch, url)
+        return ToolResult(True, {"searched": x.query}, f"Searching for {x.query}, {a}.")
+
+    roots = expand_roots(cfg.files.roots)
+    where = ", ".join(r.name for r in roots) or "no folders"
+
+    async def find(x: A.FindFiles) -> ToolResult:
+        hits = await asyncio.get_running_loop().run_in_executor(None, find_files, x.query, roots, x.limit)
+        if not hits:
+            return ToolResult(True, {"files": []}, f"I couldn't find anything called {x.query}, {a}.")
+        listing = "\n".join(str(h) for h in hits)
+        first = f"The newest is {hits[0].name}." if len(hits) > 1 else f"It's {hits[0].name}."
+        return ToolResult(True, {"files": [str(h) for h in hits]},
+                          f"I found {len(hits)}, {a}. {first}", show=listing)
+
+    def _resolve(raw: str) -> Path | ToolResult:
+        try:
+            return resolve_under_roots(raw, roots)
+        except PathDenied as e:
+            return ToolResult(False, {"error": e.message}, f"I can't open that: {e.message}, {a}.")
+
+    async def open_file(x: A.OpenPath) -> ToolResult:
+        p = _resolve(x.path)
+        if isinstance(p, ToolResult):
+            return p
+        if not p.is_file():
+            return ToolResult(False, {"error": "not a file"}, f"That's a folder, not a file, {a}.")
+        if is_runnable(p):  # opening a program or script would run it
+            return ToolResult(False, {"error": "runnable file"}, f"That file is a program or script, so I won't open it, {a}.")
+        await run(platform.launch, str(p))
+        return ToolResult(True, {"opened": str(p)}, f"Opening {p.stem}, {a}.")
+
+    async def open_folder(x: A.OpenPath) -> ToolResult:
+        p = _resolve(x.path)
+        if isinstance(p, ToolResult):
+            return p
+        if not p.is_dir():
+            p = p.parent  # "open the folder with my resume"
+        await run(platform.launch, str(p))
+        return ToolResult(True, {"opened": str(p)}, f"Opening {p.name}, {a}.")
+
+    async def screenshot(_: A.NoArgs) -> ToolResult:
+        path = Path.home() / "Pictures" / "JammyVoice" / f"{platform.now():%Y%m%d-%H%M%S}.png"
+        await run(platform.screenshot, path)
+        return ToolResult(True, {"saved": str(path)}, f"Screenshot saved in your Pictures folder, {a}.", show=str(path))
+
+    async def clipboard_read(_: A.NoArgs) -> ToolResult:
+        text = await run(platform.clipboard_get)
+        if not text:
+            return ToolResult(True, {"text": "", "length": 0}, f"Your clipboard is empty, {a}.")
+        cut = text[:CLIPBOARD_MAX]
+        return ToolResult(True, {"text": cut, "length": len(text), "truncated": len(text) > CLIPBOARD_MAX},
+                          f"Your clipboard holds {len(text)} characters, {a}.")
+
+    async def clipboard_write(x: A.ClipboardWrite) -> ToolResult:
+        await run(platform.clipboard_set, x.text)
+        return ToolResult(True, {"length": len(x.text)}, f"Copied to your clipboard, {a}.")
+
+    async def type_text(x: A.TypeText) -> ToolResult:
+        await run(platform.type_text, x.text)
+        return ToolResult(True, {"length": len(x.text)}, f"Typed, {a}.")
+
+    async def run_command(x: A.RunCommand) -> ToolResult:
+        try:
+            code, out = await run(platform.run, list(x.argv))
+        except FileNotFoundError:
+            return ToolResult(False, {"error": "not found"}, f"There's no program called {x.argv[0]}, {a}.")
+        except TimeoutError:
+            return ToolResult(False, {"error": "timeout"}, f"That command took too long, so I stopped waiting, {a}.")
+        out = out.strip()
+        cut = out[:OUTPUT_MAX] + ("\n..." if len(out) > OUTPUT_MAX else "")
+        say = (f"Done, {a}. The output is on screen." if code == 0 and cut else f"Done, {a}." if code == 0
+               else f"That command failed with code {code}, {a}.")
+        return ToolResult(code == 0, {"exit_code": code, "output": cut}, say, show=cut or None)
+
+    if scheduler is not None:
+        async def timer_set(x: A.TimerSet) -> ToolResult:
+            item = scheduler.add_timer(x.seconds, x.label)
+            what = f"{x.label} timer" if x.label else "timer"
+            return ToolResult(True, {"id": item.id, "due": item.due}, f"{what.capitalize()} set for {say_span(x.seconds)}, {a}.")
+
+        async def reminder_set(x: A.ReminderSet) -> ToolResult:
+            now = platform.now().astimezone()
+            at = x.at.astimezone()  # naive = local time
+            if at <= now:
+                return ToolResult(False, {"error": "in the past"}, f"That time has already passed, {a}.")
+            item = scheduler.add_reminder(at, x.text)
+            return ToolResult(True, {"id": item.id, "due": item.due}, f"I'll remind you at {say_clock(at, now, a)}, {a}.")
+
+        async def timer_list(_: A.NoArgs) -> ToolResult:
+            items = scheduler.upcoming()
+            now = platform.now()
+            if not items:
+                return ToolResult(True, {"items": []}, f"Nothing scheduled, {a}.")
+            lines = [f"{i.id}  {say_clock(i.due_at, now, a)}  {i.kind}{': ' + i.text if i.text else ''}" for i in items]
+            first = items[0]
+            nxt = f"The next is {'your ' + first.text + ' ' if first.text else 'a '}{first.kind} at {say_clock(first.due_at, now, a)}."
+            return ToolResult(True, {"items": [vars(i) for i in items]},
+                              f"You have {len(items)} scheduled, {a}. {nxt}", show="\n".join(lines))
+
+        async def timer_cancel(x: A.TimerCancel) -> ToolResult:
+            item = scheduler.cancel(x.id)
+            if item is None:
+                return ToolResult(False, {"error": "no such id"}, f"I couldn't find that one, {a}.")
+            what = f"the {item.text} {item.kind}" if item.text else f"that {item.kind}"
+            return ToolResult(True, {"cancelled": item.id}, f"Cancelled {what}, {a}.")
+
+        for tool in [
+            Tool("timer_set", "Start a countdown timer. seconds = length; label = optional name like 'tea'.", A.TimerSet, timer_set),
+            Tool("reminder_set", "Remind the user at a local date-time (ISO 8601, e.g. 2026-12-05T17:30). "
+                 "Work it out from the current time given above.", A.ReminderSet, reminder_set),
+            Tool("timer_list", "List pending timers and reminders, with their ids.", A.NoArgs, timer_list),
+            Tool("timer_cancel", "Cancel a timer or reminder by id (from timer_list).", A.TimerCancel, timer_cancel),
+        ]:
+            reg.register(tool)
+
+    if power is not None:
+        async def power_tool(x: A.Power) -> ToolResult:
+            # With on_power the assistant starts Windows' timer only once it is listening
+            # for "cancel", so the whole 10 s window is yours (a slow LLM round can't eat it).
+            if on_power is not None:
+                on_power(x.action)
+            else:
+                await run(power.schedule, x.action, COUNTDOWN_S)
+            what = {"shutdown": "Shutting down", "restart": "Restarting", "sleep": "Going to sleep"}[x.action]
+            return ToolResult(True, {"scheduled": x.action, "seconds": COUNTDOWN_S},
+                              f"{what} in {COUNTDOWN_S} seconds, {a}. You can still stop it.")
+
+        reg.register(Tool("power", "Sleep, shut down or restart the computer (10 second cancel window).", A.Power, power_tool))
+
     async def escalate(_: A.Escalate) -> ToolResult:  # the agent handles escalate itself
         return ToolResult(True, {}, "")
 
@@ -153,6 +317,19 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
         Tool("focus_app", f"Bring an already-open app to the front. Known aliases: {names}.", A.FocusApp, focus_app),
         Tool("system_info", "Read cpu, ram, disk, battery, temps or gpu status.", A.SystemInfo, system_info),
         Tool("lock_screen", "Lock the computer.", A.NoArgs, lock_screen),
+        Tool("close_app", f"Close an open app by its alias (it may ask to save). Known aliases: {names}.", A.CloseApp, close_app),
+        Tool("open_url", "Open a web page (http or https) in the browser.", A.OpenUrl, open_url),
+        Tool("web_search", "Search the web: opens the results in the browser. You can't read them.", A.WebSearch, web_search),
+        Tool("find_files", f"Find files or folders by name in the user's folders ({where}). Newest first.",
+             A.FindFiles, find, untrusted_output=True),
+        Tool("open_file", "Open a document by full path (from find_files) or a path inside the user's folders.", A.OpenPath, open_file),
+        Tool("open_folder", "Open a folder in Explorer, by path (a file path opens its folder).", A.OpenPath, open_folder),
+        Tool("screenshot", "Save a screenshot of all screens to Pictures/JammyVoice.", A.NoArgs, screenshot),
+        Tool("clipboard_read", "Read the text on the clipboard.", A.NoArgs, clipboard_read, untrusted_output=True),
+        Tool("clipboard_write", "Put text on the clipboard.", A.ClipboardWrite, clipboard_write),
+        Tool("type_text", "Type text into the window that has focus.", A.TypeText, type_text),
+        Tool("run_command", "Run a program with arguments (an argv list, no shell). Output appears on screen.",
+             A.RunCommand, run_command, untrusted_output=True),
         Tool("escalate", "Hand a hard question (long explanation, plan, writing) to the senior model.", A.Escalate, escalate),
     ]:
         reg.register(tool)

@@ -77,9 +77,13 @@ _TABLE: dict[tuple[S, T], tuple[S, list[E]]] = {
     (S.CONFIRMING, T.CONFIRM_RESOLVED): (S.THINKING, []),
     (S.CONFIRMING, T.POWER_SCHEDULED): (S.COUNTDOWN, [E.START_RECORDING]),
     (S.THINKING, T.POWER_SCHEDULED): (S.COUNTDOWN, [E.START_RECORDING]),
+    (S.SPEAKING, T.POWER_SCHEDULED): (S.COUNTDOWN, [E.START_RECORDING]),
+    (S.COUNTDOWN, T.NO_SPEECH): (S.COUNTDOWN, [E.START_RECORDING]),  # keep listening for "cancel"
+    (S.IDLE, T.REPLY_START): (S.SPEAKING, []),  # a timer going off: speaking, so you can talk over it
     # a wake word during a pending power action means "never mind": abort it
     (S.CONFIRMING, T.WAKE): (S.LISTENING, [E.STOP_AUDIO, E.CANCEL_TURN, E.ABORT_POWER, E.START_RECORDING]),
-    (S.CONFIRMING, T.PTT_DOWN): (S.LISTENING, [E.STOP_AUDIO, E.CANCEL_TURN, E.ABORT_POWER, E.START_RECORDING]),
+    # holding push-to-talk while asked "yes or cancel?" is how a PTT user answers
+    (S.CONFIRMING, T.PTT_DOWN): (S.CONFIRMING, [E.START_RECORDING]),
     (S.COUNTDOWN, T.WAKE): (S.IDLE, [E.STOP_AUDIO, E.ABORT_POWER]),
     (S.COUNTDOWN, T.PTT_DOWN): (S.IDLE, [E.STOP_AUDIO, E.ABORT_POWER]),
     (S.COUNTDOWN, T.CANCEL_PHRASE): (S.IDLE, [E.ABORT_POWER]),

@@ -11,6 +11,7 @@ import json
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime
 
 from pydantic import BaseModel
 
@@ -198,6 +199,7 @@ class Agent:
     def _prepare(self, slot: ModelSlot, tier: int, reasoning: bool, json_mode: bool) -> tuple[list[dict], dict | None]:
         opts = request_options(slot.cfg, reasoning)
         prompt = system_prompt(self.cfg, tier, reasoning, opts.get("system_prefix", ""), has_tools=True)
+        prompt += f"\nCurrent local time: {datetime.now().astimezone():%A %Y-%m-%d %H:%M (UTC%z)}."
         if json_mode:
             schemas = self.registry.openai_schemas(self._offered(tier))
             catalogue = "\n".join(

@@ -176,6 +176,7 @@ def _main_overlay(cfg, secrets) -> int:
     engine, win = create_overlay(bridge)
     core = _Core(cfg, secrets, bridge)
     bridge.on_stop = lambda: core.asst is not None and core.call(core.asst.kill, "overlay")
+    bridge.on_confirm = lambda yes: core.asst is not None and core.call(core.asst.resolve_confirm, yes)
 
     def toggle_overlay() -> None:
         win.setVisible(not win.isVisible())

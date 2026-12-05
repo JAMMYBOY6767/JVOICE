@@ -55,3 +55,8 @@ def test_echo_of_last_reply_is_detected():
     assert not is_echo("what about winter?", reply)
     assert not is_echo("thanks", reply)  # one word: too little to call it echo
     assert not is_echo("tell me another fact", "")
+
+
+@pytest.mark.parametrize("text", ["shut down the computer", "Shut down my PC.", "shut down the laptop"])
+def test_power_request_is_not_a_kill(text):
+    assert not is_kill(text) and not is_kill(text, strict=True)

@@ -1,6 +1,7 @@
 """What the tools need from the OS. One implementation per OS; tests use a fake."""
 
 from datetime import datetime
+from pathlib import Path
 from typing import Protocol
 
 
@@ -22,3 +23,15 @@ class Platform(Protocol):
     def system_info(self, fields: list[str]) -> dict: ...
 
     def lock(self) -> None: ...
+
+    def close(self, target: str) -> int: ...  # windows asked to close
+
+    def screenshot(self, path: Path) -> Path: ...
+
+    def clipboard_get(self) -> str: ...
+
+    def clipboard_set(self, text: str) -> None: ...
+
+    def type_text(self, text: str) -> None: ...
+
+    def run(self, argv: list[str], timeout: float = 15) -> tuple[int, str]: ...

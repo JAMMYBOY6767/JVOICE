@@ -81,6 +81,17 @@ class FilesConfig(_S):
     roots: list[str] = []
 
 
+class WebConfig(_S):
+    search_url: str = "https://www.google.com/search?q={q}"  # {q} = the query
+
+    @field_validator("search_url")
+    @classmethod
+    def _web(cls, v: str) -> str:
+        if not v.startswith(("https://", "http://")) or "{q}" not in v:
+            raise ValueError("must be an http(s) URL containing {q}")
+        return v
+
+
 class CommandsConfig(_S):
     allowlist: list[str] = []
 
@@ -125,6 +136,7 @@ class AppConfig(_S):
     hotkeys: HotkeyConfig = HotkeyConfig()
     apps: dict[str, str] = {}
     files: FilesConfig = FilesConfig()
+    web: WebConfig = WebConfig()
     commands: CommandsConfig = CommandsConfig()
     safety: SafetyConfig = SafetyConfig()
     ui: UiConfig = UiConfig()

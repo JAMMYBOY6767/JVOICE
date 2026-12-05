@@ -77,6 +77,9 @@ files:
     - ~/Pictures
     - ~/Desktop/APPS
 
+web:
+  search_url: "https://www.google.com/search?q={q}"   # {q} = what you asked for
+
 commands:
   allowlist:                # run without asking; anything else needs a yes
     - ipconfig

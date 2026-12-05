@@ -15,6 +15,8 @@ _CUES = {"stop", "quiet", "enough", "silence"}
 _DOWN = {"stand", "stan", "shut", "sit", "stamp", "standing", "done", "sand"}  # STT hears "stand down" many ways
 _KILL = {"stop", "stand down", "stop talking", "be quiet", "stop it", "shut up", "quiet", "enough", "stop stop"}
 _MAX_KILL_WORDS = 4
+# "shut down the computer" is a power request, not "stand down"
+_MACHINE = {"computer", "pc", "laptop", "machine", "system", "windows", "device"}
 
 
 def words(text: str) -> list[str]:
@@ -35,7 +37,7 @@ def is_kill(text: str, strict: bool = False, said: str = "") -> bool:
     heard as "Jonas, shut down.", so the cue match is deliberately loose).
     """
     w = words(text)
-    if not w or len(w) > _MAX_KILL_WORDS:
+    if not w or len(w) > _MAX_KILL_WORDS or _MACHINE & set(w):
         return False
     if strict:
         down = any(a in _DOWN and b == "down" for a, b in zip(w, w[1:]))

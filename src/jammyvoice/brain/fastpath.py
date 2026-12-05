@@ -76,6 +76,13 @@ _RULES: list[tuple[re.Pattern, str, dict]] = [
     (re.compile(rf"(?:(?:how's|how is|what's|what is) (?:my |the )?{_BATT}(?: level)?|{_BATT}(?: level)?)"), "system_info", {"fields": ["battery"]}),
 ]
 _OPEN = re.compile(r"(?:open|launch|start) (?:the |my )?(?P<a>[a-z0-9' ]+)")
+_SHOT = re.compile(r"(?:take (?:a )?)?(?:screenshot|screen shot|screen grab)|capture (?:the|my) screen")
+_UNIT = {"second": 1, "seconds": 1, "minute": 60, "minutes": 60, "min": 60, "mins": 60, "hour": 3600, "hours": 3600}
+_TIMER = [
+    re.compile(r"(?:set |start )?(?:a |the )?timer (?:for )?(?P<n>[a-z0-9 ]+?) (?P<u>seconds?|minutes?|mins?|hours?)"),
+    re.compile(r"(?:set |start )?(?:a |an )?(?P<n>[a-z0-9 ]+?) (?P<u>second|minute|min|hour) timer"),
+]
+_SEARCH = re.compile(r"(?:search (?:the web |the internet |google )?for|google|look up) (?P<q>.+)")
 
 
 def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
@@ -97,6 +104,18 @@ def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
     mo = _OPEN.fullmatch(t)
     if mo and mo.group("a") in aliases:
         return FastIntent("open_app", {"alias": mo.group("a")})
+    if _SHOT.fullmatch(t):
+        return FastIntent("screenshot", {})
+    for rx in _TIMER:
+        mo = rx.fullmatch(t)
+        if mo:
+            n = words_to_int("one" if mo.group("n") in ("a", "an") else mo.group("n"))
+            if n is None or n <= 0:
+                return None
+            return FastIntent("timer_set", {"seconds": n * _UNIT[mo.group("u")]})
+    mo = _SEARCH.fullmatch(t)
+    if mo and len(mo.group("q").split()) <= 12:
+        return FastIntent("web_search", {"query": mo.group("q")})
     return None
 
 

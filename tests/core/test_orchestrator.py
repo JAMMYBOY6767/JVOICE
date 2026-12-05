@@ -416,3 +416,195 @@ async def test_followup_uses_quick_stt_but_one_word_command_still_works():
     await asyncio.sleep(0.35)
     await speak(a)
     await until(lambda: ("media", "play_pause") in a.fake_platform.calls)
+
+
+# ---------- phase 5: confirm, countdown, timers ----------
+from jammyvoice.brain.client import Done, ToolCallDelta  # noqa: E402
+from jammyvoice.tools.power import PowerControl  # noqa: E402
+
+
+class ToolThenText:
+    """First request: call one tool. Later requests: a short text reply."""
+
+    def __init__(self, name, args, reply="Very good, sir.", delay=0.0):
+        self.name, self.args, self.reply, self.n, self.delay = name, args, reply, 0, delay
+
+    async def stream_chat(self, model, messages, extra_body=None, **kw):
+        self.n += 1
+        if self.n == 1:
+            yield ToolCallDelta(0, "c1", self.name, self.args)
+            yield Done("tool_calls")
+        else:
+            await asyncio.sleep(self.delay)  # a slow second model round
+            yield TextDelta(self.reply)
+            yield Done("stop")
+
+    async def aclose(self):
+        pass
+
+
+def make_power(stt, client):
+    ran = []
+    a = make(stt=stt, client=client)
+    a.power = PowerControl(runner=ran.append, suspend=lambda: None)
+    # re-register with the fake power control
+    from jammyvoice.tools.defs import register_all
+    from jammyvoice.tools.registry import Registry
+
+    async def direct(fn, *x):
+        return fn(*x)
+
+    a.registry = Registry()
+    register_all(a.registry, a.fake_platform, a.cfg, direct, power=a.power, on_power=a._on_power)
+    a.agent.registry = a.registry
+    return a, ran
+
+
+async def answer(a, voiced=8):
+    """Wait for the confirm question, then speak an answer."""
+    await until(lambda: a.state is S.CONFIRMING)
+    for _ in range(12):  # past the echo tail
+        a.on_frame(FRAME, 0.0, 0.1)
+        await asyncio.sleep(0.03)
+    await speak(a, voiced=voiced)
+
+
+async def test_confirm_yes_runs_the_action():
+    a, ran = make_power(FakeSTT(["shut down the computer"], quick=["Yes."]), ToolThenText("power", '{"action":"shutdown"}'))
+    wake(a)
+    await speak(a)
+    await answer(a)
+    await until(lambda: ran == [["shutdown", "/s", "/t", "10"]])
+    await until(lambda: a.state is S.COUNTDOWN)
+
+
+async def test_confirm_no_runs_nothing():
+    a, ran = make_power(FakeSTT(["shut down the computer"], quick=["No, cancel."]), ToolThenText("power", '{"action":"shutdown"}'))
+    wake(a)
+    await speak(a)
+    await answer(a)
+    await until(lambda: a.state in (S.FOLLOWUP, S.IDLE))
+    assert ran == []
+
+
+async def test_confirm_unclear_asks_again_then_cancels():
+    a, ran = make_power(FakeSTT(["restart"], quick=["banana", "what"]), ToolThenText("power", '{"action":"restart"}'))
+    q = a.bus.subscribe()
+    wake(a)
+    await speak(a)
+    await answer(a)
+    await answer(a)
+    await until(lambda: a.state in (S.FOLLOWUP, S.IDLE))
+    assert ran == []
+    lines = []
+    while not q.empty():
+        ev = q.get_nowait()
+        if ev.type == "say":
+            lines.append(ev.data["text"])
+    assert any("Yes, or cancel?" in l for l in lines)
+
+
+async def test_confirm_silence_cancels():
+    a, ran = make_power(FakeSTT(["restart"]), ToolThenText("power", '{"action":"restart"}'))
+    wake(a)
+    await speak(a)
+    await until(lambda: a.state is S.CONFIRMING)
+    await asyncio.sleep(0.4)  # the mic reopens after the echo tail
+    for _ in range(300):  # > 8 s of quiet frames
+        a.on_frame(FRAME, 0.0, 0.1)
+    await until(lambda: a.state in (S.FOLLOWUP, S.IDLE))
+    assert ran == []
+
+
+async def test_confirm_button():
+    a, ran = make_power(FakeSTT(["restart"]), ToolThenText("power", '{"action":"restart"}'))
+    wake(a)
+    await speak(a)
+    await until(lambda: a.state is S.CONFIRMING)
+    a.resolve_confirm(True)
+    await until(lambda: ran == [["shutdown", "/r", "/t", "10"]])
+
+
+async def test_kill_while_confirming_runs_nothing():
+    a, ran = make_power(FakeSTT(["restart"]), ToolThenText("power", '{"action":"restart"}'))
+    wake(a)
+    await speak(a)
+    await until(lambda: a.state is S.CONFIRMING)
+    a.kill()
+    await asyncio.sleep(0.1)
+    assert a.state is S.IDLE and ran == []
+
+
+async def test_countdown_cancel_phrase_aborts():
+    a, ran = make_power(FakeSTT(["restart"], quick=["yes", "cancel"]), ToolThenText("power", '{"action":"restart"}'))
+    wake(a)
+    await speak(a)
+    await answer(a)
+    await until(lambda: a.state is S.COUNTDOWN)
+    for _ in range(12):
+        a.on_frame(FRAME, 0.0, 0.1)
+        await asyncio.sleep(0.03)
+    await speak(a)
+    await until(lambda: ran[-1] == ["shutdown", "/a"])
+    await until(lambda: a.state in (S.IDLE, S.SPEAKING, S.FOLLOWUP))
+    assert a.power.pending is None
+
+
+async def test_kill_during_countdown_aborts():
+    a, ran = make_power(FakeSTT(["restart"], quick=["yes"]), ToolThenText("power", '{"action":"restart"}'))
+    wake(a)
+    await speak(a)
+    await answer(a)
+    await until(lambda: a.state is S.COUNTDOWN)
+    a.kill()
+    await until(lambda: ran[-1] == ["shutdown", "/a"])
+    assert a.state is S.IDLE
+
+
+async def test_timer_announces_when_idle(tmp_path):
+    from datetime import timedelta
+
+    from jammyvoice.tools.scheduler import Scheduler
+
+    a = make()
+    clock = [a.fake_platform.now()]
+    a.scheduler = Scheduler(tmp_path / "r.json", lambda: clock[0])
+    a.scheduler.add_timer(60, "tea")
+    q = a.bus.subscribe()
+    clock[0] += timedelta(seconds=61)
+    task = asyncio.ensure_future(a._tick_scheduler())
+    try:
+        texts = []
+        async def got():
+            while True:
+                ev = await q.get()
+                if ev.type == "say":
+                    return ev.data["text"]
+        texts.append(await asyncio.wait_for(got(), 3))
+        assert texts == ["Sir, your tea timer is done."]
+    finally:
+        task.cancel()
+
+
+async def test_cancel_window_starts_when_listening_not_when_tool_ran():
+    a, ran = make_power(FakeSTT(["restart"], quick=["yes"]),
+                        ToolThenText("power", '{"action":"restart"}', delay=0.5))
+    wake(a)
+    await speak(a)
+    await answer(a)
+    await asyncio.sleep(0.3)  # tool has run; the model is still talking
+    assert ran == [] and a.state is not S.COUNTDOWN
+    await until(lambda: a.state is S.COUNTDOWN)
+    await until(lambda: ran == [["shutdown", "/r", "/t", "10"]])
+
+
+async def test_barge_in_before_countdown_never_schedules():
+    a, ran = make_power(FakeSTT(["restart", "what time is it"], quick=["yes"]),
+                        ToolThenText("power", '{"action":"restart"}', delay=0.5))
+    wake(a)
+    await speak(a)
+    await answer(a)
+    await asyncio.sleep(0.3)
+    wake(a)  # "hey jarvis" while it's still replying: never mind
+    await asyncio.sleep(1.0)
+    assert ran == [] and a.power.pending is None

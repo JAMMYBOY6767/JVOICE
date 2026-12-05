@@ -39,7 +39,8 @@ Window {
         if (st === "muted") return "Microphone off. Unmute from the tray."
         if (st === "listening" && !bridge.heard) return "Go ahead"
         if (st === "followup" && !bridge.heard) return "Say more, or stay quiet"
-        if (st === "confirming") return "Say yes or no"
+        if (st === "confirming") return "Say yes, or cancel"
+        if (st === "countdown") return "Say cancel to stop it"
         if (bridge.heard) return "“" + bridge.heard + "”"
         return bridge.hint
     }
@@ -86,6 +87,37 @@ Window {
         onTriggered: if (!hover.hovered && win.st === "idle" && !bridge.notice) win.expanded = false
     }
     function toggle() { expanded = !expanded; if (expanded && st === "idle") idleCollapse.restart() }
+
+    // ---------- a pill button ----------
+    component Pill: Rectangle {
+        id: pill
+        property string label
+        property string hint: ""
+        property color tone
+        signal pressed()
+        width: pillRow.implicitWidth + 22
+        height: 28
+        radius: 10
+        color: pillArea.containsMouse ? Qt.rgba(tone.r, tone.g, tone.b, 0.16) : "transparent"
+        border.width: 1
+        border.color: tone
+        Accessible.role: Accessible.Button
+        Accessible.name: label
+        Row {
+            id: pillRow
+            anchors.centerIn: parent
+            spacing: 8
+            Text { id: pillLabel; text: pill.label; color: pill.tone; font.family: win.textFace; font.pixelSize: 13; font.weight: Font.DemiBold }
+            Text { visible: pill.hint !== ""; text: pill.hint; color: win.mist; font.family: win.numFace; font.pixelSize: 12; anchors.baseline: pillLabel.baseline }
+        }
+        MouseArea {
+            id: pillArea
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: pill.pressed()
+        }
+    }
 
     // ---------- panel ----------
     Rectangle {
@@ -248,31 +280,29 @@ Window {
                     maximumLineCount: 2
                     wrapMode: Text.Wrap
                 }
-                Item { width: 1; height: 5; visible: stop.visible }
-                Rectangle {
-                    id: stop
+                Item { width: 1; height: 5; visible: buttons.visible }
+                Row {
+                    id: buttons
                     visible: win.busy
-                    width: stopRow.implicitWidth + 22
-                    height: 28
-                    radius: 10
-                    color: stopArea.containsMouse ? Qt.rgba(240 / 255, 84 / 255, 79 / 255, 0.16) : "transparent"
-                    border.width: 1
-                    border.color: win.signal
-                    Accessible.role: Accessible.Button
-                    Accessible.name: "Stop"
-                    Row {
-                        id: stopRow
-                        anchors.centerIn: parent
-                        spacing: 8
-                        Text { text: "Stop"; color: win.signal; font.family: win.textFace; font.pixelSize: 13; font.weight: Font.DemiBold }
-                        Text { text: bridge.stopKey; color: win.mist; font.family: win.numFace; font.pixelSize: 12; anchors.baseline: parent.children[0].baseline }
+                    spacing: 8
+                    Pill {   // confirming: the overlay's yes
+                        visible: win.st === "confirming"
+                        label: "Yes"
+                        tone: win.brass
+                        onPressed: bridge.confirm(true)
                     }
-                    MouseArea {
-                        id: stopArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: bridge.stop()
+                    Pill {
+                        visible: win.st === "confirming"
+                        label: "Cancel"
+                        tone: win.mist
+                        onPressed: bridge.confirm(false)
+                    }
+                    Pill {   // everything else: stop now (in a countdown, that cancels it)
+                        visible: win.st !== "confirming"
+                        label: win.st === "countdown" ? "Cancel" : "Stop"
+                        hint: bridge.stopKey
+                        tone: win.signal
+                        onPressed: bridge.stop()
                     }
                 }
             }

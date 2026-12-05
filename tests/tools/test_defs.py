@@ -41,6 +41,29 @@ class FakePlatform:
     def lock(self):
         self.calls.append(("lock",))
 
+    def close(self, target):
+        self.calls.append(("close", target))
+        return 1 if target == "notepad.exe" else 0
+
+    def screenshot(self, path):
+        self.calls.append(("screenshot", path))
+        return path
+
+    clip = "hello"
+
+    def clipboard_get(self):
+        return self.clip
+
+    def clipboard_set(self, text):
+        self.clip = text
+
+    def type_text(self, text):
+        self.calls.append(("type", text))
+
+    def run(self, argv, timeout=15):
+        self.calls.append(("run", argv))
+        return (0, "Windows IP Configuration") if argv[0] == "ipconfig" else (1, "nope")
+
 
 async def direct(fn, *a):
     return fn(*a)
@@ -111,3 +134,97 @@ def test_spoken_battery():
 
 def test_temps_unavailable_said_plainly():
     assert "admin" in say_info({"temps": "not available"}, "sir")
+
+
+
+# ---------- phase 5 tools ----------
+@pytest.fixture
+def full(tmp_path):
+    from jammyvoice.tools.power import PowerControl
+    from jammyvoice.tools.scheduler import Scheduler
+
+    docs = tmp_path / "Docs"
+    docs.mkdir()
+    (docs / "Resume.pdf").write_text("x")
+    (docs / "setup.exe").write_text("x")
+    p = FakePlatform()
+    r = Registry()
+    ran, powered = [], []
+    cfg = AppConfig(apps={"notepad": "notepad.exe", "browser": "JBrowser.URL"}, files={"roots": [str(docs)]})
+    register_all(r, p, cfg, run=direct, scheduler=Scheduler(tmp_path / "r.json", p.now),
+                 power=PowerControl(runner=ran.append, suspend=lambda: None), on_power=powered.append)
+    return r, p, docs, ran, powered
+
+
+async def fcall(full, name, args=None):
+    r = full[0]
+    return await r.get(name).run(r.validate(name, args or {}))
+
+
+async def test_close_app(full):
+    assert (await fcall(full, "close_app", {"alias": "notepad"})).ok
+    assert "isn't open" in (await fcall(full, "close_app", {"alias": "browser"})).say
+
+
+async def test_web_search_url_encoded(full):
+    await fcall(full, "web_search", {"query": "cats & dogs"})
+    assert ("launch", "https://www.google.com/search?q=cats+%26+dogs") in full[1].calls
+
+
+async def test_open_url_rejects_other_schemes(full):
+    from jammyvoice.tools.registry import ToolArgError
+
+    with pytest.raises(ToolArgError):
+        full[0].validate("open_url", {"url": "file:///C:/Windows/System32/calc.exe"})
+
+
+async def test_find_then_open(full):
+    res = await fcall(full, "find_files", {"query": "resume"})
+    assert res.data["files"] and "Resume.pdf" in res.show
+    assert (await fcall(full, "open_file", {"path": res.data["files"][0]})).ok
+
+
+async def test_open_file_refuses_programs_and_outside(full):
+    res = await fcall(full, "open_file", {"path": str(full[2] / "setup.exe")})
+    assert not res.ok and "program" in res.say
+    res = await fcall(full, "open_file", {"path": r"C:\Windows\win.ini"})
+    assert not res.ok
+    assert not [c for c in full[1].calls if c[0] == "launch"]
+
+
+async def test_clipboard_roundtrip(full):
+    await fcall(full, "clipboard_write", {"text": "secret stuff"})
+    res = await fcall(full, "clipboard_read")
+    assert res.data["text"] == "secret stuff" and "secret" not in res.say  # spoken line: length only
+
+
+def test_untrusted_tools_flagged(full):
+    r = full[0]
+    assert all(r.get(n).untrusted_output for n in ("clipboard_read", "find_files", "run_command"))
+
+
+async def test_run_command_output_on_screen(full):
+    res = await fcall(full, "run_command", {"argv": ["ipconfig"]})
+    assert res.ok and "Windows IP" in res.show
+    assert not (await fcall(full, "run_command", {"argv": ["badcmd"]})).ok
+
+
+async def test_timer_and_list_and_cancel(full):
+    res = await fcall(full, "timer_set", {"seconds": 300, "label": "tea"})
+    assert res.say == "Tea timer set for 5 minutes, sir."
+    listed = await fcall(full, "timer_list")
+    assert "tea" in listed.say
+    assert (await fcall(full, "timer_cancel", {"id": res.data["id"]})).ok
+    assert "Nothing" in (await fcall(full, "timer_list")).say
+
+
+async def test_reminder_in_past_refused(full):
+    res = await fcall(full, "reminder_set", {"at": "2020-01-01T10:00", "text": "x"})
+    assert not res.ok
+
+
+async def test_power_schedules_and_reports(full):
+    res = await fcall(full, "power", {"action": "shutdown"})
+    # the assistant starts the timer when it starts listening for "cancel", not now
+    assert full[3] == [] and full[4] == ["shutdown"]
+    assert "10 seconds" in res.say

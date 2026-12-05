@@ -80,3 +80,15 @@ def test_meter_scale():
     assert meter(0.0) == 0.0 and meter(1e-4) == 0.0  # silence floor
     assert meter(1.0) == 1.0  # clipped at the top
     assert 0.3 < meter(0.02) < 0.7  # normal speech sits mid-scale
+
+
+def test_confirm_text_and_buttons(bridge):
+    hits = []
+    bridge.on_confirm = hits.append
+    bridge.apply(Event("confirm", None, {"readback": "Restarting in 10 seconds, sir."}))
+    bridge.apply(Event("state", None, {"state": "confirming"}))
+    assert bridge.confirmText.startswith("Restarting")
+    bridge.confirm(True)
+    assert hits == [True]
+    bridge.apply(Event("confirm_done", None, {"ok": True}))
+    assert bridge.confirmText == ""

@@ -27,14 +27,14 @@ from jammyvoice.audio.gate import MicGate
 from jammyvoice.audio.playback import Player
 from jammyvoice.brain.agent import Agent, ModelSlot, log_action
 from jammyvoice.brain.client import LLMClient
-from jammyvoice.brain.fastpath import FastIntent, KillIntent
+from jammyvoice.brain.fastpath import FastIntent, KillIntent, classify_confirm
 from jammyvoice.brain.memory import SessionMemory
 from jammyvoice.brain.router import Route, route
 from jammyvoice.config.loader import Secrets
 from jammyvoice.config.schema import AppConfig
 from jammyvoice.core.events import Event, EventBus
 from jammyvoice.core.latency import FIRST_AUDIO, FIRST_TOKEN, ROUTED, SPEECH_END, STT_DONE, TurnTimer
-from jammyvoice.core.phrases import is_echo, is_kill, strip_wake
+from jammyvoice.core.phrases import is_echo, is_kill, strip_wake, words
 from jammyvoice.safety.gate import Deny, NeedConfirm, TurnContext, check
 from jammyvoice.safety.policy import Policy
 from jammyvoice.core.states import AssistantState as S
@@ -44,6 +44,8 @@ from jammyvoice.core.states import transition
 from jammyvoice.stt.factory import make_guarded_stt
 from jammyvoice.tools.commands import CommandAllowlist
 from jammyvoice.tools.defs import PlatformThread, register_all
+from jammyvoice.tools.power import COUNTDOWN_S, PowerControl
+from jammyvoice.tools.scheduler import Scheduler
 from jammyvoice.tools.registry import Registry, ToolArgError
 from jammyvoice.tts.piper import PiperTTS
 from jammyvoice.tts.split import clean_for_speech
@@ -59,6 +61,9 @@ REPLY_TAIL_S = 0.30  # ...and this long after a reply ends (room echo, output bu
 WAKE_TAIL_MAX_FRAMES = 10  # the "...vis" after a wake hit lasts ~0.1 s; past 0.3 s it's you talking
 PREROLL_FRAMES = 6  # ~200 ms kept before the kill listener's speech start
 _LISTENING_STATES = (S.LISTENING, S.FOLLOWUP, S.CONFIRMING, S.COUNTDOWN)
+CONFIRM_WAIT_S = 8.0  # spec: listen for yes/no this long, then cancel
+SCHEDULER_TICK_S = 1.0
+_POWER_WORD = {"shutdown": "Shutdown", "restart": "Restart", "sleep": "Sleep"}
 
 
 class Assistant:
@@ -77,6 +82,8 @@ class Assistant:
         vad=None,
         client=None,
         platform=None,
+        power=None,
+        scheduler=None,
     ):
         self.cfg, self.secrets, self.bus, self.root = cfg, secrets, bus, root
         self.stt = stt or make_guarded_stt(cfg.stt)
@@ -96,8 +103,17 @@ class Assistant:
 
             platform = WindowsPlatform()
         self._platform_thread = PlatformThread()
+        self.power = power or PowerControl()
+        if scheduler is None and root is not None:
+            scheduler = Scheduler(root / "data" / "reminders.json", platform.now)
+        self.scheduler = scheduler
+        self._power_pending: str | None = None  # a power tool ran this turn; scheduled at countdown start
+        self._countdown: asyncio.Task | None = None
+        self._confirm_waiter: asyncio.Future | None = None
+        self._say_line = None  # the current turn's "speak this and wait" (set by _respond)
         self.registry = Registry()
-        register_all(self.registry, platform, cfg, self._platform_thread)
+        register_all(self.registry, platform, cfg, self._platform_thread, scheduler=scheduler,
+                     power=self.power, on_power=self._on_power)
         self.policy = Policy.from_config(cfg.safety)
         self.allowlist = CommandAllowlist(cfg.commands.allowlist)
         self.aliases = {k.lower() for k in cfg.apps}
@@ -156,6 +172,8 @@ class Assistant:
         )
         log.info("models ready", extra={"ms": round(1000 * (time.perf_counter() - t)), "stt": self.stt.name})
         self.emit("state", state=self.state.value)
+        if self.scheduler is not None:
+            self._ticker = asyncio.ensure_future(self._tick_scheduler())
 
     def _load_tts(self) -> None:
         if self.tts is None:
@@ -163,6 +181,8 @@ class Assistant:
         self._ack = [self.tts.synthesize(p) for p in self.cfg.brain.ack_phrases]  # pre-rendered once
 
     async def aclose(self) -> None:
+        if getattr(self, "_ticker", None):
+            self._ticker.cancel()
         self.dispatch(T.KILL, source="shutdown")
         self.mic.close()
         self._audio_pool.shutdown(wait=False, cancel_futures=True)
@@ -191,8 +211,7 @@ class Assistant:
         elif eff is E.CANCEL_TURN:
             self._cancel_turn()
         elif eff is E.ABORT_POWER:
-            # phase 5 wires the platform call (shutdown /a). Nothing can be scheduled yet.
-            log.info("abort power requested", extra={"wired": False})
+            self._abort_power(announce=trigger is not T.KILL)
         elif eff is E.START_RECORDING:
             self._start_recording(new)
         elif eff is E.PLAY_ACK:
@@ -203,6 +222,8 @@ class Assistant:
 
     def _cancel_turn(self) -> None:
         self._turn_id = None  # detach first: the old turn may no longer send triggers
+        if self._power_pending is not None:  # "shutting down in 10..." then barge-in or kill: never mind
+            self._abort_power(announce=False)
         t = self._turn
         if t and not t.done() and t is not asyncio.current_task():
             t.cancel()
@@ -218,7 +239,8 @@ class Assistant:
             self._tail_frames = []
         else:  # FOLLOWUP / CONFIRMING / COUNTDOWN: we just spoke; wait out the echo
             self._origin = new.value
-            self._ep = self._new_endpointer(no_speech_ms=int(self.cfg.brain.followup_seconds * 1000))
+            wait_s = {S.CONFIRMING: CONFIRM_WAIT_S, S.COUNTDOWN: COUNTDOWN_S + 2}.get(new, self.cfg.brain.followup_seconds)
+            self._ep = self._new_endpointer(no_speech_ms=int(wait_s * 1000))
             self._gate.close()
             self._gate.reopen(REPLY_TAIL_S)
 
@@ -298,12 +320,24 @@ class Assistant:
             self._finish_recording(speech_end_at=time.perf_counter() - lag)
         elif ev == "no_speech":
             self._recording = False
+            if st is S.CONFIRMING and self._confirm_waiter is not None:
+                if not self._confirm_waiter.done():
+                    self._confirm_waiter.set_result(("silence", None))
+                return
             self.dispatch(T.NO_SPEECH, source=f"{self._origin}_no_speech")
 
     def _finish_recording(self, speech_end_at: float) -> None:
         audio = np.concatenate(self._frames) if self._frames else np.zeros(0, np.int16)
         self._frames, self._recording = [], False
+        if self.state is S.CONFIRMING:  # the answer belongs to the turn that asked
+            if self._confirm_waiter is not None and not self._confirm_waiter.done():
+                self._confirm_waiter.set_result(("audio", audio))
+            return
+        if self.state is S.COUNTDOWN:
+            asyncio.ensure_future(self._countdown_heard(audio))
+            return
         origin = self._origin
+        self._power_pending = None  # a new turn: nothing left over from an old one may fire
         self.dispatch(T.SPEECH_END)
         tid = uuid.uuid4().hex[:8]
         self._turn_id = tid
@@ -384,6 +418,10 @@ class Assistant:
         if self._turn_id != tid:
             return  # superseded (barge-in / kill): the new owner drives state
         self._turn_id = None
+        if outcome == "done" and self._power_pending is not None:
+            self._start_countdown()
+            return
+        self._power_pending = None  # the turn didn't finish cleanly: never act on it later
         if outcome == "kill":
             self.dispatch(T.KILL, source="kill_phrase")
         elif outcome == "drop":
@@ -465,11 +503,160 @@ class Assistant:
         self.memory.add({"role": "assistant", "content": res.say or "Done."})
         return res.say
 
+    # ---------- confirm (spec 7) ----------
+    def resolve_confirm(self, yes: bool) -> None:
+        """The overlay's Yes / Cancel buttons. Loop thread."""
+        if self.state is S.CONFIRMING and self._confirm_waiter is not None and not self._confirm_waiter.done():
+            self._confirm_waiter.set_result(("button", yes))
+
     async def _confirm(self, readback: str) -> bool:
-        """Phase 5 (Task 18) speaks the readback and listens for yes/no. Until then
-        nothing that needs a confirm can run: refuse, safely."""
-        log.info("confirm needed but not wired yet", extra={"readback": readback})
-        return False
+        """Speak the readback, listen (no wake word) for yes/no. Unclear -> ask once more.
+        Silence, timeout, or still unclear -> no. Runs inside the turn that needs it."""
+        a, tid = self.cfg.brain.address, self._turn_id
+        answer, heard, line = "unclear", "", ""
+        asked, listens, echo = 0, 0, False
+        while listens < 5:
+            listens += 1
+            if not echo:  # an echo just means listen again, without asking again
+                if asked == 2:
+                    break
+                line = readback if asked == 0 else f"Sorry, {a}. Yes, or cancel?"
+                asked += 1
+                if self._say_line is not None:
+                    await self._say_line(line)
+            echo = False
+            if self._turn_id != tid:
+                raise asyncio.CancelledError  # killed while reading back
+            self._confirm_waiter = self._loop.create_future()
+            self.emit("confirm", tid, readback=readback)
+            self.dispatch(T.CONFIRM_NEEDED, source="confirm")
+            try:
+                kind, val = await asyncio.wait_for(self._confirm_waiter, CONFIRM_WAIT_S + 1)
+            except TimeoutError:
+                kind, val = "silence", None
+            finally:
+                self._confirm_waiter = None
+                if self.state is S.CONFIRMING:
+                    self._recording, self._frames = False, []
+            if kind == "button":
+                answer = "yes" if val else "no"
+            elif kind == "silence":
+                answer = "no"
+            else:
+                heard = await self._loop.run_in_executor(None, self.stt.transcribe_quick, val)
+                if is_echo(heard, line):  # our own "...or cancel" off the speakers: not an answer
+                    log.info("confirm echo ignored", extra={"heard": heard})
+                    echo = True
+                    self._start_recording(S.CONFIRMING)
+                    continue
+                self.emit("transcript", tid, text=strip_wake(heard))
+                answer = "no" if is_kill(heard) else classify_confirm(heard)
+            if self._turn_id == tid:
+                self.dispatch(T.CONFIRM_RESOLVED, source=f"confirm_{answer}")
+            if answer != "unclear":
+                break
+        ok = answer == "yes"
+        log.info("confirm", extra={"turn_id": tid, "readback": readback, "heard": heard, "answer": answer, "ok": ok})
+        self.emit("confirm_done", tid, ok=ok)
+        return ok
+
+    # ---------- power countdown ----------
+    def _on_power(self, action: str) -> None:
+        self._power_pending = action
+
+    def _start_countdown(self) -> None:
+        action, self._power_pending = self._power_pending, None
+        self.dispatch(T.POWER_SCHEDULED, source=action)  # listening for "cancel" from now
+        self._countdown = asyncio.ensure_future(self._countdown_run(action))
+
+    async def _countdown_run(self, action: str) -> None:
+        try:
+            # same single platform thread as abort(): an abort queued behind this runs after it
+            await self._platform_thread(self.power.schedule, action, COUNTDOWN_S)
+        except Exception:
+            log.exception("power schedule failed", extra={"action": action})
+            self._countdown = None
+            self.emit("action", None, tool="power", result="failed", detail=f"{_POWER_WORD.get(action, action)} failed.")
+            if self.state is S.COUNTDOWN:
+                self.dispatch(T.COUNTDOWN_DONE, source="power_failed")
+                await self._announce([f"That didn't work, {self.cfg.brain.address}."])
+            return
+        await asyncio.sleep(COUNTDOWN_S)
+        self._countdown = None
+        self.power.done()
+        if self.state is S.COUNTDOWN:
+            self.dispatch(T.COUNTDOWN_DONE, source="countdown")
+
+    async def _countdown_heard(self, audio: np.ndarray) -> None:
+        text = await self._loop.run_in_executor(None, self.stt.transcribe_quick, audio)
+        if self.state is not S.COUNTDOWN:
+            return
+        if is_echo(text, self._last_reply):  # our own line off the speakers
+            self._start_recording(S.COUNTDOWN)
+            return
+        self.emit("transcript", None, text=strip_wake(text))
+        w = set(words(text))
+        if is_kill(text) or classify_confirm(text) == "no" or w & {"cancel", "abort", "wait", "don't", "stop"}:
+            self.dispatch(T.CANCEL_PHRASE, source="countdown_cancel")
+        else:
+            self._start_recording(S.COUNTDOWN)  # not a cancel: keep listening
+
+    def _abort_power(self, announce: bool) -> None:
+        self._power_pending = None
+        if self._countdown is not None:
+            self._countdown.cancel()
+            self._countdown = None
+
+        async def go() -> None:
+            was = await self._platform_thread(self.power.abort)
+            if was:
+                word = _POWER_WORD.get(was, was)
+                self.emit("action", None, tool="power", result="ok", detail=f"{word} cancelled.")
+                if announce:
+                    await self._announce([f"{word} cancelled, {self.cfg.brain.address}."])
+
+        asyncio.ensure_future(go())
+
+    # ---------- timers / reminders ----------
+    async def _tick_scheduler(self) -> None:
+        while True:
+            await asyncio.sleep(SCHEDULER_TICK_S)
+            if self.state is not S.IDLE or self._turn_id is not None:
+                continue  # never talk over a turn: it waits (and stays due) a moment
+            try:
+                items = self.scheduler.due()
+            except Exception:
+                log.exception("scheduler tick failed")
+                continue
+            if items:
+                a = self.cfg.brain.address
+                lines = []
+                for i in items:
+                    if i.kind == "timer":
+                        lines.append(f"{a.capitalize()}, your {i.text + ' ' if i.text else ''}timer is done.")
+                    else:
+                        lines.append(f"{a.capitalize()}, a reminder: {i.text}")
+                    self.emit("action", None, tool=i.kind, result="ok", detail=lines[-1])
+                await self._announce(lines)
+
+    async def _announce(self, lines: list[str]) -> None:
+        """Speak without being asked (timer done, shutdown cancelled). A real turn, so the
+        wake word or 'stand down' can cut it off."""
+        if self.state not in (S.IDLE, S.FOLLOWUP) or self._turn_id is not None:
+            return
+        if self.state is S.FOLLOWUP:
+            self.dispatch(T.FOLLOWUP_TIMEOUT)
+        tid = uuid.uuid4().hex[:8]
+        self._turn_id = tid
+        self._recording = False
+
+        async def run() -> None:
+            await self._speak_lines(tid, TurnTimer(tid), lines)
+            if self._turn_id == tid:
+                self._turn_id = None
+                self.dispatch(T.REPLY_DONE)
+
+        self._turn = asyncio.ensure_future(run())
 
     async def _respond(self, tid: str, timer: TurnTimer, text: str, origin: str, r: Route, **extra) -> bool:
         """Speaks the reply. Returns whether anything was said."""
@@ -482,6 +669,14 @@ class Assistant:
             if s:
                 said.append(s)
                 sentences.put_nowait(s)
+
+        async def say_and_wait(s: str) -> None:
+            done = self._loop.create_future()
+            said.append(s)
+            sentences.put_nowait((s, done))
+            await done
+
+        self._say_line = say_and_wait
 
         try:
             try:
@@ -504,6 +699,8 @@ class Assistant:
             status = "cancelled"
             raise
         finally:
+            if self._say_line is say_and_wait:
+                self._say_line = None
             if not speaker.done():
                 speaker.cancel()  # cancelled turn: stop the speaker task too
             self._log_turn(tid, origin, text, " ".join(said), status, timer, tier=r.tier, route=r.reason,
@@ -526,19 +723,27 @@ class Assistant:
 
         async def synth() -> None:
             try:
-                while (s := await sentences.get()) is not None:
+                while (item := await sentences.get()) is not None:
+                    s, played = item if isinstance(item, tuple) else (item, None)
                     s = clean_for_speech(s)
                     if s:
                         spoken.append(s)
                         self._saying = " ".join(spoken)
                         self.emit("say", tid, text=s)
-                        pcm_q.put_nowait(await self._loop.run_in_executor(None, self.tts.synthesize, s))
+                        pcm_q.put_nowait((await self._loop.run_in_executor(None, self.tts.synthesize, s), played))
+                    elif played is not None:
+                        played.set_result(None)
             finally:
                 pcm_q.put_nowait(None)
 
         async def chunks() -> AsyncIterator[np.ndarray]:
-            while (p := await pcm_q.get()) is not None:
-                yield p
+            while (item := await pcm_q.get()) is not None:
+                pcm, played = item
+                if self._turn_id == tid and self.state is S.THINKING:
+                    self.dispatch(T.REPLY_START)  # speaking again after a confirm
+                yield pcm
+                if played is not None and not played.done():
+                    played.set_result(None)  # the player asked for more: that line is out
 
         def first_audio() -> None:
             timer.mark(FIRST_AUDIO)

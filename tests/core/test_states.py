@@ -88,3 +88,7 @@ def test_mute_from_anywhere(state):
 def test_undefined_pair_is_a_no_op():
     assert transition(S.IDLE, T.SPEECH_END) == (S.IDLE, [])
     assert transition(S.IDLE, T.COUNTDOWN_DONE) == (S.IDLE, [])
+
+
+def test_push_to_talk_answers_a_confirm():
+    assert transition(S.CONFIRMING, T.PTT_DOWN) == (S.CONFIRMING, [E.START_RECORDING])

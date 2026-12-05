@@ -42,7 +42,7 @@ def test_safe_allowed():
 
 def test_confirm_readback_for_shutdown():
     r = gate("power", Power(action="shutdown"))
-    assert r == NeedConfirm("Shutting down in 10 seconds, sir. Say yes to proceed, or cancel.")
+    assert r == NeedConfirm("Shut down the computer, sir? Say yes to proceed, or cancel.")
 
 
 def test_confirm_readback_names_the_app():
@@ -65,8 +65,6 @@ def test_allowlisted_command_allowed(argv):
     ["ipconfig", "/release"],  # extra args change the meaning
     ["ping", "-n", "4", "-t"],  # placeholder must be a host, not a flag
     ["ping", "-n", "4", "a.com&del"],
-    ["powershell", "-c", "ipconfig"],
-    ["cmd", "/c", "systeminfo"],
 ])
 def test_other_commands_need_confirm(argv):
     r = gate("run_command", RunCommand(argv=argv))
@@ -101,3 +99,18 @@ def test_policy_from_config_section():
     p = Policy.from_config(SafetyConfig(tools={"volume_set": "SAFE"}))
     assert p.class_of("volume_set") is SafetyClass.SAFE
     assert p.class_of("anything_else") is SafetyClass.BLOCKED
+
+
+@pytest.mark.parametrize("argv", [
+    ["cmd", "/c", "del", "x"], ["powershell", "-c", "Remove-Item x"], [r"C:\Windows\System32\cmd.exe"],
+    ["reg", "add", r"HKCU\x"], ["winget", "install", "x"], ["del", "file.txt"], ["DEL.EXE", "x"],
+    ["evil.bat"], ["C:/tmp/run.ps1"], ['"powershell"'], ["pip", "install", "x"], ["npm", "i", "-g", "x"],
+    ["uv", "tool", "install", "x"], ["xcopy", "a", "b"], ["forfiles", "/c", "cmd /c del @file"], ["cmd."], ["powershell", "-c", "ipconfig"], ["cmd", "/c", "systeminfo"], ["msiexec", "/i", "x.msi"], ["shutdown", "/s"], ["curl", "http://x"],
+])
+def test_run_command_never_bypasses_blocked(argv):
+    # even if the user would say yes: shells, deletes, installs, registry
+    assert isinstance(gate("run_command", RunCommand(argv=argv)), Deny)
+
+
+def test_run_command_other_program_needs_confirm():
+    assert isinstance(gate("run_command", RunCommand(argv=["notepad", "x.txt"])), NeedConfirm)

@@ -3,12 +3,16 @@ through check() before anything runs. Pure logic: no I/O, fully tested.
 
 Rules, in order:
   1. BLOCKED (or missing from the policy, or hard-blocked) -> Deny.
+     run_command starting a shell, a script, or a program that deletes, installs or
+     edits the registry -> Deny: a spoken yes must never be a way round BLOCKED.
   2. run_command on the allowlist counts as SAFE; any other argv is CONFIRM.
   3. CONFIRM -> NeedConfirm with a spoken readback. Whatever the origin.
   4. SAFE in a tainted turn (outside text was read this turn) -> NeedConfirm.
   5. Otherwise Allow.
 """
 
+import os
+import shutil
 from dataclasses import dataclass
 from typing import Literal
 
@@ -40,6 +44,63 @@ class Deny:
 
 
 Decision = Allow | NeedConfirm | Deny
+
+# Programs run_command may never start, even with a yes. Shells and script hosts are
+# passthroughs to anything; the rest delete files, install software, edit the
+# registry or system settings, or send messages (all BLOCKED by the spec).
+DENIED_PROGRAMS = frozenset({
+    "cmd", "powershell", "pwsh", "wsl", "bash", "sh", "wscript", "cscript", "mshta", "rundll32", "regsvr32",
+    "python", "pythonw", "py", "node", "java", "javaw", "conhost", "explorer", "start", "runas",
+    "del", "erase", "rd", "rmdir", "format", "diskpart", "cipher", "sdelete", "robocopy", "move", "ren",
+    "reg", "regedit", "regedt32", "bcdedit", "sc", "net", "netsh", "wmic", "schtasks", "takeown", "icacls",
+    "cacls", "attrib", "setx", "msiexec", "winget", "choco", "scoop", "appinstaller", "dism", "sfc",
+    "certutil", "bitsadmin", "curl", "wget", "ftp", "tftp", "scp", "ssh", "mail", "outlook", "shutdown",
+    "taskkill", "vssadmin", "wevtutil", "fsutil", "mklink", "subst", "gpupdate", "secedit", "auditpol",
+    # installers / package managers
+    "pip", "pip3", "pipx", "uv", "uvx", "npm", "npx", "pnpm", "yarn", "dotnet", "gem", "cargo", "go",
+    "appinstallercli", "add-appxpackage",
+    # interpreters and things that run other programs
+    "python3", "perl", "ruby", "php", "deno", "bun", "wt", "windowsterminal", "forfiles", "msbuild",
+    "installutil", "regasm", "regsvcs", "cmstp", "pcalua", "msdt", "hh", "bash", "wslhost", "at",
+    # overwrite files
+    "xcopy", "replace", "esentutl", "copy", "expand", "makecab",
+})
+_SCRIPT_EXT = (".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta", ".msi", ".msc",
+               ".reg", ".scr", ".lnk", ".py", ".pyw", ".jar", ".cpl")
+
+
+def _long_path(p: str) -> str:
+    if os.name != "nt":
+        return p
+    import ctypes
+
+    buf = ctypes.create_unicode_buffer(32768)
+    n = ctypes.windll.kernel32.GetLongPathNameW(p, buf, len(buf))
+    return buf.value if 0 < n < len(buf) else p
+
+
+def _base(name: str) -> str:
+    name = name.replace("/", "\\").rsplit("\\", 1)[-1].strip().strip('"\'').rstrip(". ").lower()
+    for ext in (".exe", ".com"):
+        if name.endswith(ext):
+            return name[: -len(ext)]
+    return name
+
+
+def program_denied(argv: list[str]) -> bool:
+    """argv[0] as typed, and as Windows would actually find it (8.3 short names, PATH)."""
+    raw = argv[0].strip().strip('"\'')
+    names = {raw}
+    found = shutil.which(raw)  # the one bit of I/O in the gate: what would really run
+    if found:
+        names |= {found, _long_path(found)}
+    for n in names:
+        full = n.replace("/", "\\").rsplit("\\", 1)[-1].strip().rstrip(". ").lower()
+        if full.endswith(_SCRIPT_EXT) or _base(n) in DENIED_PROGRAMS:
+            return True
+    return False
+
+
 _ASK = "Say yes to proceed, or cancel."
 
 
@@ -48,9 +109,9 @@ def describe(tool: str, args: BaseModel, a: str) -> str:
     d = args.model_dump()
     if tool == "power":
         return {
-            "shutdown": f"Shutting down in 10 seconds, {a}.",
-            "restart": f"Restarting in 10 seconds, {a}.",
-            "sleep": f"Putting the computer to sleep, {a}.",
+            "shutdown": f"Shut down the computer, {a}?",
+            "restart": f"Restart the computer, {a}?",
+            "sleep": f"Put the computer to sleep, {a}?",
         }[d["action"]]
     if tool == "close_app":
         return f"Close {d['alias']}, {a}? Unsaved work may be lost."
@@ -72,6 +133,8 @@ def check(tool: str, args: BaseModel, ctx: TurnContext, policy: Policy, allowlis
     klass = policy.class_of(tool)
     if klass is SafetyClass.BLOCKED:
         return Deny(f"{tool} is not allowed")
+    if tool == "run_command" and program_denied(list(args.argv)):
+        return Deny(f"{args.argv[0]} is never run")
     if tool == "run_command" and klass is SafetyClass.CONFIRM and allowlist.allows(list(args.argv)):
         klass = SafetyClass.SAFE
     if klass is SafetyClass.CONFIRM:

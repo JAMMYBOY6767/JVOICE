@@ -176,7 +176,7 @@ async def test_wake_needs_higher_score_while_speaking():
 
 
 async def test_echo_in_followup_is_dropped_silently():
-    a = make(stt=FakeSTT(["what's a fun fact", "taller during summer heat"]),
+    a = make(stt=FakeSTT(["what's a fun fact"], quick=["taller during summer heat"]),
              client=FakeClient("The Eiffel Tower grows taller during summer heat."))
     wake(a)
     await speak(a)
@@ -188,7 +188,7 @@ async def test_echo_in_followup_is_dropped_silently():
 
 
 async def test_followup_question_needs_no_wake_word():
-    a = make(stt=FakeSTT(["what's six plus seven", "and times two?"]))
+    a = make(stt=FakeSTT(["what's six plus seven"], quick=["and times two?"]))
     wake(a)
     await speak(a)
     await until(lambda: a.state is S.FOLLOWUP)
@@ -395,3 +395,24 @@ async def test_silent_action_goes_idle_not_followup():
     await until(lambda: a.state is S.IDLE and a._turn_id is None)
     assert ("media", "play_pause") in a.fake_platform.calls
     assert a.client.calls == []
+
+
+async def test_followup_one_word_scrap_is_dropped():
+    a = make(stt=FakeSTT(["tell me a joke"], quick=["it."]))
+    wake(a)
+    await speak(a)
+    await until(lambda: a.state is S.FOLLOWUP)
+    await asyncio.sleep(0.35)
+    await speak(a)
+    await until(lambda: a.state is S.IDLE)
+    assert a.client.calls == ["tell me a joke"]
+
+
+async def test_followup_uses_quick_stt_but_one_word_command_still_works():
+    a = make(stt=FakeSTT(["tell me a joke"], quick=["pause"]))
+    wake(a)
+    await speak(a)
+    await until(lambda: a.state is S.FOLLOWUP)
+    await asyncio.sleep(0.35)
+    await speak(a)
+    await until(lambda: ("media", "play_pause") in a.fake_platform.calls)

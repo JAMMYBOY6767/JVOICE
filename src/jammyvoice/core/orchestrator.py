@@ -397,7 +397,10 @@ class Assistant:
         tid = tid or uuid.uuid4().hex[:8]
         timer = TurnTimer(tid)
         timer.mark(SPEECH_END, at=speech_end_at)
-        raw = await self._loop.run_in_executor(None, self.stt.transcribe, audio)
+        # follow-up windows mostly catch noise: skip the slow fallback engine there
+        # (live run: a stray "it." took 6.6 s in Whisper while the browser was starting)
+        stt = self.stt.transcribe if origin == "voice" else self.stt.transcribe_quick
+        raw = await self._loop.run_in_executor(None, stt, audio)
         timer.mark(STT_DONE)
         text = strip_wake(raw)
         self.emit("transcript", tid, text=text)
@@ -407,7 +410,8 @@ class Assistant:
         if isinstance(r.intent, KillIntent):
             self._log_turn(tid, origin, text, "", "kill", timer, raw=raw)
             return "kill"
-        if quiet and (r.tier is None or is_echo(text, self._last_reply)):
+        too_short = r.tier != 0 and len(text.split()) < 2  # one-word scraps in a follow-up are noise
+        if quiet and (r.tier is None or too_short or is_echo(text, self._last_reply)):
             self._log_turn(tid, origin, text, "", "echo" if text else "empty", timer, raw=raw)
             return "drop"
         spoke = await self._respond(tid, timer, text, origin, r, audio_s=round(audio.size / 16000, 2), raw=raw)

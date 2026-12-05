@@ -94,3 +94,9 @@ def test_confirm_no(text):
 @pytest.mark.parametrize("text", ["yes no", "maybe", "", "what?", "yes, but don't"])
 def test_confirm_unclear(text):
     assert classify_confirm(text) == "unclear"
+
+
+@pytest.mark.parametrize("text", ["How's my buttery?", "battery level", "what's the battery"])
+def test_battery_mishearings(text):
+    r = m(text)
+    assert isinstance(r, FastIntent) and r.tool == "system_info"

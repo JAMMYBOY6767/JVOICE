@@ -60,6 +60,7 @@ def words_to_int(s: str) -> int | None:
 
 
 _NUM = r"(?P<n>[a-z0-9 ]+?)"
+_BATT = r"(?:battery|buttery|battle?ry|batt?ry|battery's)"  # live run: "how's my buttery?"
 _RULES: list[tuple[re.Pattern, str, dict]] = [
     (re.compile(r"(?:turn (?:the )?volume up|volume up|turn it up|louder|increase (?:the )?volume)"), "volume_step", {"delta": 10}),
     (re.compile(r"(?:turn (?:the )?volume down|volume down|turn it down|quieter|decrease (?:the )?volume|lower (?:the )?volume)"), "volume_step", {"delta": -10}),
@@ -72,7 +73,7 @@ _RULES: list[tuple[re.Pattern, str, dict]] = [
     (re.compile(r"(?:what time is it|what's the time|what is the time|tell me the time|the time|time)"), "time_now", {}),
     (re.compile(r"(?:what's the date|what is the date|what's today's date|what day is it|today's date|the date|date)"), "date_today", {}),
     (re.compile(r"(?:lock (?:the |my )?(?:screen|computer|pc|laptop)|lock it)"), "lock_screen", {}),
-    (re.compile(r"(?:(?:how's|how is|what's|what is) (?:my |the )?battery(?: level)?|battery(?: level)?)"), "system_info", {"fields": ["battery"]}),
+    (re.compile(rf"(?:(?:how's|how is|what's|what is) (?:my |the )?{_BATT}(?: level)?|{_BATT}(?: level)?)"), "system_info", {"fields": ["battery"]}),
 ]
 _OPEN = re.compile(r"(?:open|launch|start) (?:the |my )?(?P<a>[a-z0-9' ]+)")
 

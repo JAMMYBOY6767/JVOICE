@@ -170,6 +170,14 @@ class Routine(_S):
     steps: list[RoutineStep] = Field(min_length=1)
 
 
+class TutorialConfig(_S):
+    """Tutorial mode: watch the screen and say the next step."""
+    look_every_s: float = Field(4.0, ge=1.0, le=60.0)  # at most one look this often
+    settle_s: float = Field(1.5, ge=0.5, le=10.0)  # how often the screen is compared (locally)
+    idle_stop_min: float = Field(20.0, ge=1.0, le=240.0)  # stop after this long with no progress
+    change_threshold: float = Field(2.0, gt=0, le=50.0)  # mean grey difference (0-255) that counts as a change
+
+
 class AppConfig(_S):
     audio: AudioConfig = AudioConfig()
     wake: WakeConfig = WakeConfig()
@@ -186,4 +194,5 @@ class AppConfig(_S):
     ui: UiConfig = UiConfig()
     api: ApiConfig = ApiConfig()
     spotify: SpotifyConfig = SpotifyConfig()
+    tutorial: TutorialConfig = TutorialConfig()
     routines: dict[str, Routine] = {}

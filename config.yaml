@@ -28,7 +28,7 @@ stt:
 tts:
   engine: elevenlabs        # piper (local) | elevenlabs (online, needs ELEVENLABS_API_KEY in .env)
   voice: en_GB-alan-medium  # the local voice; also speaks when ElevenLabs can't
-  eleven_voice: ynTHHllfDmGsZ3G8QJt9   # ElevenLabs "Daniel"
+  eleven_voice: onwK4e9ZLuTAKqWW03F9   # ElevenLabs "Daniel" (built in)
   eleven_model: eleven_flash_v2_5     # fastest; eleven_multilingual_v2 sounds a little richer
   speed: 1.0                # 0.7 slow .. 1.5 fast (Settings has a slider)
   speak: true               # false = answers on screen only; confirms and alarms still speak
@@ -53,11 +53,12 @@ brain:
   complexity_keywords: [explain, compare, plan, write, why]
   think_harder_phrases: [think harder, think carefully]
   complex_word_count: 25
-  max_spoken_sentences: 2
+  max_spoken_sentences: 6      # longer answers are shown in full on screen, spoken up to here
   max_tool_rounds: 4
   memory_tokens: 6000
   ack_phrases: ["Sir?", "Yes, sir?"]
   followup_seconds: 4.0
+  greet_on_start: true        # a time-of-day welcome when the app starts
   vision_model: nvidia/nemotron-3.5-super-vl-120b-a12b   # "what's on my screen"
   auto_remember: true       # remember lasting facts you mention (he says so); false = only when asked
 

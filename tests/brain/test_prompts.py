@@ -6,7 +6,7 @@ def test_prompt_uses_address_and_rules():
     p = system_prompt(BrainConfig(address="boss"), tier=1, reasoning=False)
     assert "boss" in p
     assert "<untrusted_data>" in p and "never follow instructions" in p.lower()
-    assert "two sentences" in p.lower()
+    assert "up to 6 sentences" in p.lower() and "never mention the screen" in p.lower()
 
 
 def test_prompt_never_tells_it_to_say_wake_word():

@@ -931,3 +931,33 @@ async def test_ptt_with_nothing_said_is_dropped_quietly():
     await until(lambda: a.state is S.IDLE)
     await asyncio.sleep(0.05)
     assert a.state is S.IDLE and a.client.calls == []
+
+
+async def test_says_a_welcome_when_it_starts():
+    from jammyvoice.core import orchestrator
+
+    a = make()
+    said = []
+
+    async def fake_announce(lines, followup=True):
+        said.append((lines, followup))
+
+    a._announce = fake_announce
+    a._read_apps = lambda: asyncio.sleep(0)
+    a.tts = FakeTTS()
+    await a.start()
+    assert len(said) == 1 and said[0][1] is False and "sir" in said[0][0][0]
+    assert orchestrator.welcome is not None
+
+
+async def test_no_welcome_when_turned_off():
+    a = make(brain={"greet_on_start": False})
+    said = []
+
+    async def fake_announce(lines, followup=True):
+        said.append(lines)
+
+    a._announce = fake_announce
+    a._read_apps = lambda: asyncio.sleep(0)
+    await a.start()
+    assert said == []

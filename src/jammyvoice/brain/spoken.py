@@ -1,7 +1,8 @@
 """Decide what of a streamed reply is spoken and what goes on screen.
 
 The model is told to put long detail after a line '---'. Anything after it is screen-only.
-If it rambles without one, we speak `max_sentences`, then a one-line notice, and show the rest.
+If it rambles without one, we speak `max_sentences` and quietly show the whole reply on screen.
+A line about putting things on screen is never spoken: you can see the screen yourself.
 """
 
 import re
@@ -9,13 +10,13 @@ import re
 from jammyvoice.safety.untrusted import _TAG
 from jammyvoice.tts.split import SentenceSplitter
 
+_SCREEN_LINE = re.compile(r"\b(?:put|shown|showing|show|displayed|displaying|listed|written)\b.{0,40}\bscreen\b", re.I)
 _SEP = re.compile(r"(?:^|\n)-{3,}[ \t]*(?:\n|$)")
 
 
 class SpokenReply:
     def __init__(self, max_sentences: int, address: str):
         self._max = max_sentences
-        self._notice = f"I've put the details on screen, {address}."
         self._split = SentenceSplitter()
         self._hold = ""
         self._full = ""
@@ -37,12 +38,13 @@ class SpokenReply:
     def _gate(self, sentences: list[str]) -> list[str]:
         out = []
         for s in sentences:
+            if _SCREEN_LINE.search(s):
+                continue
             if self._spoken < self._max:
                 out.append(s)
                 self._spoken += 1
-            elif not self._capped:
+            else:
                 self._capped = True
-                out.append(self._notice)
         return out
 
     def feed(self, chunk: str) -> list[str]:

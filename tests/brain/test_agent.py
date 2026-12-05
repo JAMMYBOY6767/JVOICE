@@ -194,9 +194,9 @@ async def test_declined_confirm_does_not_run():
 
 async def test_long_reply_goes_to_screen():
     six = "One. Two. Three. Four. Five. Six."
-    agent, _, _, events, _ = make(Script(say(six)))
+    agent, _, _, events, _ = make(Script(say(six)), max_spoken_sentences=2)
     out = await run(agent)
-    assert out == ["One.", "Two.", "I've put the details on screen, sir."]
+    assert out == ["One.", "Two."]
     shows = [e for e in events if e.type == "show"]
     assert shows and shows[0].data["text"] == six
 

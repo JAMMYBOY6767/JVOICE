@@ -18,6 +18,7 @@ import time
 import uuid
 from collections import deque
 from collections.abc import AsyncIterator
+from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -37,6 +38,7 @@ from jammyvoice.config.edit import set_values
 from jammyvoice.config.schema import AppConfig
 from jammyvoice.core.events import Event, EventBus
 from jammyvoice.core.latency import FIRST_AUDIO, FIRST_TOKEN, ROUTED, SPEECH_END, STT_DONE, TurnTimer
+from jammyvoice.core.greeting import welcome
 from jammyvoice.core.phrases import called_by_name, is_echo, is_kill, strip_wake, words
 from jammyvoice.safety.gate import Deny, NeedConfirm, TurnContext, check
 from jammyvoice.safety.policy import Policy
@@ -274,6 +276,8 @@ class Assistant:
                 await self.spotify_link.start()
             except OSError:
                 log.warning("couldn't open the Spotify link port; Spotify control by voice is off", exc_info=True)
+        if self.cfg.brain.greet_on_start and self.cfg.tts.speak:
+            await self._announce([welcome(datetime.now(), self.cfg.brain.address)], followup=False)
 
     async def _read_apps(self) -> None:
         try:

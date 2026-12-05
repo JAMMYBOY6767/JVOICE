@@ -71,11 +71,12 @@ class BrainConfig(_S):
     complexity_keywords: list[str] = ["explain", "compare", "plan", "write", "why"]
     think_harder_phrases: list[str] = ["think harder", "think carefully"]
     complex_word_count: int = 25
-    max_spoken_sentences: int = 2
+    max_spoken_sentences: int = Field(6, ge=1, le=20)
     max_tool_rounds: int = 4
     memory_tokens: int = 6000
     ack_phrases: list[str] = ["Sir?", "Yes, sir?"]
     followup_seconds: float = 4.0
+    greet_on_start: bool = True  # "Good morning, sir." when the app starts
     vision_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"  # for "what's on my screen"
     auto_remember: bool = True  # remember lasting facts you mention (and say so), not only when asked
 

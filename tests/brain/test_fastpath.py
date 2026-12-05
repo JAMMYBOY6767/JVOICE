@@ -1,0 +1,96 @@
+import pytest
+
+from jammyvoice.brain.fastpath import FastIntent, KillIntent, classify_confirm, match, words_to_int
+
+ALIASES = {"browser", "notepad", "task manager"}
+
+
+def m(text, aliases=ALIASES):
+    return match(text, aliases)
+
+
+@pytest.mark.parametrize(
+    "text,tool,args",
+    [
+        ("Volume up.", "volume_step", {"delta": 10}),
+        ("turn the volume up", "volume_step", {"delta": 10}),
+        ("louder", "volume_step", {"delta": 10}),
+        ("Volume down", "volume_step", {"delta": -10}),
+        ("quieter please", "volume_step", {"delta": -10}),
+        ("set volume to forty", "volume_set", {"level": 40}),
+        ("volume 75 percent", "volume_set", {"level": 75}),
+        ("Set the volume to 40%.", "volume_set", {"level": 40}),
+        ("volume to thirty", "volume_set", {"level": 30}),
+        ("Hey Jarvis, volume seventy five", "volume_set", {"level": 75}),
+        ("mute", "mute", {"on": True}),
+        ("unmute", "mute", {"on": False}),
+        ("pause", "media", {"action": "play_pause"}),
+        ("play", "media", {"action": "play_pause"}),
+        ("resume the music", "media", {"action": "play_pause"}),
+        ("next track", "media", {"action": "next"}),
+        ("skip", "media", {"action": "next"}),
+        ("previous", "media", {"action": "previous"}),
+        ("What time is it?", "time_now", {}),
+        ("what's the time", "time_now", {}),
+        ("what's the date", "date_today", {}),
+        ("what day is it", "date_today", {}),
+        ("open browser", "open_app", {"alias": "browser"}),
+        ("Open the task manager.", "open_app", {"alias": "task manager"}),
+        ("lock the screen", "lock_screen", {}),
+        ("battery", "system_info", {"fields": ["battery"]}),
+        ("how's my battery", "system_info", {"fields": ["battery"]}),
+    ],
+)
+def test_fast_hits(text, tool, args):
+    r = m(text)
+    assert isinstance(r, FastIntent), text
+    assert (r.tool, r.args) == (tool, args)
+
+
+@pytest.mark.parametrize("text", ["Jarvis, stop", "stand down", "stop", "Stop."])
+def test_kill(text):
+    assert isinstance(m(text), KillIntent)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "turn the volume up and email John",  # compound / unknown words: never tier 0
+        "open spotify",  # no such alias
+        "open browser and search for cats",
+        "volume to a hundred and fifty",  # out of range
+        "what time is it in Tokyo",
+        "pause for a second and think",
+        "",
+    ],
+)
+def test_misses(text):
+    assert m(text) is None
+
+
+def test_open_needs_alias():
+    assert m("open browser", aliases=set()) is None
+
+
+@pytest.mark.parametrize(
+    "s,n",
+    [("forty", 40), ("seventy five", 75), ("seventy-five", 75), ("100", 100), ("a hundred", 100), ("zero", 0),
+     ("nine", 9), ("twelve", 12), ("forty two", 42), ("one hundred", 100), ("banana", None), ("forty banana", None)],
+)
+def test_words_to_int(s, n):
+    assert words_to_int(s) == n
+
+
+@pytest.mark.parametrize("text", ["yes", "Yes please.", "do it", "go ahead", "confirm", "yeah", "Yes, sir."])
+def test_confirm_yes(text):
+    assert classify_confirm(text) == "yes"
+
+
+@pytest.mark.parametrize("text", ["no", "cancel", "stop", "don't", "No thanks.", "never mind"])
+def test_confirm_no(text):
+    assert classify_confirm(text) == "no"
+
+
+@pytest.mark.parametrize("text", ["yes no", "maybe", "", "what?", "yes, but don't"])
+def test_confirm_unclear(text):
+    assert classify_confirm(text) == "unclear"

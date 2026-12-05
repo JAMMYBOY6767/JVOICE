@@ -1,0 +1,121 @@
+"""Tier 0: common commands answered by grammar, with no LLM call (< 1 s).
+
+Every pattern must match the *whole* normalised utterance. Anything extra
+("...and email John") falls through to the LLM, which is the safe default.
+"""
+
+import re
+from dataclasses import dataclass, field
+from typing import Literal
+
+from jammyvoice.core.phrases import is_kill, strip_wake
+
+
+@dataclass(frozen=True)
+class FastIntent:
+    tool: str
+    args: dict = field(default_factory=dict)
+    reply_template: str = ""
+
+
+@dataclass(frozen=True)
+class KillIntent:
+    pass
+
+
+_POLITE_START = re.compile(r"^(?:(?:please|can you|could you|would you|will you|jarvis)\s+)+")
+_POLITE_END = re.compile(r"(?:\s+(?:please|sir|now|thanks|thank you|jarvis))+$")
+
+
+def normalise(text: str) -> str:
+    t = strip_wake(text).lower()
+    t = t.replace("%", " percent").replace("-", " ").replace("’", "'")
+    t = re.sub(r"[^a-z0-9' ]+", " ", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    t = _POLITE_START.sub("", t)
+    return _POLITE_END.sub("", t).strip()
+
+
+_ONES = {w: i for i, w in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+    "sixteen seventeen eighteen nineteen".split())}
+_TENS = {w: 10 * (i + 2) for i, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split())}
+
+
+def words_to_int(s: str) -> int | None:
+    """'seventy five' -> 75, '40' -> 40, 'a hundred' -> 100. 0..100 only."""
+    s = s.strip().lower().replace("-", " ")
+    if s.isdigit():
+        return int(s)
+    w = s.split()
+    if w and w[0] in ("a", "one") and w[1:] == ["hundred"]:
+        return 100
+    if len(w) == 1 and w[0] in _ONES:
+        return _ONES[w[0]]
+    if len(w) == 1 and w[0] in _TENS:
+        return _TENS[w[0]]
+    if len(w) == 2 and w[0] in _TENS and w[1] in _ONES and 0 < _ONES[w[1]] < 10:
+        return _TENS[w[0]] + _ONES[w[1]]
+    return None
+
+
+_NUM = r"(?P<n>[a-z0-9 ]+?)"
+_RULES: list[tuple[re.Pattern, str, dict]] = [
+    (re.compile(r"(?:turn (?:the )?volume up|volume up|turn it up|louder|increase (?:the )?volume)"), "volume_step", {"delta": 10}),
+    (re.compile(r"(?:turn (?:the )?volume down|volume down|turn it down|quieter|decrease (?:the )?volume|lower (?:the )?volume)"), "volume_step", {"delta": -10}),
+    (re.compile(rf"(?:(?:set|turn|put) )?(?:the )?volume (?:to |at )?{_NUM}(?: percent)?"), "volume_set", {}),
+    (re.compile(r"(?:mute|mute (?:the )?(?:sound|audio|volume))"), "mute", {"on": True}),
+    (re.compile(r"(?:unmute|unmute (?:the )?(?:sound|audio|volume))"), "mute", {"on": False}),
+    (re.compile(r"(?:pause|play|resume)(?: (?:the )?(?:music|song|video|track|media))?"), "media", {"action": "play_pause"}),
+    (re.compile(r"(?:next|skip)(?: (?:the )?(?:track|song|one))?"), "media", {"action": "next"}),
+    (re.compile(r"(?:previous|last|go back)(?: (?:track|song|one))?"), "media", {"action": "previous"}),
+    (re.compile(r"(?:what time is it|what's the time|what is the time|tell me the time|the time|time)"), "time_now", {}),
+    (re.compile(r"(?:what's the date|what is the date|what's today's date|what day is it|today's date|the date|date)"), "date_today", {}),
+    (re.compile(r"(?:lock (?:the |my )?(?:screen|computer|pc|laptop)|lock it)"), "lock_screen", {}),
+    (re.compile(r"(?:(?:how's|how is|what's|what is) (?:my |the )?battery(?: level)?|battery(?: level)?)"), "system_info", {"fields": ["battery"]}),
+]
+_OPEN = re.compile(r"(?:open|launch|start) (?:the |my )?(?P<a>[a-z0-9' ]+)")
+
+
+def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
+    t = normalise(text)
+    if not t:
+        return None
+    if is_kill(t):
+        return KillIntent()
+    for rx, tool, args in _RULES:
+        mo = rx.fullmatch(t)
+        if not mo:
+            continue
+        if tool == "volume_set":
+            n = words_to_int(mo.group("n"))
+            if n is None or not 0 <= n <= 100:
+                return None
+            return FastIntent(tool, {"level": n})
+        return FastIntent(tool, dict(args))
+    mo = _OPEN.fullmatch(t)
+    if mo and mo.group("a") in aliases:
+        return FastIntent("open_app", {"alias": mo.group("a")})
+    return None
+
+
+_YES = {"yes", "yeah", "yep", "yup", "sure", "ok", "okay", "confirm", "confirmed", "proceed", "affirmative",
+        "do it", "go ahead", "go for it", "yes please", "please do", "correct", "that's right"}
+_NO = {"no", "nope", "nah", "cancel", "stop", "don't", "do not", "never mind", "abort", "no thanks",
+       "negative", "forget it", "don't do it"}
+
+
+def classify_confirm(text: str) -> Literal["yes", "no", "unclear"]:
+    t = normalise(text)
+    if not t:
+        return "unclear"
+    w = t.split()
+    grams = set(w) | {" ".join(w[i:i + 2]) for i in range(len(w) - 1)} | {" ".join(w[i:i + 3]) for i in range(len(w) - 2)}
+    yes, no = bool(grams & _YES), bool(grams & _NO)
+    if yes == no:
+        return "unclear"  # neither, or both ("yes, but don't")
+    covered = sum(1 for x in w if x in _YES | _NO | {"do", "it", "please", "go", "ahead", "thanks", "mind", "never",
+                                                     "not", "for", "forget", "that's", "right", "sir"})
+    if covered < len(w):
+        return "unclear"  # extra words we don't understand: don't guess on a risky action
+    return "yes" if yes else "no"

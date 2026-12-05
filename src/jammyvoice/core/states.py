@@ -48,7 +48,8 @@ class Effect(StrEnum):
 S, T, E = AssistantState, Trigger, Effect
 
 _LISTEN = [E.PLAY_ACK, E.START_RECORDING]
-_BARGE = [E.STOP_AUDIO, E.CANCEL_TURN, E.START_RECORDING]
+# barge-in also acks ("Sir?" once you pause), so you know it is listening again
+_BARGE = [E.STOP_AUDIO, E.CANCEL_TURN, E.START_RECORDING, E.PLAY_ACK]
 _POWER_STATES = (S.CONFIRMING, S.COUNTDOWN)
 
 _TABLE: dict[tuple[S, T], tuple[S, list[E]]] = {

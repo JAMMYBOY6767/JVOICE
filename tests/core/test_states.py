@@ -37,7 +37,7 @@ def test_table(state, trigger, new, effects):
 @pytest.mark.parametrize("state", [S.SPEAKING, S.THINKING])
 @pytest.mark.parametrize("trigger", [T.WAKE, T.PTT_DOWN])
 def test_barge_in(state, trigger):
-    assert transition(state, trigger) == (S.LISTENING, [E.STOP_AUDIO, E.CANCEL_TURN, E.START_RECORDING])
+    assert transition(state, trigger) == (S.LISTENING, [E.STOP_AUDIO, E.CANCEL_TURN, E.START_RECORDING, E.PLAY_ACK])
 
 
 def test_kill_from_confirming():

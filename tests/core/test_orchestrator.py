@@ -309,3 +309,23 @@ async def test_ack_only_after_a_real_pause():
     assert a.player.played == 0  # 0.3 s quiet: could still be a comma pause
     await asyncio.sleep(0.45)
     assert a.player.played == 1  # "Sir?"
+
+
+async def test_kill_hotkey_typed_with_right_ctrl_drops_the_ptt_recording():
+    a = make(stt=FakeSTT(["should never be heard"]))
+    a.ptt_down()  # Right Ctrl, first key of Ctrl+Alt+Q
+    a.kill()
+    a.ptt_up()
+    await asyncio.sleep(0.05)
+    assert a.state is S.IDLE and a.client.calls == [] and not a._recording
+
+
+async def test_barge_in_acks_after_a_pause():
+    a = make(stt=FakeSTT(["story"]), client=FakeClient("Once. " * 40, delay=0.005), player=FakePlayer(chunk_s=0.2))
+    wake(a)
+    await speak(a)
+    await until(lambda: a.state is S.SPEAKING)
+    played = a.player.played
+    wake(a)  # "hey jarvis" mid-reply
+    await asyncio.sleep(0.75)
+    assert a.state is S.LISTENING and a.player.played == played + 1  # "Sir?"

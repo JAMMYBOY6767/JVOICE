@@ -219,7 +219,7 @@ def enable_in_spotify(run=subprocess.run) -> str:
     if not _listed(config_path()):  # asking again for one already listed could switch it off
         steps.insert(0, [str(exe), "config", "extensions", EXT_NAME])
     for argv in steps:
-        r = run(argv, capture_output=True, text=True, timeout=120, creationflags=flags)
+        r = run(argv, capture_output=True, text=True, timeout=120, creationflags=flags, stdin=subprocess.DEVNULL)
         if r.returncode != 0:
             last = (r.stderr or r.stdout or "").strip().splitlines()[-1:] or ["failed"]
             raise SpicetifyError(f"spicetify {argv[1]}: {last[0][:150]}")

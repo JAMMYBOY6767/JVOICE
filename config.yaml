@@ -221,4 +221,4 @@ ui:
 
 api:                        # local API for JammyHub (token in .env)
   host: 127.0.0.1
-  port: 8765
+  port: 8767                # 8765 is taken on this PC by another app

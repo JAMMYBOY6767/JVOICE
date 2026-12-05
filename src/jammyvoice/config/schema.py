@@ -1,0 +1,125 @@
+"""Typed config. Every section forbids unknown keys so typos fail loudly."""
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from jammyvoice.safety.policy import HARD_BLOCKED, SafetyClass
+
+
+class _S(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class AudioConfig(_S):
+    input_device: str | None = None  # None = system default; else case-insensitive substring
+    output_device: str | None = None
+    sample_rate: int = 16000
+
+
+class WakeConfig(_S):
+    model: str = "hey_jarvis"
+    threshold: float = Field(0.5, gt=0, lt=1)
+    threshold_while_speaking: float = Field(0.7, gt=0, lt=1)
+
+
+class VadConfig(_S):
+    silence_ms: int = Field(400, ge=100, le=3000)
+    no_speech_ms: int = Field(5000, ge=500)
+    max_ms: int = Field(15000, ge=1000)
+    speech_threshold: float = Field(0.5, gt=0, lt=1)
+
+
+class SttConfig(_S):
+    engine: str = "moonshine"  # moonshine | whisper
+    size: str = "base"
+
+
+class TtsConfig(_S):
+    engine: str = "piper"
+    voice: str = "en_GB-alan-medium"
+    speed: float = Field(1.0, gt=0.25, le=3.0)
+
+
+class ModelConfig(_S):
+    id: str = ""  # empty = take from .env (NVIDIA_MODEL / NVIDIA_FAST_MODEL)
+    tool_mode: str = "native"  # native | json
+    reasoning_on_prompt: str = ""
+    reasoning_off_prompt: str = ""
+    reasoning: bool = False
+
+
+class BrainModels(_S):
+    fast: ModelConfig = ModelConfig()
+    ultra: ModelConfig = ModelConfig()
+
+
+class BrainConfig(_S):
+    address: str = "sir"
+    models: BrainModels = BrainModels()
+    complexity_keywords: list[str] = ["explain", "compare", "plan", "write", "why"]
+    think_harder_phrases: list[str] = ["think harder", "think carefully"]
+    complex_word_count: int = 25
+    max_spoken_sentences: int = 2
+    max_tool_rounds: int = 4
+    memory_tokens: int = 6000
+    ack_phrases: list[str] = ["Sir?", "Yes, sir?"]
+    followup_seconds: float = 4.0
+
+
+class HotkeyConfig(_S):
+    push_to_talk: str = "right ctrl"
+    kill: str = "ctrl+alt+q"
+    toggle_overlay: str = "ctrl+alt+j"
+
+
+class FilesConfig(_S):
+    roots: list[str] = []
+
+
+class CommandsConfig(_S):
+    allowlist: list[str] = []
+
+
+class SafetyConfig(_S):
+    tools: dict[str, SafetyClass] = {}
+
+    @field_validator("tools")
+    @classmethod
+    def _no_loosening(cls, v: dict[str, SafetyClass]) -> dict[str, SafetyClass]:
+        for name, klass in v.items():
+            if name in HARD_BLOCKED and klass != SafetyClass.BLOCKED:
+                # raised as ValueError; loader maps it to safety.tools.<name>
+                raise ValueError(f"__key__:{name}:is hard-blocked and cannot be set to {klass}")
+        return v
+
+
+class UiConfig(_S):
+    reduced_motion: bool | None = None  # None = follow Windows setting
+    position: str = "bottom-right"
+
+
+class ApiConfig(_S):
+    host: str = "127.0.0.1"
+    port: int = Field(8765, ge=1024, le=65535)
+
+    @field_validator("host")
+    @classmethod
+    def _local_only(cls, v: str) -> str:
+        if v not in ("127.0.0.1", "localhost", "::1"):
+            raise ValueError("API must bind to localhost only")
+        return v
+
+
+class AppConfig(_S):
+    audio: AudioConfig = AudioConfig()
+    wake: WakeConfig = WakeConfig()
+    vad: VadConfig = VadConfig()
+    stt: SttConfig = SttConfig()
+    tts: TtsConfig = TtsConfig()
+    brain: BrainConfig = BrainConfig()
+    hotkeys: HotkeyConfig = HotkeyConfig()
+    apps: dict[str, str] = {}
+    files: FilesConfig = FilesConfig()
+    commands: CommandsConfig = CommandsConfig()
+    safety: SafetyConfig = SafetyConfig()
+    ui: UiConfig = UiConfig()
+    api: ApiConfig = ApiConfig()

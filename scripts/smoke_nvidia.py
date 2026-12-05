@@ -47,6 +47,7 @@ SWITCHES = [
 ]
 FAST_HINTS = ("nano", "super", "mini", "bolt", "lightning")
 SKIP_HINTS = ("embed", "safety", "guard", "-vl-", "omni", "rerank")
+NO_THINK = {"chat_template_kwargs": {"enable_thinking": False}}  # how we will run it
 REASON_Q = "What is 17 times 23? Reply with just the number."
 
 
@@ -108,8 +109,8 @@ def stream_once(client, model, messages, tools=None, extra_body=None):
         if not chunk.choices:
             continue
         d = chunk.choices[0].delta
-        piece = (d.content or "") + (getattr(d, "reasoning_content", None) or "")
-        if ttft is None and (piece or d.tool_calls):
+        # first *answer* token: hidden reasoning doesn't count, it can't be spoken
+        if ttft is None and (d.content or d.tool_calls):
             ttft = (time.perf_counter() - t0) * 1000
         if d.content:
             text.append(d.content)
@@ -128,7 +129,7 @@ def test_model(client, model: str, runs: int) -> Result:
     msgs = [{"role": "user", "content": "Say hi in five words."}]
     for i in range(runs):
         try:
-            ttft, total, *_ = stream_once(client, model, msgs)
+            ttft, total, *_ = stream_once(client, model, msgs, extra_body=NO_THINK)
             r.ttft_ms.append(ttft)
             r.total_ms.append(total)
             print(f"  run {i + 1}: first token {ttft:.0f} ms, total {total:.0f} ms")
@@ -181,7 +182,7 @@ def to_markdown(results: list[Result], nemotron_ids: list[str]) -> str:
         "",
         "## Models (p50 over runs)",
         "",
-        "| Model | First token ms | Total ms | Tools (plain) | Tools (stream) | Error |",
+        "| Model | First answer token ms (thinking off) | Total ms | Tools (plain) | Tools (stream) | Error |",
         "|---|---|---|---|---|---|",
     ]
     for r in results:

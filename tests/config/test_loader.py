@@ -85,3 +85,13 @@ def test_api_token_generated(tmp_path):
     assert f"JAMMYVOICE_API_TOKEN={tok}" in env.read_text(encoding="utf-8")
     # second load reuses it, no new token
     assert load_secrets(env, environ={}).api_token.get_secret_value() == tok
+
+
+def test_reasoning_switch_from_phase1(tmp_path):
+    cfg = load_config(REPO / "config.yaml")
+    assert cfg.brain.models.fast.reasoning_switch == "kwargs"
+    assert cfg.brain.models.ultra.reasoning_switch == "kwargs"
+    p = write(tmp_path, "c.yaml", "brain:\n  models:\n    fast:\n      reasoning_switch: magic\n")
+    with pytest.raises(ConfigError) as e:
+        load_config(p)
+    assert "brain.models.fast.reasoning_switch" in str(e.value)

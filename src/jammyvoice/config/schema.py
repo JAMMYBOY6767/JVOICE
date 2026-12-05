@@ -1,5 +1,7 @@
 """Typed config. Every section forbids unknown keys so typos fail loudly."""
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from jammyvoice.safety.policy import HARD_BLOCKED, SafetyClass
@@ -41,7 +43,10 @@ class TtsConfig(_S):
 
 class ModelConfig(_S):
     id: str = ""  # empty = take from .env (NVIDIA_MODEL / NVIDIA_FAST_MODEL)
-    tool_mode: str = "native"  # native | json
+    tool_mode: Literal["native", "json"] = "native"
+    # how thinking is toggled: "kwargs" = chat_template_kwargs.enable_thinking (phase 1),
+    # "prompt" = the on/off system prompts below, "none" = model can't toggle
+    reasoning_switch: Literal["kwargs", "prompt", "none"] = "kwargs"
     reasoning_on_prompt: str = ""
     reasoning_off_prompt: str = ""
     reasoning: bool = False

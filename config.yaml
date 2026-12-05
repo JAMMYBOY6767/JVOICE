@@ -29,15 +29,17 @@ tts:
 brain:
   address: sir
   models:
-    fast:                   # tier 1: quick commands (filled in after the phase 1 smoke test)
+    fast:                   # tier 1: quick commands (phase 1: Lightning, 215 ms to first word)
       id: ""                # "" = NVIDIA_FAST_MODEL from .env
-      tool_mode: native     # native | json
+      tool_mode: native     # native | json   (phase 1: native tool calls PASS)
+      reasoning_switch: kwargs  # kwargs | prompt | none   (phase 1: only kwargs works)
       reasoning_on_prompt: ""
       reasoning_off_prompt: ""
       reasoning: false
-    ultra:                  # tier 2: hard questions
+    ultra:                  # tier 2: hard questions (phase 1: Ultra 3, 447 ms to first word)
       id: ""                # "" = NVIDIA_MODEL from .env
       tool_mode: native
+      reasoning_switch: kwargs
       reasoning_on_prompt: ""
       reasoning_off_prompt: ""
       reasoning: false

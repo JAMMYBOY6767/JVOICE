@@ -58,6 +58,7 @@ _TABLE: dict[tuple[S, T], tuple[S, list[E]]] = {
     (S.LISTENING, T.PTT_UP): (S.THINKING, []),
     (S.LISTENING, T.NO_SPEECH): (S.IDLE, []),
     (S.THINKING, T.REPLY_START): (S.SPEAKING, []),
+    (S.THINKING, T.NO_SPEECH): (S.IDLE, []),  # follow-up heard only noise/echo: drop quietly
     (S.THINKING, T.REPLY_DONE): (S.FOLLOWUP, [E.START_RECORDING]),
     (S.SPEAKING, T.REPLY_DONE): (S.FOLLOWUP, [E.START_RECORDING]),
     (S.THINKING, T.WAKE): (S.LISTENING, _BARGE),

@@ -27,6 +27,12 @@ class GuardedSTT:
         if self.fallback:
             self.fallback.warmup()
 
+    def transcribe_quick(self, audio: np.ndarray) -> str:
+        """Primary engine only, no fallback: for the kill-phrase listener, where a
+        0.8 s Whisper retry on our own echo would only waste CPU."""
+        clip = trim_silence(audio)
+        return self.primary.transcribe(clip) if clip.size else ""
+
     def transcribe(self, audio: np.ndarray) -> str:
         clip = trim_silence(audio)
         self.last_engine = ""

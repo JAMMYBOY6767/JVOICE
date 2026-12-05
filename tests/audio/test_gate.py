@@ -38,3 +38,14 @@ def test_reset_opens_now():
     g.close()
     g.reset()
     assert g.is_open()
+
+
+def test_reopen_with_longer_tail_for_replies():
+    c = Clock()
+    g = MicGate(c, tail_s=0.15)
+    g.close()
+    g.reopen(tail_s=0.3)
+    c.t = 0.2
+    assert not g.is_open()
+    c.t = 0.31
+    assert g.is_open()

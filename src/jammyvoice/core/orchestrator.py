@@ -1,7 +1,12 @@
-"""The assistant: mic -> STT -> brain -> TTS, one turn at a time, cancellable.
+"""The assistant: mic -> wake/VAD -> STT -> brain -> TTS, driven by the state machine.
 
-Phase 2 shape: push-to-talk only, tier-1 model, no tools. Later phases add wake
-word, router, agent and safety gate here.
+Threading rule: every state change happens on the event-loop thread via dispatch().
+Wake + VAD inference runs on one dedicated worker thread (frames in order); STT and
+TTS run on the default executor. Workers never touch state.
+
+Turn ownership: each turn has an id. Only the *current* turn may send triggers
+(REPLY_START / REPLY_DONE / NO_SPEECH); a cancelled turn's cleanup sends nothing, so
+it can never clobber a barge-in that already moved us on.
 """
 
 import asyncio
@@ -9,12 +14,15 @@ import logging
 import random
 import time
 import uuid
+from collections import deque
 from collections.abc import AsyncIterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
 
 from jammyvoice.audio.capture import MicStream
+from jammyvoice.audio.endpointer import Endpointer
 from jammyvoice.audio.gate import MicGate
 from jammyvoice.audio.playback import Player
 from jammyvoice.brain.client import BrainError, LLMClient, TextDelta
@@ -25,9 +33,16 @@ from jammyvoice.config.loader import Secrets
 from jammyvoice.config.schema import AppConfig
 from jammyvoice.core.events import Event, EventBus
 from jammyvoice.core.latency import FIRST_AUDIO, FIRST_TOKEN, ROUTED, SPEECH_END, STT_DONE, TurnTimer
+from jammyvoice.core.phrases import is_echo, is_kill, strip_wake
+from jammyvoice.core.states import AssistantState as S
+from jammyvoice.core.states import Effect as E
+from jammyvoice.core.states import Trigger as T
+from jammyvoice.core.states import transition
 from jammyvoice.stt.factory import make_guarded_stt
 from jammyvoice.tts.piper import PiperTTS
 from jammyvoice.tts.split import clean_for_speech
+from jammyvoice.vad.silero import SileroVAD
+from jammyvoice.wake.oww import OwwWake
 
 log = logging.getLogger(__name__)
 
@@ -40,15 +55,39 @@ ERROR_LINES = {
     "bad_request": "The language service rejected that request, {a}.",
 }
 
+FRAME_MS = 32  # 512 samples at 16 kHz
+ACK_WAIT_S = 0.6  # quiet this long after "hey jarvis" -> say "Sir?"; a comma pause is ~0.4 s
+ACK_TAIL_S = 0.15  # mic stays shut this long after our ack ends
+REPLY_TAIL_S = 0.30  # ...and this long after a reply ends (room echo, output buffer)
+PREROLL_FRAMES = 6  # ~200 ms kept before the kill listener's speech start
+NOISE_WORDS = {"uh", "um", "hmm", "mm", "you"}
+_LISTENING_STATES = (S.LISTENING, S.FOLLOWUP, S.CONFIRMING, S.COUNTDOWN)
+
 
 class Assistant:
-    def __init__(self, cfg: AppConfig, secrets: Secrets, bus: EventBus, root: Path):
+    def __init__(
+        self,
+        cfg: AppConfig,
+        secrets: Secrets,
+        bus: EventBus,
+        root: Path,
+        *,
+        stt=None,
+        tts=None,
+        player=None,
+        mic=None,
+        wake=None,
+        vad=None,
+        client=None,
+    ):
         self.cfg, self.secrets, self.bus, self.root = cfg, secrets, bus, root
-        self.stt = make_guarded_stt(cfg.stt)
-        self.tts: PiperTTS | None = None
-        self.player = Player(cfg.audio.output_device)
-        self.mic = MicStream(cfg.audio.input_device, bus, rate=cfg.audio.sample_rate)
-        self.client = LLMClient(secrets)
+        self.stt = stt or make_guarded_stt(cfg.stt)
+        self.tts: PiperTTS | None = tts
+        self.player = player or Player(cfg.audio.output_device)
+        self.mic = mic or MicStream(cfg.audio.input_device, bus, rate=cfg.audio.sample_rate)
+        self.wake = wake or OwwWake(cfg.wake.model)
+        self.vad = vad or SileroVAD(cfg.audio.sample_rate)
+        self.client = client or LLMClient(secrets)
         self.memory = SessionMemory(cfg.brain.memory_tokens)
         fast = cfg.brain.models.fast
         self.fast_model = fast.id or secrets.nvidia_fast_model or secrets.nvidia_model
@@ -58,80 +97,293 @@ class Assistant:
             {"role": "system", "content": system_prompt(cfg.brain, 1, False, opts.get("system_prefix", ""), has_tools=False)}
         )
         self._ack: list[np.ndarray] = []
-        self._recording = False
-        self._gate = MicGate()  # mutes the mic while our ack plays
-        self._frames: list[np.ndarray] = []
-        self._turn: asyncio.Task | None = None
+        self._pending_wake = False
         self._loop: asyncio.AbstractEventLoop | None = None
-        self._state = ""
+        self._audio_pool = ThreadPoolExecutor(1, thread_name_prefix="jv-audio")
+        self.state = S.IDLE
+        self._gate = MicGate(tail_s=ACK_TAIL_S)
+        # recording (LISTENING / FOLLOWUP / ...)
+        self._recording = False
+        self._frames: list[np.ndarray] = []
+        self._ep = self._new_endpointer()
+        self._ptt_held = False
+        self._origin = "voice"
+        # the wake word fires before "...jarvis" has finished; that tail is not the request
+        self._in_wake_tail = False
+        self._quiet_since: float | None = None
+        # current turn
+        self._turn: asyncio.Task | None = None
+        self._turn_id: str | None = None
+        self._last_reply = ""
+        # kill-phrase listener (SPEAKING only)
+        self._kill_ep = self._new_kill_endpointer()
+        self._kill_frames: list[np.ndarray] = []
+        self._kill_pre: deque[np.ndarray] = deque(maxlen=PREROLL_FRAMES)
+        self._kill_busy = False
+
+    def _new_endpointer(self, **over) -> Endpointer:
+        v = self.cfg.vad
+        kw = dict(silence_ms=v.silence_ms, no_speech_ms=v.no_speech_ms, max_ms=v.max_ms,
+                  frame_ms=FRAME_MS, speech_threshold=v.speech_threshold)
+        kw.update(over)
+        return Endpointer(**kw)
+
+    def _new_kill_endpointer(self) -> Endpointer:
+        return self._new_endpointer(silence_ms=300, no_speech_ms=10**9, max_ms=3000)
 
     # ---------- lifecycle ----------
     def emit(self, type_: str, turn_id: str | None = None, **data) -> None:
         self.bus.publish(Event(type_, turn_id, data))
 
-    def _set_state(self, state: str, tid: str | None = None) -> None:
-        if state != self._state:
-            self._state = state
-            self.emit("state", tid, state=state)
-
     async def start(self) -> None:
         self._loop = asyncio.get_running_loop()
         self.bus.bind(self._loop)
-        self._set_state("starting")
+        self.emit("state", state="starting")
         t = time.perf_counter()
         await asyncio.gather(
             self._loop.run_in_executor(None, self.stt.warmup),
             self._loop.run_in_executor(None, self._load_tts),
+            self._loop.run_in_executor(self._audio_pool, self.wake.warmup),
         )
         log.info("models ready", extra={"ms": round(1000 * (time.perf_counter() - t)), "stt": self.stt.name})
-        self._set_state("idle")
+        self.emit("state", state=self.state.value)
 
     def _load_tts(self) -> None:
-        self.tts = PiperTTS(self.cfg.tts.voice, self.root / "models", self.cfg.tts.speed)
+        if self.tts is None:
+            self.tts = PiperTTS(self.cfg.tts.voice, self.root / "models", self.cfg.tts.speed)
         self._ack = [self.tts.synthesize(p) for p in self.cfg.brain.ack_phrases]  # pre-rendered once
 
-    async def run_mic(self) -> None:
-        async for frame in self.mic.frames():
-            if self._recording and self._gate.is_open():
-                self._frames.append(frame)
+    async def aclose(self) -> None:
+        self.dispatch(T.KILL, source="shutdown")
+        self.mic.close()
+        self._audio_pool.shutdown(wait=False, cancel_futures=True)
+        await self.client.aclose()
 
-    # ---------- push-to-talk (called on the loop thread) ----------
-    def ptt_down(self) -> None:
-        if self._recording:
-            return  # key auto-repeat
-        self.cancel_turn("ptt")  # talking over it = barge-in
+    # ---------- the state machine ----------
+    def dispatch(self, trigger: T, source: str = "") -> None:
+        """Apply one trigger. Loop thread only."""
+        old = self.state
+        new, effects = transition(old, trigger)
+        if trigger in (T.KILL, T.WAKE) or source:
+            log.info("trigger", extra={"trigger": trigger.value, "source": source, "from": old.value,
+                                       "to": new.value, "effects": [e.value for e in effects]})
+        for eff in effects:
+            self._apply(eff, trigger, new)
+        self.state = new
+        if new is S.SPEAKING and old is not S.SPEAKING:
+            self._reset_kill_listener()
+        if new is not old:
+            self.emit("state", self._turn_id, state=new.value)
+
+    def _apply(self, eff: E, trigger: T, new: S) -> None:
+        if eff is E.STOP_AUDIO:
+            self.player.stop()
+        elif eff is E.CANCEL_TURN:
+            self._cancel_turn()
+        elif eff is E.ABORT_POWER:
+            # phase 5 wires the platform call (shutdown /a). Nothing can be scheduled yet.
+            log.info("abort power requested", extra={"wired": False})
+        elif eff is E.START_RECORDING:
+            self._start_recording(new)
+        elif eff is E.PLAY_ACK:
+            if trigger is T.WAKE:
+                asyncio.ensure_future(self._ack_unless_talking())
+            else:
+                self._play_ack_now()
+
+    def _cancel_turn(self) -> None:
+        self._turn_id = None  # detach first: the old turn may no longer send triggers
+        t = self._turn
+        if t and not t.done() and t is not asyncio.current_task():
+            t.cancel()
+
+    def _start_recording(self, new: S) -> None:
         self._frames, self._recording = [], True
-        self._set_state("listening")
-        if self._ack:
-            self._gate.close()  # now, not when the task starts: no frame slips in
-            asyncio.ensure_future(self._play_ack(random.choice(self._ack)))
+        self._quiet_since = None
+        if new is S.LISTENING:
+            self._origin = "voice"
+            self._ep = self._new_endpointer()
+            self._in_wake_tail = self._pending_wake
+            self._pending_wake = False
+        else:  # FOLLOWUP / CONFIRMING / COUNTDOWN: we just spoke; wait out the echo
+            self._origin = new.value
+            self._ep = self._new_endpointer(no_speech_ms=int(self.cfg.brain.followup_seconds * 1000))
+            self._gate.close()
+            self._gate.reopen(REPLY_TAIL_S)
+
+    # ---------- inputs: hotkeys (loop thread) ----------
+    def ptt_down(self) -> None:
+        if self._ptt_held:
+            return  # key auto-repeat
+        self._ptt_held = True
+        self.dispatch(T.PTT_DOWN, source="ptt")
 
     def ptt_up(self) -> None:
-        if not self._recording:
+        if not self._ptt_held:
             return
-        self._recording = False
-        audio = np.concatenate(self._frames) if self._frames else np.zeros(0, np.int16)
-        self._frames = []
-        self._turn = asyncio.ensure_future(self.handle_utterance(audio, origin="voice"))
+        self._ptt_held = False
+        if self._recording and self.state in _LISTENING_STATES:
+            self._finish_recording(speech_end_at=time.perf_counter())
 
-    def cancel_turn(self, source: str = "unknown") -> None:
-        active = bool(self._turn and not self._turn.done())
-        log.info("cancel", extra={"source": source, "active_turn": active, "state": self._state})
-        self.player.stop()
-        if active:
-            self._turn.cancel()
-        self._set_state("idle")
+    def kill(self, source: str = "kill_hotkey") -> None:
+        self.dispatch(T.KILL, source=source)
+
+    # ---------- inputs: audio ----------
+    def _analyze(self, frame: np.ndarray) -> tuple[float, float]:
+        """Worker thread. Pure inference, no state."""
+        return self.wake.score(frame), self.vad.prob(frame)
+
+    async def run_mic(self) -> None:
+        loop = asyncio.get_running_loop()
+        async for frame in self.mic.frames():
+            if self.state is S.MUTED:
+                continue
+            score, prob = await loop.run_in_executor(self._audio_pool, self._analyze, frame)
+            self.on_frame(frame, score, prob)
+
+    def on_frame(self, frame: np.ndarray, score: float, prob: float) -> None:
+        """Loop thread. One 32 ms frame with its wake score and speech probability."""
+        st = self.state
+        if st is S.MUTED:
+            return
+        threshold = self.cfg.wake.threshold_while_speaking if st is S.SPEAKING else self.cfg.wake.threshold
+        if score >= threshold and st is not S.LISTENING and not self._ptt_held:
+            self.wake.reset()
+            log.info("wake", extra={"score": round(score, 3), "state": st.value})
+            self.emit("wake", score=round(score, 3))
+            self._pending_wake = prob >= self.cfg.vad.speech_threshold  # "...jarvis" still voiced?
+            self.dispatch(T.WAKE, source="wake_word")
+            self._pending_wake = False
+            return
+        if st is S.SPEAKING:
+            self._kill_listen(frame, prob)
+            return
+        if not self._recording or not self._gate.is_open() or st not in _LISTENING_STATES:
+            return
+        if self._in_wake_tail:
+            if prob >= self.cfg.vad.speech_threshold:
+                return  # still the end of "...jarvis"
+            self._in_wake_tail = False
+        if not self._ep.started and prob < self.cfg.vad.speech_threshold and self._quiet_since is None:
+            self._quiet_since = time.monotonic()
+        self._frames.append(frame)
+        if self._ptt_held:
+            return  # push-to-talk: the key decides when you're done
+        ev = self._ep.feed(prob)
+        if ev in ("end", "max"):
+            lag = (self._ep.elapsed_ms - self._ep.speech_end_offset_ms) / 1000
+            self._finish_recording(speech_end_at=time.perf_counter() - lag)
+        elif ev == "no_speech":
+            self._recording = False
+            self.dispatch(T.NO_SPEECH, source=f"{self._origin}_no_speech")
+
+    def _finish_recording(self, speech_end_at: float) -> None:
+        audio = np.concatenate(self._frames) if self._frames else np.zeros(0, np.int16)
+        self._frames, self._recording = [], False
+        origin = self._origin
+        self.dispatch(T.SPEECH_END)
+        tid = uuid.uuid4().hex[:8]
+        self._turn_id = tid
+        self._turn = asyncio.ensure_future(self._run_turn(tid, audio, origin, speech_end_at))
+
+    # ---------- the "Sir?" ack ----------
+    def _play_ack_now(self) -> None:
+        if not self._ack:
+            return
+        self._gate.close()  # now, not when the task starts: no frame slips in
+        asyncio.ensure_future(self._play_ack(random.choice(self._ack)))
+
+    async def _ack_unless_talking(self) -> None:
+        """'Hey Jarvis, what time is it' in one breath: don't talk over (or gate out) the
+        question. Only ack once you've been quiet ACK_WAIT_S after the wake word."""
+        while self.state is S.LISTENING and self._recording and not self._ep.started:
+            q = self._quiet_since
+            if q is not None and time.monotonic() - q >= ACK_WAIT_S:
+                self._play_ack_now()
+                return
+            await asyncio.sleep(0.03)
+
+    async def _play_ack(self, pcm: np.ndarray) -> None:
+        async def one():
+            yield pcm
+
+        try:
+            await self.player.play(one(), self.tts.rate)
+        finally:
+            self._gate.reopen()
+
+    # ---------- kill phrase while speaking ----------
+    def _reset_kill_listener(self) -> None:
+        self._kill_ep = self._new_kill_endpointer()
+        self._kill_frames = []
+        self._kill_pre.clear()
+
+    def _kill_listen(self, frame: np.ndarray, prob: float) -> None:
+        was_started = self._kill_ep.started
+        ev = self._kill_ep.feed(prob)
+        if not was_started:
+            self._kill_pre.append(frame)
+            if ev == "start":
+                self._kill_frames = list(self._kill_pre)
+            return
+        self._kill_frames.append(frame)
+        if ev in ("end", "max"):
+            seg = np.concatenate(self._kill_frames)
+            self._reset_kill_listener()
+            if not self._kill_busy:  # one check at a time; STT must never block wake
+                self._kill_busy = True
+                asyncio.ensure_future(self._check_kill(seg))
+
+    async def _check_kill(self, seg: np.ndarray) -> None:
+        t = time.perf_counter()
+        try:
+            text = await self._loop.run_in_executor(None, self.stt.transcribe_quick, seg)
+        finally:
+            self._kill_busy = False
+        hit = is_kill(text, strict=True)
+        log.info("kill listen", extra={"heard": text, "kill": hit,
+                                       "stt_ms": round(1000 * (time.perf_counter() - t))})
+        if hit and self.state in (S.SPEAKING, S.THINKING):
+            self.dispatch(T.KILL, source="kill_phrase")
 
     # ---------- a turn ----------
-    async def handle_utterance(self, audio: np.ndarray, origin: str) -> None:
-        tid = uuid.uuid4().hex[:8]
+    async def _run_turn(self, tid: str, audio: np.ndarray, origin: str, speech_end_at: float) -> None:
+        try:
+            outcome = await self.handle_utterance(audio, origin, speech_end_at, tid)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # never let a turn crash the assistant
+            log.exception("turn failed", extra={"turn_id": tid})
+            outcome = "done"
+        if self._turn_id != tid:
+            return  # superseded (barge-in / kill): the new owner drives state
+        self._turn_id = None
+        if outcome == "kill":
+            self.dispatch(T.KILL, source="kill_phrase")
+        elif outcome == "drop":
+            self.dispatch(T.NO_SPEECH, source=f"{origin}_dropped")
+        else:
+            self.dispatch(T.REPLY_DONE)
+
+    async def handle_utterance(self, audio: np.ndarray, origin: str, speech_end_at: float | None = None,
+                               tid: str | None = None) -> str:
+        """Returns 'done', 'kill' or 'drop'."""
+        tid = tid or uuid.uuid4().hex[:8]
         timer = TurnTimer(tid)
-        timer.mark(SPEECH_END)
-        self._set_state("thinking", tid)
-        text = await self._loop.run_in_executor(None, self.stt.transcribe, audio)
+        timer.mark(SPEECH_END, at=speech_end_at)
+        raw = await self._loop.run_in_executor(None, self.stt.transcribe, audio)
         timer.mark(STT_DONE)
+        text = strip_wake(raw)
         self.emit("transcript", tid, text=text)
-        await self._respond(tid, timer, text, origin, audio_s=round(audio.size / 16000, 2))
+        quiet = origin != "voice"  # follow-up etc: noise and echo end the window silently
+        if is_kill(text):
+            self._log_turn(tid, origin, text, "", "kill", timer, raw=raw)
+            return "kill"
+        if quiet and (self._is_noise(text) or is_echo(text, self._last_reply)):
+            self._log_turn(tid, origin, text, "", "echo" if text else "empty", timer, raw=raw)
+            return "drop"
+        await self._respond(tid, timer, text, origin, audio_s=round(audio.size / 16000, 2), raw=raw)
+        return "done"
 
     async def handle_text(self, text: str, origin: str) -> None:
         tid = uuid.uuid4().hex[:8]
@@ -140,12 +392,23 @@ class Assistant:
         timer.mark(STT_DONE)
         await self._respond(tid, timer, text, origin)
 
+    @staticmethod
+    def _is_noise(text: str) -> bool:
+        w = text.strip(" .,!?").lower().split()
+        return len(w) == 0 or (len(w) == 1 and w[0].strip(".,!?") in NOISE_WORDS)
+
+    def _log_turn(self, tid, origin, text, reply, status, timer, **extra) -> None:
+        log.info("turn", extra={"turn_id": tid, "origin": origin, "transcript": text, "model": self.fast_model,
+                                "reply": reply, "status": status, "latency_ms": timer.durations(),
+                                "stt": getattr(self.stt, "last_engine", ""), **extra})
+        self.emit("turn_done", tid, status=status, latency_ms=timer.durations())
+
     async def _respond(self, tid: str, timer: TurnTimer, text: str, origin: str, **extra) -> None:
         a = self.cfg.brain.address
         reply = SpokenReply(self.cfg.brain.max_spoken_sentences, a)
         status = "ok"
         try:
-            if len(text.strip(" .,!?").split()) == 0 or text.strip().lower() in {"uh", "um", "hmm", "mm"}:
+            if self._is_noise(text):
                 status = "empty"
                 await self._speak_lines(tid, timer, [f"I didn't catch that, {a}."])
                 return
@@ -154,23 +417,27 @@ class Assistant:
             sentences: asyncio.Queue[str | None] = asyncio.Queue()
             speaker = asyncio.ensure_future(self._speak_queue(tid, timer, sentences))
             try:
-                async for d in self.client.stream_chat(
-                    self.fast_model, self.memory.window(), extra_body=self._extra_body
-                ):
-                    if isinstance(d, TextDelta):
-                        timer.mark(FIRST_TOKEN)
-                        for s in reply.feed(d.text):
-                            sentences.put_nowait(s)
-                for s in reply.flush():
-                    sentences.put_nowait(s)
-            except BrainError as e:
-                status = f"error:{e.kind}"
-                log.warning("brain error", extra={"turn_id": tid, "kind": e.kind})
-                if not reply.full_text:
-                    sentences.put_nowait(ERROR_LINES[e.kind].format(a=a))
+                try:
+                    async for d in self.client.stream_chat(
+                        self.fast_model, self.memory.window(), extra_body=self._extra_body
+                    ):
+                        if isinstance(d, TextDelta):
+                            timer.mark(FIRST_TOKEN)
+                            for s in reply.feed(d.text):
+                                sentences.put_nowait(s)
+                    for s in reply.flush():
+                        sentences.put_nowait(s)
+                except BrainError as e:
+                    status = f"error:{e.kind}"
+                    log.warning("brain error", extra={"turn_id": tid, "kind": e.kind})
+                    if not reply.full_text:
+                        sentences.put_nowait(ERROR_LINES[e.kind].format(a=a))
+                finally:
+                    sentences.put_nowait(None)
+                await speaker
             finally:
-                sentences.put_nowait(None)
-            await speaker
+                if not speaker.done():
+                    speaker.cancel()  # cancelled turn: stop the speaker task too
             if reply.full_text:
                 self.memory.add({"role": "assistant", "content": reply.full_text})
             if reply.screen_text:
@@ -179,16 +446,7 @@ class Assistant:
             status = "cancelled"
             raise
         finally:
-            log.info(
-                "turn",
-                extra={
-                    "turn_id": tid, "origin": origin, "transcript": text, "model": self.fast_model,
-                    "reply": reply.full_text, "status": status, "latency_ms": timer.durations(),
-                    "stt": self.stt.last_engine, **extra,
-                },
-            )
-            self.emit("turn_done", tid, status=status, latency_ms=timer.durations())
-            self._set_state("idle", tid)
+            self._log_turn(tid, origin, text, reply.full_text, status, timer, **extra)
 
     # ---------- speech ----------
     async def _speak_lines(self, tid: str, timer: TurnTimer, lines: list[str]) -> None:
@@ -201,12 +459,14 @@ class Assistant:
     async def _speak_queue(self, tid: str, timer: TurnTimer, sentences: asyncio.Queue) -> None:
         """Synthesis runs ahead of playback: sentence 2 is rendered while 1 plays."""
         pcm_q: asyncio.Queue[np.ndarray | None] = asyncio.Queue()
+        spoken: list[str] = []
 
         async def synth() -> None:
             try:
                 while (s := await sentences.get()) is not None:
                     s = clean_for_speech(s)
                     if s:
+                        spoken.append(s)
                         self.emit("say", tid, text=s)
                         pcm_q.put_nowait(await self._loop.run_in_executor(None, self.tts.synthesize, s))
             finally:
@@ -218,26 +478,12 @@ class Assistant:
 
         def first_audio() -> None:
             timer.mark(FIRST_AUDIO)
-            self._set_state("speaking", tid)
+            if self._turn_id == tid:
+                self.dispatch(T.REPLY_START)
 
         producer = asyncio.ensure_future(synth())
         try:
             await self.player.play(chunks(), self.tts.rate, on_first_audio=first_audio)
         finally:
             producer.cancel()
-
-    async def _play_ack(self, pcm: np.ndarray) -> None:
-        """Play "Sir?" with the mic gated, so it never lands in the transcript."""
-
-        async def one():
-            yield pcm
-
-        try:
-            await self.player.play(one(), self.tts.rate)
-        finally:
-            self._gate.reopen()
-
-    async def aclose(self) -> None:
-        self.cancel_turn("shutdown")
-        self.mic.close()
-        await self.client.aclose()
+            self._last_reply = " ".join(spoken)  # for the follow-up echo check

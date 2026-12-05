@@ -30,7 +30,7 @@ async def main(paths: list[str]) -> None:
         with wave.open(p) as w:
             audio = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
         print(f"\n>>> {Path(p).name}")
-        await asst.handle_utterance(audio, origin="check")
+        await asst.handle_utterance(audio, origin="voice")
         await asyncio.sleep(0.2)
     console.cancel()
     await asst.aclose()

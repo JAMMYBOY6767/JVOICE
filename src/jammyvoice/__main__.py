@@ -18,7 +18,9 @@ async def _console(bus: EventBus) -> None:
     q = bus.subscribe()
     while True:
         ev = await q.get()
-        if ev.type == "state":
+        if ev.type == "wake":
+            print(f"  (wake {ev.data['score']})", flush=True)
+        elif ev.type == "state":
             print(f"[{ev.data['state']}]", flush=True)
         elif ev.type == "transcript":
             print(f"  you: {ev.data['text']!r}", flush=True)
@@ -38,8 +40,7 @@ async def _console(bus: EventBus) -> None:
 
 
 async def _amain() -> int:
-    import keyboard
-
+    from jammyvoice.core.hotkeys import Hotkeys
     from jammyvoice.core.orchestrator import Assistant
 
     try:
@@ -56,17 +57,15 @@ async def _amain() -> int:
     console = asyncio.ensure_future(_console(bus))
     print("Loading models...", flush=True)
     await asst.start()
-    loop = asyncio.get_running_loop()
-    ptt = cfg.hotkeys.push_to_talk
-    keyboard.on_press_key(ptt, lambda e: loop.call_soon_threadsafe(asst.ptt_down))
-    keyboard.on_release_key(ptt, lambda e: loop.call_soon_threadsafe(asst.ptt_up))
-    keyboard.add_hotkey(cfg.hotkeys.kill, lambda: loop.call_soon_threadsafe(asst.cancel_turn, "kill_hotkey"))
-    print(f"Ready. Hold [{ptt}] and talk. [{cfg.hotkeys.kill}] stops. Ctrl+C quits.", flush=True)
+    hk = Hotkeys(cfg.hotkeys, asyncio.get_running_loop(), asst.ptt_down, asst.ptt_up, asst.kill)
+    hk.start()
+    print(f'Ready. Say "Hey Jarvis", or hold [{cfg.hotkeys.push_to_talk}] and talk. '
+          f'"Stand down" or [{cfg.hotkeys.kill}] stops it. Ctrl+C quits.', flush=True)
     log.info("started", extra={"fast_model": asst.fast_model, "stt": asst.stt.name})
     try:
         await asst.run_mic()
     finally:
-        keyboard.unhook_all()
+        hk.stop()
         console.cancel()
         await asst.aclose()
     return 0

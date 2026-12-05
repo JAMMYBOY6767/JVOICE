@@ -60,3 +60,12 @@ def test_first_mark_wins():
     c.t = 0.9
     tt.mark(FIRST_AUDIO)  # second sentence's audio must not move the stamp
     assert tt.durations()["total"] == 200
+
+
+def test_mark_can_be_backdated():
+    from jammyvoice.core.latency import FIRST_AUDIO, SPEECH_END, TurnTimer
+
+    t = TurnTimer("x", clock=lambda: 10.0)
+    t.mark(SPEECH_END, at=9.6)  # last voiced frame was 400 ms before the endpointer fired
+    t.mark(FIRST_AUDIO)
+    assert t.durations()["total"] == 400

@@ -30,6 +30,10 @@ class Endpointer:
         self.speech_end_offset_ms = 0
 
     @property
+    def elapsed_ms(self) -> int:
+        return self._elapsed
+
+    @property
     def started(self) -> bool:
         return self._started
 

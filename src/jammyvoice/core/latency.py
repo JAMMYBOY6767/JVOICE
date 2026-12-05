@@ -28,8 +28,9 @@ class TurnTimer:
         self._clock = clock
         self._t: dict[str, float] = {}
 
-    def mark(self, stage: str) -> None:
-        self._t.setdefault(stage, self._clock())  # first mark wins
+    def mark(self, stage: str, at: float | None = None) -> None:
+        """`at` backdates a stamp (same clock), e.g. speech end = last voiced frame."""
+        self._t.setdefault(stage, self._clock() if at is None else at)  # first mark wins
 
     def durations(self) -> dict[str, int]:
         out: dict[str, int] = {}

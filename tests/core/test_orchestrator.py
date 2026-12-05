@@ -1,0 +1,311 @@
+"""Assistant wiring with fake engines: frames in, triggers and speech out.
+
+Fakes stand in only for hardware and network (mic, speaker, STT, TTS, LLM). The
+state machine, endpointer, turn ownership and echo/kill logic are the real code.
+"""
+
+import asyncio
+
+import numpy as np
+import pytest
+from pydantic import SecretStr
+
+from jammyvoice.brain.client import TextDelta
+from jammyvoice.config.loader import Secrets
+from jammyvoice.config.schema import AppConfig
+from jammyvoice.core.events import EventBus
+from jammyvoice.core.orchestrator import Assistant
+from jammyvoice.core.states import AssistantState as S
+
+FRAME = np.zeros(512, np.int16)
+
+
+class FakeSTT:
+    name = "fake"
+    last_engine = "fake"
+
+    def __init__(self, answers=(), quick=()):
+        self.answers, self.quick = list(answers), list(quick)
+
+    def warmup(self):
+        pass
+
+    def transcribe(self, audio):
+        return self.answers.pop(0) if self.answers else ""
+
+    def transcribe_quick(self, audio):
+        return self.quick.pop(0) if self.quick else ""
+
+
+class FakeTTS:
+    rate = 16000
+
+    def synthesize(self, text):
+        return np.zeros(160, np.int16)
+
+
+class FakePlayer:
+    """Each chunk 'plays' for chunk_s seconds; stop() ends playback early."""
+
+    def __init__(self, chunk_s=0.05):
+        self.chunk_s, self.stops, self.played = chunk_s, 0, 0
+        self._stop = asyncio.Event()
+
+    def stop(self):
+        self.stops += 1
+        self._stop.set()
+
+    async def play(self, chunks, rate, on_first_audio=None):
+        self._stop = asyncio.Event()
+        first = True
+        async for _ in chunks:
+            if first and on_first_audio:
+                on_first_audio()
+                first = False
+            self.played += 1
+            try:
+                await asyncio.wait_for(self._stop.wait(), self.chunk_s)
+                return False
+            except TimeoutError:
+                pass
+        return True
+
+
+class FakeClient:
+    def __init__(self, reply="Thirteen, sir. Anything else?", delay=0.01):
+        self.reply, self.delay, self.calls = reply, delay, []
+
+    async def stream_chat(self, model, messages, extra_body=None, **kw):
+        self.calls.append(messages[-1]["content"])
+        for word in self.reply.split(" "):
+            await asyncio.sleep(self.delay)
+            yield TextDelta(word + " ")
+
+    async def aclose(self):
+        pass
+
+
+class Null:
+    def reset(self):
+        pass
+
+    def warmup(self):
+        pass
+
+    def close(self):
+        pass
+
+
+def make(stt=None, client=None, player=None, **cfg):
+    secrets = Secrets(nvidia_api_key=SecretStr("k"), nvidia_model="m", api_token=SecretStr("t"))
+    a = Assistant(
+        AppConfig(**cfg), secrets, EventBus(), root=None,
+        stt=stt or FakeSTT(), tts=FakeTTS(), player=player or FakePlayer(),
+        mic=Null(), wake=Null(), vad=Null(), client=client or FakeClient(),
+    )
+    a._loop = asyncio.get_running_loop()
+    a._ack = [np.zeros(160, np.int16)]
+    return a
+
+
+def wake(a):
+    """'hey jarvis': the wake hit, then the end of the word (one quiet frame)."""
+    a.on_frame(FRAME, 0.99, 0.9)
+    a.on_frame(FRAME, 0.0, 0.1)
+
+
+async def speak(a, voiced=10, silent=14, score=0.0):
+    """Feed frames: some speech, then silence (14*32 ms = 448 >= 400 ms endpoint)."""
+    for _ in range(voiced):
+        a.on_frame(FRAME, score, 0.9)
+    for _ in range(silent):
+        a.on_frame(FRAME, 0.0, 0.1)
+    await asyncio.sleep(0)
+
+
+async def until(pred, timeout=2.0):
+    end = asyncio.get_running_loop().time() + timeout
+    while not pred():
+        if asyncio.get_running_loop().time() > end:
+            raise AssertionError("condition not reached")
+        await asyncio.sleep(0.01)
+
+
+async def test_wake_then_question_runs_a_turn_and_enters_followup():
+    a = make(stt=FakeSTT(["Hey Jarvis, what is six plus seven?"]))
+    a.on_frame(FRAME, 0.99, 0.1)
+    assert a.state is S.LISTENING
+    await speak(a)
+    await until(lambda: a.state is S.FOLLOWUP)
+    assert a.client.calls == ["what is six plus seven?"]  # wake phrase stripped
+
+
+async def test_cancelled_turn_cannot_clobber_barge_in():
+    """Turn A is speaking; wake barges in. A's cleanup must not move us out of LISTENING."""
+    a = make(stt=FakeSTT(["tell me a long story"]),
+             client=FakeClient("Once upon a time. " * 30, delay=0.005), player=FakePlayer(chunk_s=0.2))
+    wake(a)
+    await speak(a)
+    await until(lambda: a.state is S.SPEAKING)
+    turn_a = a._turn
+    a.on_frame(FRAME, 0.99, 0.1)  # "hey jarvis" mid-reply (above the 0.7 speaking threshold)
+    assert a.state is S.LISTENING
+    await asyncio.wait([turn_a], timeout=1)
+    await asyncio.sleep(0.05)
+    assert turn_a.cancelled()
+    assert a.state is S.LISTENING  # still listening for the new request
+    assert a._recording
+
+
+async def test_wake_needs_higher_score_while_speaking():
+    a = make(client=FakeClient("A fairly long answer. " * 20, delay=0.005), player=FakePlayer(chunk_s=0.2),
+             stt=FakeSTT(["go"]))
+    wake(a)
+    await speak(a)
+    await until(lambda: a.state is S.SPEAKING)
+    a.on_frame(FRAME, 0.6, 0.1)  # above idle 0.5, below speaking 0.7
+    assert a.state is S.SPEAKING
+
+
+async def test_echo_in_followup_is_dropped_silently():
+    a = make(stt=FakeSTT(["what's a fun fact", "taller during summer heat"]),
+             client=FakeClient("The Eiffel Tower grows taller during summer heat."))
+    wake(a)
+    await speak(a)
+    await until(lambda: a.state is S.FOLLOWUP)
+    await asyncio.sleep(0.35)  # past the reply echo tail
+    await speak(a)  # the mic hears the tail of our own reply
+    await until(lambda: a.state is S.IDLE)
+    assert len(a.client.calls) == 1  # no second LLM call
+
+
+async def test_followup_question_needs_no_wake_word():
+    a = make(stt=FakeSTT(["what's six plus seven", "and times two?"]))
+    wake(a)
+    await speak(a)
+    await until(lambda: a.state is S.FOLLOWUP)
+    await asyncio.sleep(0.35)
+    await speak(a)
+    await until(lambda: len(a.client.calls) == 2)
+    assert a.client.calls[1] == "and times two?"
+
+
+async def test_followup_times_out_to_idle():
+    a = make(stt=FakeSTT(["hi"]), brain={"followup_seconds": 1.0})
+    wake(a)
+    await speak(a)
+    await until(lambda: a.state is S.FOLLOWUP)
+    await asyncio.sleep(0.35)
+    for _ in range(40):  # 1.28 s of silence
+        a.on_frame(FRAME, 0.0, 0.1)
+    assert a.state is S.IDLE
+
+
+async def test_followup_frames_during_echo_tail_are_ignored():
+    a = make(stt=FakeSTT(["hi"]))
+    wake(a)
+    await speak(a)
+    await until(lambda: a.state is S.FOLLOWUP)
+    a.on_frame(FRAME, 0.0, 0.9)  # immediately after playback: still gated
+    assert a._frames == [] and not a._ep.started
+
+
+async def test_stand_down_while_speaking_kills():
+    a = make(stt=FakeSTT(["tell me a story"], quick=["Stand down."]),
+             client=FakeClient("Once upon a time. " * 30, delay=0.005), player=FakePlayer(chunk_s=0.2))
+    wake(a)
+    await speak(a)
+    await until(lambda: a.state is S.SPEAKING)
+    await speak(a, voiced=10, silent=10)  # 10*32 = 320 >= 300 ms kill endpoint
+    await until(lambda: a.state is S.IDLE)
+    assert a.player.stops >= 1
+
+
+async def test_own_echo_saying_stop_does_not_kill():
+    a = make(stt=FakeSTT(["tell me a story"], quick=["Stop."]),
+             client=FakeClient("Once upon a time. " * 30, delay=0.005), player=FakePlayer(chunk_s=0.2))
+    wake(a)
+    await speak(a)
+    await until(lambda: a.state is S.SPEAKING)
+    await speak(a, voiced=10, silent=10)
+    await asyncio.sleep(0.1)
+    assert a.state is S.SPEAKING
+
+
+async def test_spoken_stop_after_wake_kills_without_llm():
+    a = make(stt=FakeSTT(["Hey Jarvis, stop."]))
+    wake(a)
+    await speak(a)
+    await until(lambda: a.state is S.IDLE)
+    assert a.client.calls == []
+
+
+async def test_ptt_still_works_and_ignores_endpointer_while_held():
+    a = make(stt=FakeSTT(["hello"]))
+    a.ptt_down()
+    assert a.state is S.LISTENING
+    await asyncio.sleep(0.05)  # ack plays, gate reopens after its tail
+    await asyncio.sleep(0.2)
+    await speak(a, voiced=5, silent=30)  # long pause while key held: must not end
+    assert a.state is S.LISTENING
+    a.ptt_up()
+    await until(lambda: a.state is S.FOLLOWUP)
+    assert a.client.calls == ["hello"]
+
+
+async def test_kill_hotkey_from_speaking():
+    a = make(stt=FakeSTT(["story"]), client=FakeClient("Once. " * 40, delay=0.005), player=FakePlayer(chunk_s=0.2))
+    wake(a)
+    await speak(a)
+    await until(lambda: a.state is S.SPEAKING)
+    a.kill()
+    assert a.state is S.IDLE
+    await asyncio.sleep(0.05)
+    assert a.state is S.IDLE
+
+
+@pytest.mark.parametrize("text", ["", "um"])
+async def test_wake_with_nothing_said_says_didnt_catch(text):
+    a = make(stt=FakeSTT([text]))
+    wake(a)
+    await speak(a)
+    await until(lambda: a.state is S.FOLLOWUP)
+    assert a.client.calls == []
+
+
+async def test_stale_turn_finishing_late_sends_no_trigger():
+    """Turn A finishes (not cancelled, e.g. it was already past its last await) after
+    turn B took over and is THINKING. A must not push B's state to FOLLOWUP."""
+    a = make()
+
+    async def done(*args, **kw):
+        return "done"
+
+    a.handle_utterance = done
+    a.state, a._turn_id = S.THINKING, "B"
+    await a._run_turn("A", np.zeros(0, np.int16), "voice", 0.0)
+    assert a.state is S.THINKING and a._turn_id == "B"
+
+
+async def test_one_breath_wake_with_comma_pause_keeps_the_question():
+    """Measured on the fixture: wake fires inside '...jarvis', then a 0.4 s comma pause,
+    then the question. The '...vis' tail must not start (and end) the recording."""
+    a = make(stt=FakeSTT(["what time is it"]))
+    a.on_frame(FRAME, 0.99, 1.0)  # wake fires while "jarvis" is still voiced
+    for _ in range(3):
+        a.on_frame(FRAME, 0.0, 1.0)  # rest of "...vis"
+    for _ in range(13):
+        a.on_frame(FRAME, 0.0, 0.0)  # 416 ms comma pause: longer than silence_ms
+    assert a.state is S.LISTENING and not a._ep.started
+    await speak(a)  # "what time is it"
+    await until(lambda: a.state is S.FOLLOWUP)
+    assert a.client.calls == ["what time is it"]
+
+
+async def test_ack_only_after_a_real_pause():
+    a = make(stt=FakeSTT(["hi"]))
+    wake(a)
+    await asyncio.sleep(0.3)
+    assert a.player.played == 0  # 0.3 s quiet: could still be a comma pause
+    await asyncio.sleep(0.45)
+    assert a.player.played == 1  # "Sir?"

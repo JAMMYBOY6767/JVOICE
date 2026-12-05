@@ -27,6 +27,7 @@ from jammyvoice.core.states import transition
         (S.CONFIRMING, T.POWER_SCHEDULED, S.COUNTDOWN, [E.START_RECORDING]),
         (S.THINKING, T.POWER_SCHEDULED, S.COUNTDOWN, [E.START_RECORDING]),
         (S.MUTED, T.UNMUTE, S.IDLE, []),
+        (S.THINKING, T.NO_SPEECH, S.IDLE, []),
     ],
 )
 def test_table(state, trigger, new, effects):

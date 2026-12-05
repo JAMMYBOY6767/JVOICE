@@ -18,10 +18,10 @@ class MicGate:
     def close(self) -> None:
         self._closed = True
 
-    def reopen(self) -> None:
-        """Ack finished: open again once the tail has passed."""
+    def reopen(self, tail_s: float | None = None) -> None:
+        """Playback finished: open again once the tail has passed."""
         self._closed = False
-        self._open_at = self._clock() + self._tail
+        self._open_at = self._clock() + (self._tail if tail_s is None else tail_s)
 
     def reset(self) -> None:
         self._closed, self._open_at = False, 0.0

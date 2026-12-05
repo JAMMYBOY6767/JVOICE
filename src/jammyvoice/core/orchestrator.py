@@ -15,6 +15,7 @@ from pathlib import Path
 import numpy as np
 
 from jammyvoice.audio.capture import MicStream
+from jammyvoice.audio.gate import MicGate
 from jammyvoice.audio.playback import Player
 from jammyvoice.brain.client import BrainError, LLMClient, TextDelta
 from jammyvoice.brain.memory import SessionMemory
@@ -58,6 +59,7 @@ class Assistant:
         )
         self._ack: list[np.ndarray] = []
         self._recording = False
+        self._gate = MicGate()  # mutes the mic while our ack plays
         self._frames: list[np.ndarray] = []
         self._turn: asyncio.Task | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -90,7 +92,7 @@ class Assistant:
 
     async def run_mic(self) -> None:
         async for frame in self.mic.frames():
-            if self._recording:
+            if self._recording and self._gate.is_open():
                 self._frames.append(frame)
 
     # ---------- push-to-talk (called on the loop thread) ----------
@@ -101,7 +103,8 @@ class Assistant:
         self._frames, self._recording = [], True
         self._set_state("listening")
         if self._ack:
-            asyncio.ensure_future(self._play_pcm(random.choice(self._ack)))
+            self._gate.close()  # now, not when the task starts: no frame slips in
+            asyncio.ensure_future(self._play_ack(random.choice(self._ack)))
 
     def ptt_up(self) -> None:
         if not self._recording:
@@ -223,11 +226,16 @@ class Assistant:
         finally:
             producer.cancel()
 
-    async def _play_pcm(self, pcm: np.ndarray) -> None:
+    async def _play_ack(self, pcm: np.ndarray) -> None:
+        """Play "Sir?" with the mic gated, so it never lands in the transcript."""
+
         async def one():
             yield pcm
 
-        await self.player.play(one(), self.tts.rate)
+        try:
+            await self.player.play(one(), self.tts.rate)
+        finally:
+            self._gate.reopen()
 
     async def aclose(self) -> None:
         self.cancel_turn("shutdown")

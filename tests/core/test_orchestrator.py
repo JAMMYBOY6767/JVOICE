@@ -635,4 +635,6 @@ async def test_settings_switch_devices_and_test_sound():
     assert a.mic.device == "Mic B" and a.player.device == "Speakers B"
     a.test_speaker()
     await until(lambda: a.player.played > 0)
-    await until(lambda: a.state in (S.FOLLOWUP, S.IDLE))
+    await until(lambda: a.state is S.IDLE)  # not follow-up: talking to test the meter isn't a command
+    await asyncio.sleep(0.2)
+    assert a.state is S.IDLE

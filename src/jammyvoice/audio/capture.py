@@ -154,6 +154,7 @@ class MicStream:
                 attempt += 1
                 continue
             name = device_name(index, "input")
+            self._switching = False  # a switch made while the mic was lost is done now
             log.info("mic open", extra={"device": name, "virtual": is_virtual(name)})
             self._emit("mic_open", name=name, virtual=is_virtual(name))
             if lost:

@@ -531,8 +531,10 @@ class Assistant:
         self.player.switch(output_device)
 
     def test_speaker(self) -> None:
-        """Loop thread. Says one line through the chosen speaker (skipped mid-turn)."""
-        asyncio.ensure_future(self._announce([f"This is how I sound, {self.cfg.brain.address}."]))
+        """Loop thread. Says one line through the chosen speaker (skipped mid-turn).
+        No follow-up listening after it: the settings window invites you to talk to
+        check the meter, and that talk must not become a command."""
+        asyncio.ensure_future(self._announce([f"This is how I sound, {self.cfg.brain.address}."], followup=False))
 
     # ---------- confirm (spec 7) ----------
     def resolve_confirm(self, yes: bool) -> None:
@@ -670,7 +672,7 @@ class Assistant:
                     self.emit("action", None, tool=i.kind, result="ok", detail=lines[-1])
                 await self._announce(lines)
 
-    async def _announce(self, lines: list[str]) -> None:
+    async def _announce(self, lines: list[str], followup: bool = True) -> None:
         """Speak without being asked (timer done, shutdown cancelled). A real turn, so the
         wake word or 'stand down' can cut it off."""
         if self.state not in (S.IDLE, S.FOLLOWUP) or self._turn_id is not None:
@@ -686,6 +688,8 @@ class Assistant:
             if self._turn_id == tid:
                 self._turn_id = None
                 self.dispatch(T.REPLY_DONE)
+                if not followup and self.state is S.FOLLOWUP:
+                    self.dispatch(T.FOLLOWUP_TIMEOUT)
 
         self._turn = asyncio.ensure_future(run())
 

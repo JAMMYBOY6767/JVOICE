@@ -36,3 +36,31 @@ print(f"last {len(turns)} turns (ms)      p50     p90")
 for k in ("ack", "stt", "route", "llm_ttft", "tts_first", "total"):
     if stages[k]:
         print(f"  {k:12s}          {statistics.median(stages[k]):6.0f}  {pct(stages[k], 0.9):6.0f}")
+
+# ---- phase 3: wake, barge-in, kill phrase, follow-up ----
+recs = []
+for line in LOG.read_text(encoding="utf-8").splitlines():
+    try:
+        recs.append(json.loads(line))
+    except json.JSONDecodeError:
+        pass
+start = max((i for i, r in enumerate(recs) if r.get("msg") == "models ready"), default=0)
+run = recs[start:]  # this run only
+wakes = [r for r in run if r.get("msg") == "wake"]
+barge = [r for r in run if r.get("msg") == "barge_in"]
+kills = [r for r in run if r.get("msg") == "kill_phrase"]
+heard = [r for r in run if r.get("msg") == "kill listen"]
+turns_run = [r for r in run if r.get("msg") == "turn"]
+print(f"\nthis run: {len(wakes)} wakes (scores {[r.get('score') for r in wakes]})")
+for r in barge:
+    print(f"  barge-in from {r.get('from')}: stop {r.get('stop_ms')} ms + mic backlog {r.get('backlog_ms')} ms")
+for r in kills:
+    print(f"  kill phrase {r.get('heard')!r}: silent {r.get('ms_after_speech')} ms after you stopped talking")
+for r in [r for r in run if r.get("msg") == "trigger" and r.get("trigger") == "kill"]:
+    print(f"  kill from {r.get('source')} ({r.get('from')} -> idle)")
+by_status = defaultdict(int)
+for r in turns_run:
+    by_status[f"{r.get('origin')}/{r.get('status')}"] += 1
+print(f"  turns by origin/status: {dict(by_status)}")
+print(f"  kill listener heard {len(heard)} segments while speaking, false kills: "
+      f"{sum(1 for r in heard if r.get('kill')) - len(kills)}")

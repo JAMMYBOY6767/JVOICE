@@ -248,12 +248,18 @@ class Assistant:
             return
         threshold = self.cfg.wake.threshold_while_speaking if st is S.SPEAKING else self.cfg.wake.threshold
         if score >= threshold and st is not S.LISTENING and not self._ptt_held:
+            t0 = time.perf_counter()
             self.wake.reset()
             log.info("wake", extra={"score": round(score, 3), "state": st.value})
             self.emit("wake", score=round(score, 3))
             self._pending_wake = prob >= self.cfg.vad.speech_threshold  # "...jarvis" still voiced?
             self.dispatch(T.WAKE, source="wake_word")
             self._pending_wake = False
+            if st in (S.SPEAKING, S.THINKING):
+                # frames waiting in the mic queue = how far behind real time detection ran
+                backlog = getattr(getattr(self.mic, "_q", None), "qsize", lambda: 0)()
+                log.info("barge_in", extra={"from": st.value, "stop_ms": round(1000 * (time.perf_counter() - t0)),
+                                            "backlog_ms": backlog * FRAME_MS, "score": round(score, 3)})
             return
         if st is S.SPEAKING:
             self._kill_listen(frame, prob)
@@ -345,6 +351,9 @@ class Assistant:
                                        "stt_ms": round(1000 * (time.perf_counter() - t))})
         if hit and self.state in (S.SPEAKING, S.THINKING):
             self.dispatch(T.KILL, source="kill_phrase")
+            # from the end of "stand down": the endpoint wait plus STT
+            log.info("kill_phrase", extra={"heard": text, "ms_after_speech": self._kill_ep.silence_ms
+                                           + round(1000 * (time.perf_counter() - t))})
 
     # ---------- a turn ----------
     async def _run_turn(self, tid: str, audio: np.ndarray, origin: str, speech_end_at: float) -> None:

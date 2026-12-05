@@ -7,6 +7,7 @@ only runs on that miss.
 """
 
 import logging
+import threading
 
 import numpy as np
 
@@ -21,6 +22,9 @@ class GuardedSTT:
         self.primary, self.fallback, self.min_speech_s = primary, fallback, min_speech_s
         self.name = primary.name + (f"+{fallback.name}" if fallback else "")
         self.last_engine = ""
+        # the kill listener and a turn may transcribe at once; engines aren't promised
+        # to be thread-safe, and a 0.2 s wait is harmless
+        self._lock = threading.Lock()
 
     def warmup(self) -> None:
         self.primary.warmup()
@@ -31,9 +35,16 @@ class GuardedSTT:
         """Primary engine only, no fallback: for the kill-phrase listener, where a
         0.8 s Whisper retry on our own echo would only waste CPU."""
         clip = trim_silence(audio)
-        return self.primary.transcribe(clip) if clip.size else ""
+        if not clip.size:
+            return ""
+        with self._lock:
+            return self.primary.transcribe(clip)
 
     def transcribe(self, audio: np.ndarray) -> str:
+        with self._lock:
+            return self._transcribe(audio)
+
+    def _transcribe(self, audio: np.ndarray) -> str:
         clip = trim_silence(audio)
         self.last_engine = ""
         if clip.size == 0:

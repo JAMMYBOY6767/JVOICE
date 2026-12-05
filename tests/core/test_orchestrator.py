@@ -1019,3 +1019,14 @@ async def test_tutorial_mode_without_a_goal_asks():
     await speak(a)
     await until(lambda: a.state is S.FOLLOWUP)
     assert not a.tutor.active
+
+
+async def test_ptt_cancel_from_a_shortcut_is_silent():
+    stt = FakeSTT(["should not be used"])
+    a = make(stt=stt)
+    a.ptt_down()
+    await asyncio.sleep(0.25)
+    await speak(a, voiced=3, silent=3)
+    a.ptt_cancel()
+    await asyncio.sleep(0.05)
+    assert a.state is S.IDLE and stt.answers == ["should not be used"] and a.client.calls == []

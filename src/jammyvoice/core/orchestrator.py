@@ -393,6 +393,15 @@ class Assistant:
         self.dispatch(T.PTT_DOWN, source="ptt")
         self._by_ptt = self._recording
 
+    def ptt_cancel(self) -> None:
+        """The talk key turned out to be part of a shortcut (Ctrl+V): drop it, say nothing."""
+        if not self._ptt_held:
+            return
+        self._ptt_held, self._ptt_tail = False, None
+        if self._recording and self.state in _LISTENING_STATES:
+            self._recording, self._frames, self._by_ptt = False, [], False
+            self.dispatch(T.NO_SPEECH, source="ptt_shortcut")
+
     def ptt_up(self) -> None:
         if not self._ptt_held:
             return

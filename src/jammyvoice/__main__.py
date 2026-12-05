@@ -86,7 +86,8 @@ async def _run_core(cfg, secrets, on_ready=None, on_event=None, on_toggle=None, 
     try:
         print("Loading models...", flush=True)
         await asst.start()
-        hk = Hotkeys(cfg.hotkeys, asyncio.get_running_loop(), asst.ptt_down, asst.ptt_up, asst.kill, on_toggle, on_type)
+        hk = Hotkeys(cfg.hotkeys, asyncio.get_running_loop(), asst.ptt_down, asst.ptt_up, asst.kill, on_toggle, on_type,
+                     on_ptt_cancel=asst.ptt_cancel)
         hk.start()
         print(f'Ready. Say "Hey Jarvis", or hold [{cfg.hotkeys.push_to_talk}] and talk. '
               f'"Stand down" or [{cfg.hotkeys.kill}] stops it.', flush=True)

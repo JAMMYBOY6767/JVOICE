@@ -12,7 +12,7 @@ _LEADING_WAKE = re.compile(rf"^\s*(?:(?:hey|hi|okay|ok)\W+)?{_WAKE_NAMES}\b[\s,.
 
 # while speaking: any of these in a short phrase that we are not saying ourselves
 _CUES = {"stop", "quiet", "enough", "silence"}
-_DOWN = {"stand", "stan", "shut", "sit", "stamp", "standing"}  # STT hears "stand down" many ways
+_DOWN = {"stand", "stan", "shut", "sit", "stamp", "standing", "done", "sand"}  # STT hears "stand down" many ways
 _KILL = {"stop", "stand down", "stop talking", "be quiet", "stop it", "shut up", "quiet", "enough", "stop stop"}
 _MAX_KILL_WORDS = 4
 
@@ -44,9 +44,8 @@ def is_kill(text: str, strict: bool = False, said: str = "") -> bool:
             return False
         ours = set(words(said))
         return sum(x in ours for x in w) / len(w) < 0.5
-    joined = " ".join(w)
-    if "stand down" in joined:
-        return True
+    if any(a in _DOWN and b == "down" for a, b in zip(w, w[1:])):
+        return True  # "stand down", heard live as "done down" / "shut down"
     named = any(re.fullmatch(_WAKE_NAMES, x) for x in w)
     if named and "stop" in w:
         return True

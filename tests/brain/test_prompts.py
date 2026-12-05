@@ -39,7 +39,7 @@ def test_system_prompt_places_prefix_first():
 
 def test_prompt_forbids_made_up_live_data_and_actions():
     p = system_prompt(BrainConfig(), tier=1, reasoning=False).lower()
-    assert "no live data" in p  # weather/news/prices only via tools
+    assert "lack is live data" in p  # weather/news/prices only via tools
     assert "never claim you did something" in p
     assert "---" not in p  # spoken/screen split is done by the cap, not the model
 

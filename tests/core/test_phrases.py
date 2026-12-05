@@ -19,7 +19,8 @@ def test_strip_wake(text, out):
     assert strip_wake(text) == out
 
 
-@pytest.mark.parametrize("text", ["Stop.", "stand down", "Jarvis, stop!", "Stop talking.", "Be quiet", "stop it"])
+@pytest.mark.parametrize("text", ["Stop.", "stand down", "Jarvis, stop!", "Stop talking.", "Be quiet", "stop it",
+                                  "Done down.", "Stand down,"])
 def test_kill_phrases(text):
     assert is_kill(text)
 

@@ -27,6 +27,7 @@ class Secrets(BaseModel):
     nvidia_model: str
     nvidia_fast_model: str | None = None
     api_token: SecretStr
+    elevenlabs_api_key: SecretStr | None = None
 
 
 def _first_error(e: ValidationError) -> ConfigError:
@@ -79,4 +80,5 @@ def load_secrets(env_path: Path, environ: Mapping[str, str] | None = None) -> Se
         nvidia_model=vals["NVIDIA_MODEL"],
         nvidia_fast_model=vals.get("NVIDIA_FAST_MODEL") or None,
         api_token=SecretStr(token),
+        elevenlabs_api_key=SecretStr(vals["ELEVENLABS_API_KEY"]) if vals.get("ELEVENLABS_API_KEY") else None,
     )

@@ -26,8 +26,10 @@ stt:
   vocabulary: []            # extra names to listen out for, e.g. [OderSo, Hypixel]; apps and memories are added
 
 tts:
-  engine: piper
-  voice: en_GB-alan-medium
+  engine: elevenlabs        # piper (local) | elevenlabs (online, needs ELEVENLABS_API_KEY in .env)
+  voice: en_GB-alan-medium  # the local voice; also speaks when ElevenLabs can't
+  eleven_voice: ynTHHllfDmGsZ3G8QJt9   # ElevenLabs "Daniel"
+  eleven_model: eleven_flash_v2_5     # fastest; eleven_multilingual_v2 sounds a little richer
   speed: 1.0                # 0.7 slow .. 1.5 fast (Settings has a slider)
   speak: true               # false = answers on screen only; confirms and alarms still speak
 

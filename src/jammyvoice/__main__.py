@@ -58,6 +58,7 @@ def _prepare():
         return str(e)
     setup_logging(
         ROOT / "logs", [secrets.nvidia_api_key.get_secret_value(), secrets.api_token.get_secret_value()]
+        + ([secrets.elevenlabs_api_key.get_secret_value()] if secrets.elevenlabs_api_key else [])
     )
     return cfg, secrets
 

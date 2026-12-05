@@ -41,8 +41,10 @@ class SttConfig(_S):
 
 
 class TtsConfig(_S):
-    engine: str = "piper"
-    voice: str = "en_GB-alan-medium"
+    engine: Literal["piper", "elevenlabs"] = "piper"
+    voice: str = "en_GB-alan-medium"  # the local Piper voice (also the fallback for ElevenLabs)
+    eleven_voice: str = Field("", pattern=r"^([A-Za-z0-9]{10,40})?$")  # ElevenLabs voice id
+    eleven_model: str = Field("eleven_flash_v2_5", pattern=r"^[a-z0-9_]{3,40}$")
     speed: float = Field(1.0, gt=0.25, le=3.0)
     speak: bool = True  # False = answers on screen only (confirms and alarms are still spoken)
 

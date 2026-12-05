@@ -53,7 +53,7 @@ from jammyvoice.tools.power import COUNTDOWN_S, PowerControl
 from jammyvoice.tools.scheduler import Scheduler
 from jammyvoice.tools import args as A
 from jammyvoice.tools.registry import Registry, Tool, ToolArgError, ToolResult
-from jammyvoice.tts.piper import PiperTTS
+from jammyvoice.tts.eleven import make_tts
 from jammyvoice.tts.split import clean_for_speech
 from jammyvoice.vad.silero import SileroVAD
 from jammyvoice.wake.oww import OwwWake
@@ -125,7 +125,7 @@ class Assistant:
         self.cfg, self.secrets, self.bus, self.root = cfg, secrets, bus, root
         self.stt = stt or make_guarded_stt(cfg.stt)
         self.stt_cfg = cfg.stt  # what Settings > Hearing shows
-        self.tts: PiperTTS | None = tts
+        self.tts = tts
         self.player = player or Player(cfg.audio.output_device)
         self.mic = mic or MicStream(cfg.audio.input_device, bus, rate=cfg.audio.sample_rate)
         self.wake = wake or OwwWake(cfg.wake.model)
@@ -284,7 +284,9 @@ class Assistant:
 
     def _load_tts(self) -> None:
         if self.tts is None:
-            self.tts = PiperTTS(self.cfg.tts.voice, self.root / "models", self.cfg.tts.speed)
+            key = self.secrets.elevenlabs_api_key
+            self.tts = make_tts(self.cfg.tts, key.get_secret_value() if key else None, self.root / "models")
+            log.info("voice", extra={"tts": getattr(self.tts, "name", "piper")})
         self._ack = [self.tts.synthesize(p) for p in self.cfg.brain.ack_phrases]  # pre-rendered once
 
     async def aclose(self) -> None:

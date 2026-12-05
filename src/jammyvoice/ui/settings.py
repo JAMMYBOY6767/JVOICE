@@ -5,10 +5,11 @@ to config.yaml, so there is nothing to "apply" and nothing to forget."""
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QSlider, QVBoxLayout,
+    QWidget,
 )
 
 from jammyvoice.ui.icon import BRASS, NIGHT, RULE, dial_icon
@@ -55,6 +56,10 @@ QCheckBox {{ color: {PAPER}; font-family: "Segoe UI Variable Text", "Segoe UI"; 
 QCheckBox::indicator {{ width: 18px; height: 18px; border: 1px solid {MIST}; border-radius: 5px; background: #152036; }}
 QCheckBox::indicator:checked {{ background: {BRASS}; border-color: {BRASS}; image: url({_IMG}/check.svg); }}
 QCheckBox:focus {{ color: {BRASS}; }}
+QSlider::groove:horizontal {{ height: 4px; background: {RULE}; border-radius: 2px; }}
+QSlider::sub-page:horizontal {{ background: {BRASS}; border-radius: 2px; }}
+QSlider::handle:horizontal {{ background: {PAPER}; width: 16px; height: 16px; margin: -6px 0; border-radius: 8px; }}
+QSlider::handle:horizontal:hover, QSlider::handle:horizontal:focus {{ background: {BRASS}; }}
 QFrame[role="rule"] {{ background: {RULE}; max-height: 1px; border: none; }}
 """
 
@@ -127,11 +132,17 @@ def _pick(combo: QComboBox, names: list[str], current: str | None) -> None:
 
 
 class SettingsWindow(QWidget):
+    _spotify_done = Signal(object)  # from the sign-in thread: None = connected, str = what went wrong
+
     def __init__(self, *, inputs: list[str], outputs: list[str], current_input: str | None,
                  current_output: str | None, on_devices: Callable[[str | None, str | None], str | None],
                  on_test_sound: Callable[[], None], level: Callable[[], float],
                  startup_on: bool | None, on_startup: Callable[[bool], bool], on_edit_config: Callable[[], None],
-                 home: str | None = None, on_home: Callable[[str | None], str | None] | None = None):
+                 home: str | None = None, on_home: Callable[[str | None], str | None] | None = None,
+                 speed: float = 1.0, on_speed: Callable[[float], None] | None = None,
+                 speak: bool = True, on_speak: Callable[[bool], None] | None = None,
+                 spotify_id: str | None = None, spotify_connected: bool = False,
+                 on_spotify: Callable[[str, Callable[[str | None], None]], None] | None = None):
         super().__init__(None, Qt.WindowType.Window)
         self.setObjectName("settings")
         self.setWindowTitle("JammyVoice settings")
@@ -188,6 +199,86 @@ class SettingsWindow(QWidget):
         if on_home is None:
             self.home.setEnabled(False)
 
+        # ----- voice
+        self.speed = QSlider(Qt.Orientation.Horizontal)
+        self.speed.setRange(60, 160)
+        self.speed.setSingleStep(5)
+        self.speed.setPageStep(10)
+        self.speed.setValue(round(speed * 100))
+        self.speed.setAccessibleName("Voice speed")
+        self.speed_label = QLabel(self._speed_text(speed))
+        self.speed_label.setProperty("role", "hint")
+        self.speed_label.setMinimumWidth(64)
+        self.speed_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self._speed_apply = QTimer(self)
+        self._speed_apply.setSingleShot(True)
+        self._speed_apply.setInterval(350)  # apply once the slider settles, not on every pixel
+
+        def speed_moved(v: int) -> None:
+            self.speed_label.setText(self._speed_text(v / 100))
+            self._speed_apply.start()
+
+        def speed_apply() -> None:
+            if on_speed is not None:
+                on_speed(self.speed.value() / 100)
+                self._say("Saved. Press Play test sound to hear it.")
+
+        self.speed.valueChanged.connect(speed_moved)
+        self._speed_apply.timeout.connect(speed_apply)
+        self.speak = QCheckBox("Speak answers out loud")
+        self.speak.setChecked(speak)
+        self.speak.setAccessibleDescription("When off, answers only appear on screen. Questions before "
+                                            "risky actions and timers are still spoken.")
+
+        def speak_changed(on: bool) -> None:
+            if on_speak is not None:
+                on_speak(on)
+                self._say("Saved. Answers are spoken." if on else
+                          "Saved. Answers appear on screen only. Confirmations and timers still speak.")
+
+        self.speak.toggled.connect(speak_changed)
+
+        # ----- Spotify
+        self.spotify_id = QLineEdit(spotify_id or "")
+        self.spotify_id.setPlaceholderText("Client ID from developer.spotify.com")
+        self.spotify_id.setAccessibleName("Spotify client ID")
+        self.spotify_id.setMinimumHeight(38)
+        self.spotify_id.setMaxLength(64)
+        self.spotify_btn = QPushButton("Reconnect" if spotify_connected else "Connect")
+        self.spotify_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.spotify_hint = QLabel("Connected. Say \u201cplay\u201d and a song name." if spotify_connected else
+                                   "Without it, \u201cplay \u2026\u201d opens Spotify\u2019s search.")
+        self.spotify_hint.setProperty("role", "hint")
+        self.spotify_hint.setWordWrap(True)
+
+        def spotify_result(err) -> None:
+            self.spotify_btn.setEnabled(True)
+            if err:
+                self.spotify_btn.setText("Connect")
+                self._say(f"Spotify wasn't connected: {err}.", error=True)
+            else:
+                self.spotify_btn.setText("Reconnect")
+                self.spotify_hint.setText("Connected. Say \u201cplay\u201d and a song name.")
+                self._say("Spotify is connected.")
+
+        self._spotify_done.connect(spotify_result)
+
+        def spotify_connect() -> None:
+            cid = self.spotify_id.text().strip()
+            if not cid:
+                self._say("Paste your Spotify client ID first.", error=True)
+                return
+            if on_spotify is None:
+                return
+            self.spotify_btn.setEnabled(False)
+            self.spotify_btn.setText("Waiting\u2026")
+            self._say("Finish signing in in your browser.")
+            on_spotify(cid, self._spotify_done.emit)
+
+        self.spotify_btn.clicked.connect(spotify_connect)
+        if on_spotify is None:
+            self.spotify_btn.setEnabled(False)
+
         self.startup = QCheckBox("Start with Windows")
         if startup_on is None:
             self.startup.hide()
@@ -230,10 +321,10 @@ class SettingsWindow(QWidget):
             return f
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(28, 24, 28, 22)
+        lay.setContentsMargins(28, 20, 28, 18)
         lay.setSpacing(0)
         lay.addWidget(title)
-        lay.addSpacing(20)
+        lay.addSpacing(14)
         lay.addWidget(label("Microphone"))
         lay.addSpacing(8)
         lay.addWidget(self.mic)
@@ -241,15 +332,35 @@ class SettingsWindow(QWidget):
         lay.addWidget(self.meter)
         lay.addSpacing(6)
         lay.addWidget(mic_hint)
-        lay.addSpacing(22)
+        lay.addSpacing(16)
         lay.addWidget(label("Speaker"))
         lay.addSpacing(8)
         lay.addLayout(speaker_row)
-        lay.addSpacing(22)
+        lay.addSpacing(16)
+        lay.addWidget(label("Voice speed"))
+        lay.addSpacing(8)
+        speed_row = QHBoxLayout()
+        speed_row.setSpacing(12)
+        speed_row.addWidget(self.speed, 1)
+        speed_row.addWidget(self.speed_label)
+        lay.addLayout(speed_row)
+        lay.addSpacing(12)
+        lay.addWidget(self.speak)
+        lay.addSpacing(16)
         lay.addWidget(label("Home town"))
         lay.addSpacing(8)
         lay.addWidget(self.home)
-        lay.addSpacing(22)
+        lay.addSpacing(16)
+        lay.addWidget(label("Spotify"))
+        lay.addSpacing(8)
+        spotify_row = QHBoxLayout()
+        spotify_row.setSpacing(10)
+        spotify_row.addWidget(self.spotify_id, 1)
+        spotify_row.addWidget(self.spotify_btn)
+        lay.addLayout(spotify_row)
+        lay.addSpacing(6)
+        lay.addWidget(self.spotify_hint)
+        lay.addSpacing(16)
         lay.addWidget(rule())
         lay.addSpacing(16)
         lay.addWidget(self.startup)
@@ -276,6 +387,12 @@ class SettingsWindow(QWidget):
     def hideEvent(self, event) -> None:  # noqa: N802
         self._timer.stop()
         super().hideEvent(event)
+
+    @staticmethod
+    def _speed_text(speed: float) -> str:
+        if abs(speed - 1.0) < 0.025:
+            return "Normal"
+        return f"{speed:.2f}".rstrip("0").rstrip(".") + "\u00d7"
 
     def _say(self, text: str, error: bool = False) -> None:
         self.status.setText(text)

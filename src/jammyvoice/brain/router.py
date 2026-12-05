@@ -21,11 +21,14 @@ class Route:
     reasoning: bool = False
 
 
-def route(text: str, cfg: BrainConfig, aliases: set[str]) -> Route:
+def route(text: str, cfg: BrainConfig, aliases: set[str], routines: dict[str, str] | None = None) -> Route:
+    """routines: spoken phrase (normalised) -> routine name."""
     t = normalise(text)
     w = t.split()
     if not w or (len(w) == 1 and w[0] in NOISE):
         return Route(None, reason="empty")
+    if routines and t in routines:
+        return Route(0, FastIntent("routine", {"name": routines[t]}), "routine")
     intent = match(text, aliases)
     if intent is not None:
         return Route(0, intent, "kill" if isinstance(intent, KillIntent) else "fast path")

@@ -101,6 +101,23 @@ def program_denied(argv: list[str]) -> bool:
     return False
 
 
+# Typing or pasting into these runs commands: the same as run_command with a shell,
+# which is never allowed. Checked when the keys are sent, not when the yes was given.
+TERMINALS = frozenset({
+    "windowsterminal", "openconsole", "conhost", "cmd", "powershell", "pwsh", "powershell_ise", "wsl",
+    "wslhost", "bash", "mintty", "alacritty", "wezterm-gui", "wezterm", "hyper", "tabby", "putty", "kitty",
+    "ubuntu", "debian", "kali", "git-bash", "msys2", "cygwin", "mobaxterm", "termius", "taskmgr", "mmc",
+    "warp", "fluent-terminal", "cmder", "conemu", "conemu64",
+})
+
+
+def typing_target_denied(exe: str) -> bool:
+    """True if keys sent to this program could run a command: terminals, shells,
+    Explorer (its address bar and the Run box run programs), Task Manager's Run."""
+    b = _base(exe)
+    return bool(b) and (b in TERMINALS or b in DENIED_PROGRAMS)
+
+
 _ASK = "Say yes to proceed, or cancel."
 
 
@@ -117,6 +134,8 @@ def describe(tool: str, args: BaseModel, a: str) -> str:
         return f"Close {d['alias']}, {a}? Unsaved work may be lost."
     if tool == "type_text":
         return f"Type {len(d['text'])} characters into the active window, {a}?"
+    if tool == "paste":
+        return f"Paste your clipboard into the active window, {a}?"
     if tool == "run_command":
         return f"Run the command: {' '.join(d['argv'])}, {a}?"
     if tool == "open_url":

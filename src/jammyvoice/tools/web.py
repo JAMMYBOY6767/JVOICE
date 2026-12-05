@@ -299,3 +299,56 @@ def spoken_url(text: str) -> str:
     if not re.match(r"https?://", t, re.I):
         t = "https://" + t
     return t
+
+
+# ---------- Wikipedia and the dictionary ----------
+def wiki_search_url(query: str) -> str:
+    return "https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode(
+        {"action": "opensearch", "search": query, "limit": 1, "namespace": 0, "format": "json"})
+
+
+def parse_wiki_search(body: bytes) -> str | None:
+    try:
+        data = json.loads(body)
+        return data[1][0] if data[1] else None
+    except (ValueError, IndexError, TypeError):
+        return None
+
+
+def wiki_summary_url(title: str) -> str:
+    return "https://en.wikipedia.org/api/rest_v1/page/summary/" + urllib.parse.quote(title.replace(" ", "_"), safe="")
+
+
+def parse_wiki_summary(body: bytes) -> tuple[str, str] | None:
+    """(title, the first paragraph). None for a missing page."""
+    try:
+        d = json.loads(body)
+    except ValueError:
+        return None
+    text = (d.get("extract") or "").strip()
+    if not text:
+        return None
+    return d.get("title", ""), text
+
+
+def define_url(word: str) -> str:
+    return "https://api.dictionaryapi.dev/api/v2/entries/en/" + urllib.parse.quote(word.strip().lower(), safe="")
+
+
+def parse_definition(body: bytes, limit: int = 3) -> list[tuple[str, str]]:
+    """[(part of speech, definition)]."""
+    try:
+        entries = json.loads(body)
+    except ValueError:
+        return []
+    out: list[tuple[str, str]] = []
+    if not isinstance(entries, list):
+        return out
+    for e in entries:
+        for m in e.get("meanings", []):
+            for d in m.get("definitions", [])[:1]:
+                if d.get("definition"):
+                    out.append((m.get("partOfSpeech", ""), d["definition"]))
+            if len(out) >= limit:
+                return out
+    return out

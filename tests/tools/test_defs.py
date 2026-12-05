@@ -70,6 +70,26 @@ class FakePlatform:
         self.calls.append(("run", argv))
         return (0, "Windows IP Configuration") if argv[0] == "ipconfig" else (1, "nope")
 
+    front = {"hwnd": 101, "title": "Untitled - Notepad", "exe": "notepad.exe"}
+    url = "https://www.bbc.co.uk/news"
+
+    def foreground(self):
+        return dict(self.front)
+
+    def paste(self):
+        self.calls.append(("paste",))
+
+    def capture_screen(self):
+        self.calls.append(("capture",))
+        return b"JPEG-BYTES"
+
+    def browser_url(self):
+        return self.url
+
+    def window_action(self, target, action):
+        self.calls.append(("window", target, action))
+        return "Untitled - Notepad"
+
 
 async def direct(fn, *a):
     return fn(*a)

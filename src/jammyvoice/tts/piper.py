@@ -17,6 +17,12 @@ class PiperTTS:
         self.rate: int = self._voice.config.sample_rate
         self._lock = threading.Lock()  # one ONNX session; serialize calls
 
+    def set_speed(self, speed: float) -> None:
+        from piper_tts import SynthesisConfig
+
+        with self._lock:
+            self._cfg = SynthesisConfig(length_scale=1.0 / speed)
+
     def synthesize(self, text: str) -> np.ndarray:
         text = text.strip()
         if not text:

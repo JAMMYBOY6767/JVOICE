@@ -304,6 +304,40 @@ def _main_overlay() -> int:
             return f"In use now, but not saved: {e}"
         return None
 
+    def set_speed(speed: float) -> None:
+        if core.asst is not None:
+            core.call(core.asst.set_speed, speed)  # applies and saves
+
+    def set_speak(on: bool) -> None:
+        if core.asst is not None:
+            core.call(core.asst.set_speak, on)
+
+    def connect_spotify(client_id: str, done) -> None:
+        """Save the client ID, then sign in through the browser (on a thread: it waits for you)."""
+        a = core.asst
+        if a is None or a.spotify is None:
+            done("I'm still starting up")
+            return
+        try:
+            set_values(ROOT / "config.yaml", "spotify", {"client_id": client_id})
+        except Exception:  # noqa: BLE001
+            log.exception("saving the Spotify client ID failed")
+        a.spotify.client_id = client_id
+
+        def go() -> None:
+            from jammyvoice.tools.spotify import SpotifyError
+
+            try:
+                a.spotify.login(lambda url: os.startfile(url))  # noqa: S606 -- Spotify's own sign-in page
+                done(None)
+            except SpotifyError as e:
+                done(e.message)
+            except Exception:  # noqa: BLE001
+                log.exception("spotify sign-in failed")
+                done("something went wrong, see the log")
+
+        threading.Thread(target=go, name="jv-spotify-login", daemon=True).start()
+
     def set_home(town: str | None) -> str | None:
         if core.asst is not None:
             core.call(core.asst.set_home, town)
@@ -349,6 +383,13 @@ def _main_overlay() -> int:
             on_edit_config=edit_config,
             home=a.web_home if a is not None else cfg.web.home,
             on_home=set_home,
+            speed=a.speed if a is not None else cfg.tts.speed,
+            on_speed=set_speed,
+            speak=a.speak if a is not None else cfg.tts.speak,
+            on_speak=set_speak,
+            spotify_id=(a.spotify.client_id if a is not None and a.spotify else cfg.spotify.client_id),
+            spotify_connected=bool(a is not None and a.spotify and a.spotify.connected),
+            on_spotify=connect_spotify,
         )
         settings_win.show()
         settings_win.raise_()

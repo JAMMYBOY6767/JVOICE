@@ -23,7 +23,9 @@ from jammyvoice.tools.paths import PathDenied, expand_roots, find_files, is_runn
 from jammyvoice.tools.power import COUNTDOWN_S, PowerControl
 from jammyvoice.tools.registry import Registry, Tool, ToolResult
 from jammyvoice.tools.scheduler import Scheduler, say_span
+from jammyvoice.safety.gate import typing_target_denied
 from jammyvoice.tools import web
+from jammyvoice.tools.more import Ctx, register_more
 
 log = logging.getLogger(__name__)
 APPS_STALE_S = 300  # re-read the Start menu at most this often (and on a miss)
@@ -117,7 +119,7 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
                  scheduler: Scheduler | None = None, power: PowerControl | None = None,
                  on_power: Callable[[str], None] | None = None, app_index: AppIndex | None = None,
                  fetch: Callable[[str], tuple[str, str, bytes]] | None = None,
-                 get_home: Callable[[], str | None] | None = None) -> None:
+                 get_home: Callable[[], str | None] | None = None, vision=None, spotify=None) -> None:
     a = cfg.brain.address
     run = run or PlatformThread()
     apps = {k.lower(): v for k, v in cfg.apps.items()}
@@ -242,7 +244,9 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
         return await asyncio.get_running_loop().run_in_executor(None, fetch_, url)
 
     async def read_webpage(x: A.ReadWebpage) -> ToolResult:
-        url = web.spoken_url(x.url)
+        return await read_page(web.spoken_url(x.url))
+
+    async def read_page(url: str) -> ToolResult:
         try:
             final, ctype, body = await get(url)
         except web.WebError as e:
@@ -370,8 +374,13 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
         return ToolResult(True, {"length": len(x.text)}, f"Copied to your clipboard, {a}.")
 
     async def type_text(x: A.TypeText) -> ToolResult:
-        await run(platform.type_text, x.text)
-        return ToolResult(True, {"length": len(x.text)}, f"Typed, {a}.")
+        fg = await run(platform.foreground)
+        if typing_target_denied(fg.get("exe", "")):  # keys into a terminal = running commands
+            return ToolResult(False, {"refused": fg.get("exe")},
+                              f"I won't type into {fg.get('exe', 'that')}, {a}. In there it could run commands.")
+        text = x.text.rstrip("\r\n")  # a final Enter would send a chat message or run a command
+        await run(platform.type_text, text)
+        return ToolResult(True, {"length": len(text)}, f"Typed, {a}.")
 
     async def run_command(x: A.RunCommand) -> ToolResult:
         try:
@@ -482,3 +491,6 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
         Tool("escalate", "Hand a hard question (long explanation, plan, writing) to the senior model.", A.Escalate, escalate),
     ]:
         reg.register(tool)
+
+    register_more(reg, Ctx(a=a, run=run, platform=platform, roots=roots, default_dir=default_dir, get=get,
+                           find_app=find_app, read_page=read_page), vision=vision, spotify=spotify)

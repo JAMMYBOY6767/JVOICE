@@ -1,0 +1,83 @@
+import json
+
+import pytest
+
+from jammyvoice.tools.spotify import Spotify, SpotifyError, search_uri
+
+
+class FakeHttp:
+    def __init__(self, routes):
+        self.routes, self.calls = routes, []
+
+    def __call__(self, method, url, *, data=None, body=None, token=None, timeout=10):
+        self.calls.append((method, url.split("?")[0], data, body, token, url))
+        for (m, prefix), resp in self.routes.items():
+            if m == method and url.startswith(prefix):
+                return resp(url, data, body) if callable(resp) else resp
+        raise AssertionError(f"unexpected {method} {url}")
+
+
+TOKEN = ("POST", "https://accounts.spotify.com/api/token")
+SEARCH = ("GET", "https://api.spotify.com/v1/search")
+DEVICES = ("GET", "https://api.spotify.com/v1/me/player/devices")
+PLAY = ("PUT", "https://api.spotify.com/v1/me/player/play")
+TRACK = {"tracks": {"items": [{"uri": "spotify:track:1", "name": "Blinding Lights", "artists": [{"name": "The Weeknd"}]}]}}
+DEVS = {"devices": [{"id": "phone", "type": "Smartphone", "is_active": False},
+                    {"id": "pc", "type": "Computer", "is_active": False}]}
+
+
+def make(tmp_path, routes, tok=None):
+    p = tmp_path / "spotify.json"
+    p.write_text(json.dumps(tok if tok is not None else {"refresh_token": "r1", "access_token": "a1",
+                                                           "expires_at": 10_000}))
+    http = FakeHttp(routes)
+    return Spotify("cid", p, http=http, now=lambda: 1000.0), http, p
+
+
+def test_plays_a_track_on_the_computer(tmp_path):
+    s, http, _ = make(tmp_path, {SEARCH: (200, TRACK), DEVICES: (200, DEVS), PLAY: (204, {})})
+    assert s.play("blinding lights") == "Blinding Lights by The Weeknd"
+    put = [c for c in http.calls if c[0] == "PUT"][0]
+    assert put[3] == {"uris": ["spotify:track:1"]} and put[4] == "a1"
+    assert put[5].endswith("device_id=pc")  # the computer, not the phone
+
+
+def test_playlists_play_as_a_context(tmp_path):
+    pl = {"playlists": {"items": [None, {"uri": "spotify:playlist:9", "name": "Chill", "owner": {"display_name": "me"}}]}}
+    s, http, _ = make(tmp_path, {SEARCH: (200, pl), DEVICES: (200, DEVS), PLAY: (204, {})})
+    assert s.play("chill", "playlist") == "Chill by me"
+    assert [c for c in http.calls if c[0] == "PUT"][0][3] == {"context_uri": "spotify:playlist:9"}
+
+
+def test_no_premium_is_said_plainly(tmp_path):
+    s, _, _ = make(tmp_path, {SEARCH: (200, TRACK), DEVICES: (200, DEVS), PLAY: (403, {"error": {"status": 403}})})
+    with pytest.raises(SpotifyError, match="Premium"):
+        s.play("blinding lights")
+
+
+def test_expired_token_is_refreshed_and_kept(tmp_path):
+    s, http, p = make(tmp_path, {TOKEN: (200, {"access_token": "a2", "expires_in": 3600}), SEARCH: (200, TRACK),
+                                 DEVICES: (200, DEVS), PLAY: (204, {})},
+                      tok={"refresh_token": "r1", "access_token": "old", "expires_at": 900})
+    s.play("x")
+    saved = json.loads(p.read_text())
+    assert saved["access_token"] == "a2" and saved["refresh_token"] == "r1"
+    assert http.calls[0][2]["grant_type"] == "refresh_token" and http.calls[0][2]["client_id"] == "cid"
+
+
+def test_revoked_sign_in_disconnects(tmp_path):
+    s, _, p = make(tmp_path, {TOKEN: (400, {"error": "invalid_grant"})}, tok={"refresh_token": "r1"})
+    with pytest.raises(SpotifyError, match="Connect it again"):
+        s.play("x")
+    assert not p.exists() and not s.connected
+
+
+def test_not_connected(tmp_path):
+    s = Spotify(None, tmp_path / "none.json")
+    assert not s.connected
+    with pytest.raises(SpotifyError):
+        s.play("x")
+
+
+def test_search_uri():
+    assert search_uri("AC/DC back in black") == "spotify:search:AC/DC%20back%20in%20black"

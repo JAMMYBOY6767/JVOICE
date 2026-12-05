@@ -83,7 +83,8 @@ Window {
     }
     Timer {
         id: idleCollapse
-        interval: 6000
+        // long answers stay up long enough to read (about 4 words a second), up to 40 s
+        interval: Math.min(40000, 6000 + bridge.reply.split(" ").length * 250)
         onTriggered: if (!hover.hovered && win.st === "idle" && !bridge.notice && !typeBox.visible) win.expanded = false
     }
 
@@ -251,7 +252,7 @@ Window {
                 font.pixelSize: 15
                 lineHeight: 1.25
                 wrapMode: Text.Wrap
-                maximumLineCount: 7
+                maximumLineCount: 16
                 elide: Text.ElideRight
             }
             Text {

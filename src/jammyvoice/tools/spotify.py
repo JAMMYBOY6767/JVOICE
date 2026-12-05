@@ -1,0 +1,238 @@
+"""Spotify: play a song, album, artist or playlist by name.
+
+With a Spotify developer app (client ID in Settings) and a Premium account, it searches
+and starts playback on your computer through the Web API. Sign-in is PKCE: no secret is
+stored, only the refresh token, in data/spotify.json (never logged).
+Without that, it opens the Spotify app's search for what you asked.
+"""
+
+import base64
+import hashlib
+import json
+import os
+import secrets
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Callable
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+AUTH_URL = "https://accounts.spotify.com/authorize"
+TOKEN_URL = "https://accounts.spotify.com/api/token"
+API = "https://api.spotify.com/v1"
+SCOPES = "user-modify-playback-state user-read-playback-state"
+REDIRECT_PORT = 8767
+REDIRECT_URI = f"http://127.0.0.1:{REDIRECT_PORT}/callback"  # Spotify refuses "localhost"
+KINDS = ("track", "album", "artist", "playlist")
+
+
+class SpotifyError(Exception):
+    def __init__(self, message: str):
+        super().__init__(message)
+        self.message = message
+
+
+def search_uri(query: str) -> str:
+    """No account connected: open the desktop app's search."""
+    return "spotify:search:" + urllib.parse.quote(query)
+
+
+def _pkce() -> tuple[str, str]:
+    verifier = base64.urlsafe_b64encode(secrets.token_bytes(48)).rstrip(b"=").decode()
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    return verifier, challenge
+
+
+def _http(method: str, url: str, *, data: dict | None = None, body: dict | None = None,
+          token: str | None = None, timeout: float = 10) -> tuple[int, dict]:
+    headers = {"Accept": "application/json"}
+    raw = None
+    if data is not None:
+        raw = urllib.parse.urlencode(data).encode()
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    elif body is not None:
+        raw = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    elif method == "PUT":
+        raw = b""
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    req = urllib.request.Request(url, data=raw, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 -- fixed Spotify hosts
+            text = r.read().decode("utf-8", "replace")
+            return r.status, (json.loads(text) if text.strip() else {})
+    except urllib.error.HTTPError as e:
+        text = e.read().decode("utf-8", "replace")
+        try:
+            return e.code, json.loads(text) if text.strip() else {}
+        except ValueError:
+            return e.code, {}
+    except (urllib.error.URLError, TimeoutError, OSError):
+        raise SpotifyError("I couldn't reach Spotify") from None
+
+
+class Spotify:
+    def __init__(self, client_id: str | None, token_path: Path, http: Callable = _http,
+                 now: Callable[[], float] = time.time):
+        self.client_id = (client_id or "").strip() or None
+        self._path, self._http, self._now = token_path, http, now
+        self._lock = threading.Lock()
+
+    # ---------- tokens ----------
+    def _load(self) -> dict:
+        try:
+            return json.loads(self._path.read_text("utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def _save(self, tok: dict) -> None:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self._path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(tok), "utf-8")
+        os.replace(tmp, self._path)
+
+    @property
+    def connected(self) -> bool:
+        return bool(self.client_id and self._load().get("refresh_token"))
+
+    def disconnect(self) -> None:
+        try:
+            self._path.unlink()
+        except FileNotFoundError:
+            pass
+
+    def _token(self) -> str:
+        with self._lock:
+            tok = self._load()
+            if not tok.get("refresh_token") or not self.client_id:
+                raise SpotifyError("Spotify isn't connected. Connect it in Settings")
+            if tok.get("access_token") and tok.get("expires_at", 0) > self._now() + 60:
+                return tok["access_token"]
+            status, d = self._http("POST", TOKEN_URL, data={"grant_type": "refresh_token",
+                                                            "refresh_token": tok["refresh_token"],
+                                                            "client_id": self.client_id})
+            if status != 200 or "access_token" not in d:
+                if d.get("error") == "invalid_grant":
+                    self.disconnect()
+                    raise SpotifyError("Spotify signed me out. Connect it again in Settings")
+                raise SpotifyError("Spotify wouldn't let me in")
+            tok.update(access_token=d["access_token"], expires_at=self._now() + int(d.get("expires_in", 3600)))
+            if d.get("refresh_token"):
+                tok["refresh_token"] = d["refresh_token"]
+            self._save(tok)
+            return tok["access_token"]
+
+    # ---------- sign in (blocking; run it in a thread) ----------
+    def login(self, open_browser: Callable[[str], None], timeout: float = 180) -> None:
+        if not self.client_id:
+            raise SpotifyError("add your Spotify client ID first")
+        verifier, challenge = _pkce()
+        state = secrets.token_urlsafe(16)
+        got: dict = {}
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                if urllib.parse.urlsplit(self.path).path != "/callback":
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                if q.get("state", [""])[0] != state:
+                    got["error"] = "state mismatch"
+                else:
+                    got["code"] = q.get("code", [""])[0]
+                    got["error"] = q.get("error", [""])[0]
+                ok = bool(got.get("code")) and not got.get("error")
+                page = ("<h2>JammyVoice is connected to Spotify.</h2><p>You can close this tab.</p>" if ok
+                        else "<h2>Spotify wasn't connected.</h2><p>You can close this tab and try again.</p>")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(page.encode())
+
+            def log_message(self, *a):  # never print the code to a console
+                pass
+
+        try:
+            server = HTTPServer(("127.0.0.1", REDIRECT_PORT), Handler)  # loopback only
+        except OSError:
+            raise SpotifyError(f"port {REDIRECT_PORT} is busy, so I can't finish signing in") from None
+        server.timeout = 1
+        url = AUTH_URL + "?" + urllib.parse.urlencode({
+            "client_id": self.client_id, "response_type": "code", "redirect_uri": REDIRECT_URI, "state": state,
+            "scope": SCOPES, "code_challenge_method": "S256", "code_challenge": challenge})
+        try:
+            open_browser(url)
+            end = self._now() + timeout
+            while "code" not in got and "error" not in got and self._now() < end:
+                server.handle_request()
+        finally:
+            server.server_close()
+        if not got.get("code") or got.get("error"):
+            raise SpotifyError("sign-in was cancelled or timed out" if not got.get("error")
+                               else f"Spotify said {got['error']}")
+        status, d = self._http("POST", TOKEN_URL, data={
+            "grant_type": "authorization_code", "code": got["code"], "redirect_uri": REDIRECT_URI,
+            "client_id": self.client_id, "code_verifier": verifier})
+        if status != 200 or "refresh_token" not in d:
+            raise SpotifyError("Spotify didn't accept the sign-in")
+        self._save({"refresh_token": d["refresh_token"], "access_token": d.get("access_token", ""),
+                    "expires_at": self._now() + int(d.get("expires_in", 3600))})
+
+    # ---------- playing ----------
+    def find(self, query: str, kind: str) -> tuple[str, str]:
+        """(uri, 'Name by Artist')."""
+        status, d = self._http("GET", f"{API}/search?" + urllib.parse.urlencode(
+            {"q": query, "type": kind, "limit": 1}), token=self._token())
+        if status == 401:
+            raise SpotifyError("Spotify signed me out. Connect it again in Settings")
+        if status != 200:
+            raise SpotifyError("Spotify's search didn't work")
+        items = (d.get(kind + "s") or {}).get("items") or []
+        items = [i for i in items if i]
+        if not items:
+            raise SpotifyError(f"Spotify has nothing called {query}")
+        it = items[0]
+        by = ", ".join(a.get("name", "") for a in it.get("artists", [])[:2])
+        owner = (it.get("owner") or {}).get("display_name", "")
+        label = it.get("name", query) + (f" by {by}" if by else f" by {owner}" if owner and kind == "playlist" else "")
+        return it["uri"], label
+
+    def _device(self, token: str) -> str | None:
+        status, d = self._http("GET", f"{API}/me/player/devices", token=token)
+        devs = [x for x in (d.get("devices") or []) if x.get("id") and not x.get("is_restricted")]
+        if not devs:
+            return None
+        for x in devs:
+            if x.get("is_active"):
+                return x["id"]
+        comp = [x for x in devs if (x.get("type") or "").lower() == "computer"]
+        return (comp or devs)[0]["id"]
+
+    def play(self, query: str, kind: str = "track", wake: Callable[[], None] | None = None) -> str:
+        """Start playing. Returns what is playing. Raises SpotifyError with something sayable."""
+        uri, label = self.find(query, kind)
+        token = self._token()
+        device = self._device(token)
+        if device is None and wake is not None:
+            wake()  # open the Spotify app, so there is something to play on
+            for _ in range(8):
+                time.sleep(1)
+                device = self._device(token)
+                if device:
+                    break
+        if device is None:
+            raise SpotifyError("Spotify isn't open on any device")
+        body = {"uris": [uri]} if kind == "track" else {"context_uri": uri}
+        status, d = self._http("PUT", f"{API}/me/player/play?device_id={device}", body=body, token=token)
+        if status in (200, 202, 204):
+            return label
+        if status == 403:
+            raise SpotifyError("Spotify won't take orders from apps without Premium")
+        if status == 404:
+            raise SpotifyError("Spotify couldn't find a device to play on")
+        raise SpotifyError(f"Spotify said no ({status})")

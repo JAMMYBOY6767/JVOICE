@@ -84,6 +84,51 @@ class Weather(_A):
     day: Literal["today", "tomorrow"] = "today"
 
 
+def _s(lo: int, hi: int):
+    return Annotated[str, StringConstraints(strip_whitespace=True, min_length=lo, max_length=hi)]
+
+
+class ReadFile(_A):
+    name: _s(1, 260) = Field(description="A file name as the user said it ('my resume', 'notes.txt') or a path")
+
+
+class AppendToFile(_A):
+    name: _s(1, 200) = Field(description="Which text file, as the user said it ('shopping list')")
+    text: _s(1, 2000)
+
+
+class TakeNote(_A):
+    text: _s(1, 2000)
+
+
+class Lookup(_A):
+    query: _s(1, 120)
+
+
+class Define(_A):
+    word: _s(1, 60)
+
+
+class LookAtScreen(_A):
+    question: _s(0, 300) = Field("What's on my screen?", description="What the user wants to know about the screen")
+
+
+class WindowAction(_A):
+    action: Literal["left", "right", "top", "bottom", "maximize", "minimize", "restore", "next_screen",
+                    "minimize_all"]
+    app: _s(1, 80) | None = Field(None, description="An app by name; empty = the window the user is using")
+
+
+class SpotifyPlay(_A):
+    query: _s(1, 120)
+    kind: Literal["track", "album", "artist", "playlist"] = "track"
+
+
+class VoiceSpeed(_A):
+    change: Literal["faster", "slower", "normal"] | None = None
+    speed: float | None = Field(None, ge=0.5, le=2.0, description="An exact speed, 1.0 = normal")
+
+
 class FindFiles(_A):
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
     limit: int = Field(5, ge=1, le=20)
@@ -154,6 +199,17 @@ ARG_MODELS: dict[str, type[BaseModel]] = {
     "web_search": WebSearch,
     "read_webpage": ReadWebpage,
     "news": News,
+    "paste": NoArgs,
+    "read_file": ReadFile,
+    "append_to_file": AppendToFile,
+    "take_note": TakeNote,
+    "current_page": NoArgs,
+    "lookup": Lookup,
+    "define": Define,
+    "look_at_screen": LookAtScreen,
+    "window": WindowAction,
+    "spotify_play": SpotifyPlay,
+    "voice_speed": VoiceSpeed,
     "weather": Weather,
     "find_files": FindFiles,
     "open_file": OpenPath,

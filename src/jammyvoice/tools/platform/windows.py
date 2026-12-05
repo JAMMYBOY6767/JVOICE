@@ -267,6 +267,40 @@ class WindowsPlatform:
         """Unicode keystrokes into whatever window has focus (SendInput)."""
         _send_unicode(text)
 
+    # ---------- what's in front, the screen, windows ----------
+    def foreground(self) -> dict:
+        from jammyvoice.tools.platform import windows_ui
+
+        return windows_ui.foreground()
+
+    def paste(self) -> None:
+        from jammyvoice.tools.platform import windows_ui
+
+        windows_ui.paste()
+
+    def capture_screen(self) -> bytes:
+        from jammyvoice.tools.platform import windows_ui
+
+        return windows_ui.capture_screen()
+
+    def browser_url(self) -> str | None:
+        from jammyvoice.tools.platform import windows_ui
+
+        return windows_ui.browser_url()
+
+    def window_action(self, target: str | None, action: str) -> str:
+        """Move the window you're using (or the named app's). Returns its title."""
+        import win32gui
+
+        from jammyvoice.tools.platform import windows_ui
+
+        if action == "minimize_all":
+            windows_ui.minimize_all()
+            return ""
+        hwnd = (self._windows_of(target) or [0])[0] if target else windows_ui.foreground()["hwnd"]
+        windows_ui.window_action(hwnd, action)
+        return win32gui.GetWindowText(hwnd)
+
     def run(self, argv: list[str], timeout: float = 15) -> tuple[int, str]:
         """An argv list, never a shell. Output is the console's OEM code page."""
         p = subprocess.run(  # noqa: S603 -- argv checked by the safety gate
@@ -295,7 +329,7 @@ class _INPUT(ctypes.Structure):
     _fields_ = [("type", ctypes.c_ulong), ("u", _INPUTUNION)]
 
 
-_INPUT_KEYBOARD, _KEYEVENTF_UNICODE, _VK_RETURN = 1, 0x0004, 0x0D
+_INPUT_KEYBOARD, _KEYEVENTF_UNICODE, _VK_RETURN, _VK_LSHIFT = 1, 0x0004, 0x0D, 0xA0
 
 
 def _key(vk: int = 0, scan: int = 0, flags: int = 0) -> _INPUT:
@@ -306,7 +340,9 @@ def _send_unicode(text: str) -> None:
     events: list[_INPUT] = []
     for ch in text.replace("\r\n", "\n"):
         if ch == "\n":
-            events += [_key(vk=_VK_RETURN), _key(vk=_VK_RETURN, flags=_KEYUP)]
+            # Shift+Enter: a new line, without sending a chat message
+            events += [_key(vk=_VK_LSHIFT), _key(vk=_VK_RETURN), _key(vk=_VK_RETURN, flags=_KEYUP),
+                       _key(vk=_VK_LSHIFT, flags=_KEYUP)]
             continue
         data = ch.encode("utf-16-le")
         for i in range(0, len(data), 2):  # surrogate pairs: two units

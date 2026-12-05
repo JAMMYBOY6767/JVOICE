@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from jammyvoice.safety.policy import HARD_BLOCKED, SafetyClass
 
@@ -40,6 +40,7 @@ class TtsConfig(_S):
     engine: str = "piper"
     voice: str = "en_GB-alan-medium"
     speed: float = Field(1.0, gt=0.25, le=3.0)
+    speak: bool = True  # False = answers on screen only (confirms and alarms are still spoken)
 
 
 class ModelConfig(_S):
@@ -69,6 +70,7 @@ class BrainConfig(_S):
     memory_tokens: int = 6000
     ack_phrases: list[str] = ["Sir?", "Yes, sir?"]
     followup_seconds: float = 4.0
+    vision_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"  # for "what's on my screen"
 
 
 class HotkeyConfig(_S):
@@ -129,6 +131,33 @@ class ApiConfig(_S):
         return v
 
 
+class SpotifyConfig(_S):
+    client_id: str | None = None  # from developer.spotify.com; not a secret (PKCE)
+
+
+class RoutineStep(_S):
+    tool: str | None = None
+    args: dict = {}
+    say: str | None = None  # "{a}" = how it addresses you
+
+    @model_validator(mode="after")
+    def _one(self) -> "RoutineStep":
+        if (self.tool is None) == (self.say is None):
+            raise ValueError("each step is either a tool (with args) or a say line")
+        if self.tool is not None:
+            from jammyvoice.tools.args import ARG_MODELS
+
+            if self.tool not in ARG_MODELS:
+                raise ValueError(f"there is no tool called {self.tool}")
+            ARG_MODELS[self.tool].model_validate(self.args)
+        return self
+
+
+class Routine(_S):
+    phrases: list[str] = Field(min_length=1)
+    steps: list[RoutineStep] = Field(min_length=1)
+
+
 class AppConfig(_S):
     audio: AudioConfig = AudioConfig()
     wake: WakeConfig = WakeConfig()
@@ -144,3 +173,5 @@ class AppConfig(_S):
     safety: SafetyConfig = SafetyConfig()
     ui: UiConfig = UiConfig()
     api: ApiConfig = ApiConfig()
+    spotify: SpotifyConfig = SpotifyConfig()
+    routines: dict[str, Routine] = {}

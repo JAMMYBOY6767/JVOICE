@@ -27,10 +27,11 @@ from jammyvoice.audio.gate import MicGate
 from jammyvoice.audio.playback import Player
 from jammyvoice.brain.agent import Agent, ModelSlot, log_action
 from jammyvoice.brain.client import LLMClient
-from jammyvoice.brain.fastpath import FastIntent, KillIntent, classify_confirm
+from jammyvoice.brain.fastpath import FastIntent, KillIntent, classify_confirm, normalise
 from jammyvoice.brain.memory import SessionMemory
 from jammyvoice.brain.router import Route, route
 from jammyvoice.config.loader import Secrets
+from jammyvoice.config.edit import set_values
 from jammyvoice.config.schema import AppConfig
 from jammyvoice.core.events import Event, EventBus
 from jammyvoice.core.latency import FIRST_AUDIO, FIRST_TOKEN, ROUTED, SPEECH_END, STT_DONE, TurnTimer
@@ -48,7 +49,8 @@ from jammyvoice.tools.apps import AppIndex
 from jammyvoice.tools.defs import PlatformThread, register_all
 from jammyvoice.tools.power import COUNTDOWN_S, PowerControl
 from jammyvoice.tools.scheduler import Scheduler
-from jammyvoice.tools.registry import Registry, ToolArgError
+from jammyvoice.tools import args as A
+from jammyvoice.tools.registry import Registry, Tool, ToolArgError, ToolResult
 from jammyvoice.tts.piper import PiperTTS
 from jammyvoice.tts.split import clean_for_speech
 from jammyvoice.vad.silero import SileroVAD
@@ -97,6 +99,8 @@ class Assistant:
         power=None,
         scheduler=None,
         web_fetch=None,
+        vision=None,
+        spotify=None,
     ):
         self.cfg, self.secrets, self.bus, self.root = cfg, secrets, bus, root
         self.stt = stt or make_guarded_stt(cfg.stt)
@@ -128,9 +132,24 @@ class Assistant:
         self.app_index = AppIndex()  # Start menu apps, read while the models load
         self.registry = Registry()
         self.web_home = cfg.web.home  # the weather's town; the settings window can change it
+        self.speak = cfg.tts.speak  # False: answers on screen only
+        self.speed = cfg.tts.speed
+        if vision is None and root is not None:
+            from jammyvoice.brain.vision import Vision
+
+            vision = Vision(secrets, cfg.brain.vision_model)
+        self.vision = vision
+        if spotify is None and root is not None:
+            from jammyvoice.tools.spotify import Spotify
+
+            spotify = Spotify(cfg.spotify.client_id, root / "data" / "spotify.json")
+        self.spotify = spotify
         register_all(self.registry, platform, cfg, self._platform_thread, scheduler=scheduler,
                      power=self.power, on_power=self._on_power, app_index=self.app_index,
-                     fetch=web_fetch, get_home=lambda: self.web_home)
+                     fetch=web_fetch, get_home=lambda: self.web_home, vision=vision, spotify=spotify)
+        self.registry.register(Tool("voice_speed", "Make your own voice faster, slower or normal (or an exact "
+                                    "speed, 1.0 = normal).", A.VoiceSpeed, self._voice_speed_tool))
+        self._routines = {normalise(p): name for name, r in cfg.routines.items() for p in r.phrases}
         self.policy = Policy.from_config(cfg.safety)
         self.allowlist = CommandAllowlist(cfg.commands.allowlist)
         self.aliases = _AppNames({k.lower() for k in cfg.apps}, self.app_index)
@@ -213,6 +232,8 @@ class Assistant:
         self._audio_pool.shutdown(wait=False, cancel_futures=True)
         self._platform_thread.shutdown()
         await self.client.aclose()
+        if self.vision is not None:
+            await self.vision.aclose()
 
     # ---------- the state machine ----------
     def dispatch(self, trigger: T, source: str = "") -> None:
@@ -474,7 +495,7 @@ class Assistant:
         timer.mark(STT_DONE)
         text = strip_wake(raw)
         self.emit("transcript", tid, text=text)
-        r = route(text, self.cfg.brain, self.aliases)
+        r = route(text, self.cfg.brain, self.aliases, self._routines)
         timer.mark(ROUTED)
         quiet = origin != "voice"  # follow-up etc: noise and echo end the window silently
         if isinstance(r.intent, KillIntent):
@@ -494,7 +515,7 @@ class Assistant:
         timer = TurnTimer(tid)
         timer.mark(SPEECH_END)
         timer.mark(STT_DONE)
-        r = route(text, self.cfg.brain, self.aliases)
+        r = route(text, self.cfg.brain, self.aliases, self._routines)
         timer.mark(ROUTED)
         spoke = await self._respond(tid, timer, text, origin, r)
         return "done" if spoke else "drop"
@@ -585,6 +606,49 @@ class Assistant:
         """Loop thread. The mic reopens at once; the speaker from the next reply."""
         self.mic.switch(input_device)
         self.player.switch(output_device)
+
+    # ---------- voice ----------
+    def set_speed(self, speed: float, save: bool = True) -> float:
+        """Loop thread. 0.5 (slow) .. 2.0 (fast). Takes effect from the next sentence."""
+        speed = round(max(0.5, min(2.0, speed)), 2)
+        self.speed = speed
+        if self.tts is not None and hasattr(self.tts, "set_speed"):
+            self.tts.set_speed(speed)
+            asyncio.ensure_future(self._rerender_acks())
+        if save:
+            self._save("tts", {"speed": speed})
+        return speed
+
+    async def _rerender_acks(self) -> None:
+        tts = self.tts
+        self._ack = await self._loop.run_in_executor(None, lambda: [tts.synthesize(p) for p in self.cfg.brain.ack_phrases])
+
+    def set_speak(self, on: bool, save: bool = True) -> None:
+        """Loop thread. False: answers on screen only."""
+        self.speak = bool(on)
+        if save:
+            self._save("tts", {"speak": self.speak})
+
+    def _save(self, section: str, values: dict) -> None:
+        if self.root is None:
+            return
+        try:
+            set_values(self.root / "config.yaml", section, values)
+        except Exception:  # noqa: BLE001 -- the change still applies until restart
+            log.warning("couldn't save the setting", exc_info=True)
+
+    async def _voice_speed_tool(self, x: A.VoiceSpeed) -> ToolResult:
+        a = self.cfg.brain.address
+        if x.speed is not None:
+            new = x.speed
+        elif x.change == "normal":
+            new = 1.0
+        elif x.change in ("faster", "slower"):
+            new = self.speed + (0.15 if x.change == "faster" else -0.15)
+        else:
+            return ToolResult(True, {"speed": self.speed}, f"I'm speaking at {self.speed:g} times normal, {a}.")
+        new = self.set_speed(new)
+        return ToolResult(True, {"speed": new}, f"Like this, {a}?" if new != 1.0 else f"Back to normal, {a}.")
 
     def set_home(self, town: str | None) -> None:
         """Loop thread. The town 'what's the weather' means."""
@@ -782,7 +846,14 @@ class Assistant:
                 elif r.tier == 0:
                     model = "tier0"
                     timer.mark(FIRST_TOKEN)  # no model: the "first token" is the routing decision
-                    put(await self._run_fast(tid, text, r.intent, origin))
+                    if r.intent.tool == "routine":
+                        for step in self.cfg.routines[r.intent.args["name"]].steps:
+                            if step.say is not None:
+                                put(step.say.replace("{a}", a))
+                            else:  # every step through the gate, like any request
+                                put(await self._run_fast(tid, text, FastIntent(step.tool, dict(step.args)), origin))
+                    else:
+                        put(await self._run_fast(tid, text, r.intent, origin))
                 else:
                     ctx = TurnContext(origin if origin in ("voice", "typed") else "followup")
                     async for s in self.agent.run(text, r, ctx, tid, on_first_text=lambda: timer.mark(FIRST_TOKEN)):
@@ -809,9 +880,9 @@ class Assistant:
         for line in lines:
             q.put_nowait(line)
         q.put_nowait(None)
-        await self._speak_queue(tid, timer, q)
+        await self._speak_queue(tid, timer, q, always=True)  # alarms and notices: spoken even in text mode
 
-    async def _speak_queue(self, tid: str, timer: TurnTimer, sentences: asyncio.Queue) -> None:
+    async def _speak_queue(self, tid: str, timer: TurnTimer, sentences: asyncio.Queue, always: bool = False) -> None:
         """Synthesis runs ahead of playback: sentence 2 is rendered while 1 plays."""
         pcm_q: asyncio.Queue[np.ndarray | None] = asyncio.Queue()
         spoken: list[str] = []
@@ -822,7 +893,9 @@ class Assistant:
                 while (item := await sentences.get()) is not None:
                     s, played = item if isinstance(item, tuple) else (item, None)
                     s = clean_for_speech(s)
-                    if s:
+                    if s and not (self.speak or always or played is not None):
+                        self.emit("say", tid, text=s)  # text mode: on screen only
+                    elif s:
                         spoken.append(s)
                         self._saying = " ".join(spoken)
                         self.emit("say", tid, text=s)

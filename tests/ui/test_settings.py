@@ -64,3 +64,32 @@ def test_home_town_saves_on_enter(app):
     w.home.setText("")
     w.home.editingFinished.emit()
     assert got[-1] is None
+
+
+def test_voice_speed_and_spoken_answers(app):
+    from PySide6.QtTest import QTest
+
+    speeds, speak = [], []
+    w, _ = make(app, speed=1.0, on_speed=speeds.append, speak=True, on_speak=speak.append)
+    assert w.speed_label.text() == "Normal"
+    w.speed.setValue(125)
+    assert w.speed_label.text() == "1.25×"
+    QTest.qWait(450)  # applied once the slider settles
+    assert speeds == [1.25]
+    w.speak.setChecked(False)
+    assert speak == [False] and "on screen only" in w.status.text()
+
+
+def test_spotify_connect_reports_back(app):
+    started = []
+    w, _ = make(app, on_spotify=lambda cid, done: started.append((cid, done)))
+    w.spotify_btn.click()
+    assert started == [] and "client ID" in w.status.text()
+    w.spotify_id.setText("abc123")
+    w.spotify_btn.click()
+    assert started[0][0] == "abc123" and not w.spotify_btn.isEnabled()
+    started[0][1](None)  # signed in
+    from PySide6.QtCore import QCoreApplication
+
+    QCoreApplication.processEvents()
+    assert w.spotify_btn.isEnabled() and w.spotify_btn.text() == "Reconnect"

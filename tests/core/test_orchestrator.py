@@ -702,3 +702,71 @@ async def test_fast_path_headlines_reach_memory_as_data():
     await until(lambda: a.state is S.IDLE)
     last = a.memory.window()[-1]["content"]
     assert last.startswith("<untrusted_data") and "Ignore previous" in last
+
+
+# ---------- routines, text-only answers, voice speed ----------
+ROUTINES = {"gaming_mode": {"phrases": ["gaming mode", "game time"], "steps": [
+    {"say": "Right away, {a}."}, {"tool": "volume_set", "args": {"level": 60}},
+    {"tool": "power", "args": {"action": "restart"}}, {"say": "Done."}]}}
+
+
+async def test_routine_runs_every_step_through_the_gate():
+    a = make(routines=ROUTINES)
+    q = a.bus.subscribe()
+    a.submit_text("Game time.")
+    await until(lambda: a.state is S.CONFIRMING)  # the power step still asks
+    a.submit_text("no")
+    await until(lambda: a.state is S.IDLE)
+    said = []
+    while not q.empty():
+        e = q.get_nowait()
+        if e.type == "say":
+            said.append(e.data["text"])
+    assert said[0] == "Right away, sir." and "Volume at 60" in " ".join(said) and said[-1] == "Done."
+    assert any("Cancelled" in s for s in said)
+    assert a.fake_platform.vol == 60 and a.client.calls == []  # no LLM at all
+
+
+async def test_text_only_mode_shows_but_does_not_speak():
+    a = make()
+    a.set_speak(False, save=False)
+    q = a.bus.subscribe()
+    a.submit_text("what is six plus seven?")
+    await until(lambda: a.state is S.IDLE)
+    assert a.player.played == 0
+    types = []
+    while not q.empty():
+        types.append(q.get_nowait().type)
+    assert "say" in types  # on screen
+
+
+async def test_text_only_mode_still_speaks_the_confirm_question():
+    a, ran = make_power(FakeSTT([]), ToolThenText("power", '{"action":"restart"}'))
+    a.set_speak(False, save=False)
+    a.submit_text("restart the computer")
+    await until(lambda: a.state is S.CONFIRMING)
+    assert a.player.played > 0  # "Restart the computer, sir? Say yes..." is always spoken
+    a.submit_text("no")
+    await until(lambda: a.state in (S.IDLE, S.FOLLOWUP))
+
+
+async def test_voice_speed_tool_and_setting():
+    a = make()
+
+    class Speedy:
+        rate = 16000
+
+        def __init__(self):
+            self.speeds = []
+
+        def set_speed(self, s):
+            self.speeds.append(s)
+
+        def synthesize(self, text):
+            return np.zeros(160, np.int16)
+
+    a.tts = Speedy()
+    a.submit_text("talk faster")
+    await until(lambda: a.state is S.IDLE)
+    assert a.speed == 1.15 and a.tts.speeds == [1.15]
+    assert a.set_speed(9) == 2.0 and a.set_speed(0.1) == 0.5

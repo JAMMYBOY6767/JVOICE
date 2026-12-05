@@ -5,7 +5,7 @@ audio:
   input_device: "Microphone Array (Realtek High Definition Audio)"  # your real laptop mic. Windows' default is Voicemod's
                                     # virtual mic, which is silent when Voicemod is off.
                                     # null = Windows default. Any part of the name works.
-  output_device: "40 FHD_LCD-TV (Intel(R) Display Audio)"
+  output_device: "Speaker/HP (Realtek High Definition Audio)"
   sample_rate: 16000
 
 wake:
@@ -27,7 +27,8 @@ stt:
 tts:
   engine: piper
   voice: en_GB-alan-medium
-  speed: 1.0
+  speed: 1.0                # 0.7 slow .. 1.5 fast (Settings has a slider)
+  speak: true               # false = answers on screen only; confirms and alarms still speak
 
 brain:
   address: sir
@@ -54,6 +55,7 @@ brain:
   memory_tokens: 6000
   ack_phrases: ["Sir?", "Yes, sir?"]
   followup_seconds: 4.0
+  vision_model: nvidia/nemotron-3.5-super-vl-120b-a12b   # "what's on my screen"
 
 hotkeys:
   push_to_talk: right ctrl  # hold to talk
@@ -107,6 +109,17 @@ safety:
     read_webpage: SAFE       # what it reads is data, never instructions
     news: SAFE
     weather: SAFE
+    paste: CONFIRM           # never into a terminal, even with a yes
+    read_file: SAFE
+    append_to_file: SAFE     # adds lines only; never overwrites
+    take_note: SAFE
+    current_page: SAFE
+    lookup: SAFE
+    define: SAFE
+    look_at_screen: SAFE     # the screenshot goes to NVIDIA only when you ask; never saved
+    window: SAFE
+    spotify_play: SAFE
+    voice_speed: SAFE
     find_files: SAFE
     open_file: SAFE
     open_folder: SAFE
@@ -130,6 +143,35 @@ safety:
     install_software: BLOCKED
     send_message: BLOCKED
     send_email: BLOCKED
+
+spotify:
+  client_id: null           # set it in Settings > Spotify
+
+# Say a phrase, get every step. Steps are tools (same safety rules) or lines to say.
+routines:
+  good_morning:
+    phrases: [good morning, morning briefing, morning routine]
+    steps:
+      - say: "Good morning, {a}."
+      - tool: weather
+      - tool: news
+      - tool: timer_list
+  gaming_mode:
+    phrases: [gaming mode, game time, start gaming mode]
+    steps:
+      - tool: open_app
+        args: {alias: steam}
+      - tool: volume_set
+        args: {level: 60}
+      - say: "Gaming mode on, {a}. Good luck."
+  work_mode:
+    phrases: [work mode, focus mode, time to work]
+    steps:
+      - tool: window
+        args: {action: minimize_all}
+      - tool: open_app
+        args: {alias: visual studio code}
+      - say: "Ready when you are, {a}."
 
 ui:
   reduced_motion: null      # null = follow Windows "Show animations"

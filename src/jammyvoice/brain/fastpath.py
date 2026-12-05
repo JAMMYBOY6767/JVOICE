@@ -5,6 +5,7 @@ Every pattern must match the *whole* normalised utterance. Anything extra
 """
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -96,6 +97,84 @@ _NEWS = re.compile(r"(?:(?:what's|whats|what is|tell me|read me|give me|read|wha
                    r"|what's in the news|whats in the news|what's happening in the world")
 
 
+_THIS = r"(?:this|it|this window|the window|that|that window)"
+_APP = r"(?P<app>[a-z0-9' ]{2,40}?)"
+_SIDE = r"(?:the )?(?P<side>left|right|top|bottom)(?: side| half)?(?: of the screen)?"
+_MORE: list[tuple[re.Pattern, str, Callable[[dict], dict]]] = [
+    # paste (asks first)
+    (re.compile(r"paste(?: it| that| (?:what's|what is) on (?:my |the )?clipboard| (?:my |the )?clipboard)?(?: here| in here)?"),
+     "paste", lambda g: {}),
+    # windows
+    (re.compile(rf"(?:minimi[sz]e (?:everything|all(?: windows)?|all the windows)|show (?:me )?(?:the )?desktop|clear (?:my |the )?screen)"),
+     "window", lambda g: {"action": "minimize_all"}),
+    (re.compile(rf"(?:put|move|snap|send) (?:{_THIS}|{_APP}) (?:to |on |onto )?{_SIDE}"),
+     "window", lambda g: {"action": g["side"], "app": g.get("app")}),
+    (re.compile(rf"(?:move|put|send|throw) (?:{_THIS}|{_APP}) (?:to |on |onto )?(?:the )?(?:other|next|second) (?:screen|monitor|display)"),
+     "window", lambda g: {"action": "next_screen", "app": g.get("app")}),
+    (re.compile(rf"(?P<verb>maximi[sz]e|minimi[sz]e|restore)(?: (?:{_THIS}|{_APP}))?"),
+     "window", lambda g: {"action": {"maximi": "maximize", "minimi": "minimize"}.get(g["verb"][:6], "restore"),
+                          "app": g.get("app")}),
+    # the screen
+    (re.compile(r"(?:what's|whats|what is) on (?:my |the )?screen|look at (?:my |the )?screen|what am i looking at|"
+                r"(?:can you )?see (?:my |the )?screen|read (?:my |the )?screen|describe (?:my |the )?screen"),
+     "look_at_screen", lambda g: {"question": "What's on my screen?"}),
+    (re.compile(r"(?:what does|what's|whats|what is) this (?P<q>error|message|warning|popup|chart|graph)(?: mean| say| about)?"),
+     "look_at_screen", lambda g: {"question": f"What does this {g['q']} on my screen mean?"}),
+    # the page in the browser
+    (re.compile(r"(?:read|summari[sz]e|what's on|whats on|what is on|what's|whats) (?:this|the|my) (?:web ?page|page|site|website|article|tab)"
+                r"(?: for me)?"),
+     "current_page", lambda g: {}),
+    # notes
+    (re.compile(r"(?:take|make|write) (?:a )?note(?: that)?[ :,]+(?P<t>.{2,})|note (?:that|down)[ :,]+(?P<t2>.{2,})"),
+     "take_note", lambda g: {"text": g.get("t") or g.get("t2")}),
+    (re.compile(r"add (?P<t>.{1,80}?) to (?:my |the )?(?P<f>[a-z0-9' ]{2,40}?)(?P<suf> list| file)?"),
+     "append_to_file", lambda g: {"text": g["t"], "name": g["f"] + (" list" if g.get("suf") == " list" else "")}),
+    # dictionary / Wikipedia
+    (re.compile(r"(?:define|what does (?P<w2>[a-z'-]{2,30}) mean|meaning of|definition of|what's the meaning of)(?: the word)? ?(?P<w>[a-z'-]{2,30})?"),
+     "define", lambda g: {"word": g.get("w") or g.get("w2") or ""}),
+    (re.compile(r"(?:look up|search) (?P<q>.{2,80}?) on wikipedia|wikipedia (?P<q2>.{2,80})|(?:who is|who was) (?P<q3>[a-z0-9' .-]{2,60})"),
+     "lookup", lambda g: {"query": g.get("q") or g.get("q2") or g.get("q3")}),
+    # Spotify
+    (re.compile(r"play (?:the )?(?P<kind>song|track|album|playlist|artist) (?P<q>.{2,80}?)(?: on spotify)?"),
+     "spotify_play", lambda g: {"query": g["q"], "kind": "track" if g["kind"] == "song" else g["kind"]}),
+    (re.compile(r"play (?:my )?(?P<q>.{2,60}?) playlist(?: on spotify)?"),
+     "spotify_play", lambda g: {"query": g["q"], "kind": "playlist"}),
+    (re.compile(r"play (?:some )?(?:music by |songs by |stuff by )(?P<q>.{2,60}?)(?: on spotify)?"),
+     "spotify_play", lambda g: {"query": g["q"], "kind": "artist"}),
+    (re.compile(r"play (?P<q>.{2,80}?)(?: on spotify| by (?P<by>.{2,40}))?"),
+     "spotify_play", lambda g: {"query": g["q"] + (" " + g["by"] if g.get("by") else ""), "kind": "track"}),
+    # voice speed
+    (re.compile(r"(?:talk|speak|go) (?P<c>faster|slower|quicker|slower please|normally|at normal speed)"),
+     "voice_speed", lambda g: {"change": {"quicker": "faster"}.get(g["c"], "normal" if "normal" in g["c"]
+                                                                     else g["c"].split()[0])}),
+    (re.compile(r"(?:speed up|slow down) (?:your|the) (?:voice|speech|talking)|(?:speed|slow) (?:up|down) (?:a bit|please)"),
+     "voice_speed", lambda g: {"change": "faster" if "up" in g[0] else "slower"}),
+]
+_NOT_SPOTIFY = {"it", "that", "this", "something", "a song", "some music", "music", "again", "the next one", "on",
+                "spotify", "something good", "anything", "a game", "a video"}
+
+
+def _more(t: str) -> FastIntent | None:
+    for rx, tool, build in _MORE:
+        mo = rx.fullmatch(t)
+        if not mo:
+            continue
+        g = {k: v for k, v in mo.groupdict().items() if v}
+        g[0] = mo.group(0)
+        args = build(g)
+        if tool == "spotify_play" and (args["query"].strip() in _NOT_SPOTIFY
+                                       or args["query"].split()[0] in ("it", "that", "this", "again")):
+            return None
+        if tool == "window" and args.get("app") in ("everything", "all"):
+            args = {"action": "minimize_all"}
+        if tool == "define" and not args["word"]:
+            continue
+        if tool == "window" and not args.get("app"):
+            args.pop("app", None)
+        return FastIntent(tool, args)
+    return None
+
+
 def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
     t = normalise(text)
     if not t:
@@ -125,6 +204,8 @@ def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
                 return None
             return FastIntent("timer_set", {"seconds": n * _UNIT[mo.group("u")]})
     mo = _SEARCH.fullmatch(t)
+    if mo and mo.group("q").endswith(" on wikipedia"):
+        return FastIntent("lookup", {"query": mo.group("q")[: -len(" on wikipedia")]})
     if mo and len(mo.group("q").split()) <= 12:
         return FastIntent("web_search", {"query": mo.group("q")})
     for rx in _WEATHER:
@@ -136,7 +217,7 @@ def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
     mo = _NEWS.fullmatch(t)
     if mo:
         return FastIntent("news", {"topic": mo.group("q")})
-    return None
+    return _more(t)
 
 
 _YES = {"yes", "yeah", "yep", "yup", "sure", "ok", "okay", "confirm", "confirmed", "proceed", "affirmative",

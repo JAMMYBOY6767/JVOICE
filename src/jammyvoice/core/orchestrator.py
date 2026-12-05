@@ -41,6 +41,7 @@ from jammyvoice.core.events import Event, EventBus
 from jammyvoice.core.latency import FIRST_AUDIO, FIRST_TOKEN, ROUTED, SPEECH_END, STT_DONE, TurnTimer
 from jammyvoice.core.greeting import welcome
 from jammyvoice.core.tutor import Tutor
+from jammyvoice.arcade.games import is_game_control
 from jammyvoice.core.lexicon import Refused as LexRefused
 from jammyvoice.core.lexicon import closest_span, is_music
 from jammyvoice.core.lexicon import parse as parse_teaching
@@ -347,6 +348,8 @@ class Assistant:
         new, effects = transition(old, trigger)
         if trigger is T.KILL and getattr(self, "tutor", None) is not None:
             self.tutor.stop(source or "kill")  # "stand down" ends the tutorial too
+        if trigger is T.KILL and getattr(self, "arcade", None) is not None and self.arcade.active:
+            self.arcade.stop()  # and the game
         if trigger in (T.KILL, T.WAKE) or source:
             log.info("trigger", extra={"trigger": trigger.value, "source": source, "from": old.value,
                                        "to": new.value, "effects": [e.value for e in effects]})
@@ -868,6 +871,8 @@ class Assistant:
             return text, Route(0, FastIntent("tutorial_next", {}), "tutorial")
         if is_kill(text):
             return text, route(text, self.cfg.brain, self.aliases, self._routines)
+        if self.arcade.active and is_game_control(text):  # "skip", "hint", "stop the game": the game's, not Spotify's
+            return text, Route(0, FastIntent("game_answer", {"text": text[:200]}), "game")
         made_before, self._lex_made = self._lex_made, []
         taught = parse_teaching(strip_wake(text))
         if taught is not None:
@@ -890,6 +895,8 @@ class Assistant:
         r = route(text, self.cfg.brain, self.aliases, self._routines)
         if self.arcade.active and r.tier in (1, 2):  # a game is on: what you say is your answer
             return text, Route(0, FastIntent("game_answer", {"text": text[:200]}), "game")
+        if r.intent is not None and getattr(r.intent, "tool", "") == "game_again" and self.arcade.last is None:
+            return text, Route(1, reason="no game to replay")  # "play that again" about a song
         if hints and r.tier in (1, 2):  # not sure enough to change your words: let the model weigh it
             text += " [" + "; ".join(f'"{h.entry.heard}" may mean "{h.entry.meant}"' for h in hints) + "]"
         return text, r

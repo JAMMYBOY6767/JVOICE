@@ -86,6 +86,33 @@ def parse_json(text: str) -> dict | list | None:
     return None
 
 
+_FIELD = re.compile(r'"(\w+)"?\s*:?\s*"((?:[^"\\]|\\.)*)"')
+_LIST = re.compile(r'"(\w+)"\s*:?\s*\[([^\]]*)\]')
+
+
+def parse_items(text: str, key: str) -> list[dict]:
+    """The list of objects under `key`, forgiving of the model's slips: a dropped '":' between
+    a name and its value, a missing comma, an answer cut short. Each object is read on its own,
+    so one bad one costs only itself."""
+    got = parse_json(text)
+    if isinstance(got, dict) and isinstance(got.get(key), list):
+        return [x for x in got[key] if isinstance(x, dict)]
+    if isinstance(got, list):
+        return [x for x in got if isinstance(x, dict)]
+    out = []
+    body = text.split("[", 1)[1] if "[" in text else text
+    for chunk in re.findall(r"\{[^{}]*\}?", body):
+        try:
+            obj = json.loads(chunk)
+        except ValueError:
+            obj = {k: json.loads(f'"{v}"') if "\\" in v else v for k, v in _FIELD.findall(chunk)}
+            for k, inner in _LIST.findall(chunk):
+                obj[k] = re.findall(r'"((?:[^"\\]|\\.)*)"', inner)
+        if isinstance(obj, dict) and obj:
+            out.append(obj)
+    return out
+
+
 def _clean(s, n=80) -> str:
     return " ".join(str(s or "").split())[:n]
 
@@ -116,9 +143,8 @@ PICK_SYSTEM = (
 
 async def pick_tracks(ask: Ask, taste: Taste, brief: str, n: int, extra: str = "") -> list[Pick]:
     system = PICK_SYSTEM.replace("{n}", str(n)).replace("{brief}", brief + (". " + extra if extra else ""))
-    raw = await ask(system, "Listener profile:\n" + taste.brief(), 700)
-    got = parse_json(raw)
-    items = got.get("tracks", []) if isinstance(got, dict) else got if isinstance(got, list) else []
+    raw = await ask(system, "Listener profile:\n" + taste.brief(), 160 + 110 * n)
+    items = parse_items(raw, "tracks")
     recent = {r.lower() for r in taste.p.recent}
     banned = {d.lower() for d in taste.p.dislikes}
     out, artists = [], set()

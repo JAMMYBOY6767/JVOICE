@@ -269,9 +269,12 @@ _WHEN = re.compile(
     _LEAD + r"(?:remember (?:that )?)?(?:when(?:ever)?|if) i say\s+[\"']?(.{1,40}?)[\"']?,?\s+"
     r"(?:(?:in an? |when talking about |for |about )?(music|songs?|spotify)(?: context)?,?\s+)?"
     r"i (?:mean|want|am talking about|'m talking about)\s+[\"']?(.{1,40}?)[\"']?[.!?]*$", re.I)
-_CALL = re.compile(_LEAD + r"(?:remember (?:that )?)?i (?:call|refer to)\s+(.{1,40}?)\s+(?:as\s+)?[\"']?([^\s\"']{1,20})[\"']?[.!?]*$",
+_CALL = re.compile(_LEAD + r"remember (?:that )?i (?:call|refer to)\s+(.{1,40}?)\s+(?:as\s+)?[\"']?([^\s\"']{1,20})[\"']?[.!?]*$",
                    re.I)
 _MEANS = re.compile(_LEAD + r"remember (?:that )?[\"']?(.{1,40}?)[\"']? means\s+[\"']?(.{1,40}?)[\"']?[.!?]*$", re.I)
+
+
+_NOT_A_NAME = {"i", "i'm", "im", "you", "it", "it's", "that", "this", "we", "they", "he", "she", "no", "yes"}
 
 
 @dataclass(frozen=True)
@@ -286,7 +289,10 @@ def parse(text: str) -> Teaching | None:
     t = " ".join(text.split())
     m = _WHEN.match(t)
     if m:
-        return Teaching("teach", m.group(3), m.group(1), "music" if m.group(2) else "general")
+        heard = m.group(1)
+        if heard.split()[0].lower() in _NOT_A_NAME or len(heard.split()) > 3:
+            return None  # "when I say I'm fine I mean I'm not" is a feeling, not a word I mishear
+        return Teaching("teach", m.group(3), heard, "music" if m.group(2) else "general")
     m = _CALL.match(t)
     if m:  # "I call Spotify Spot": Spot is what you'll say, Spotify what you mean
         return Teaching("teach", m.group(1), m.group(2), "general")

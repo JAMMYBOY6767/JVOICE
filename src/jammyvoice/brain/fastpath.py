@@ -361,6 +361,8 @@ def _fun(t: str) -> FastIntent | None:
             continue
         g = {k: v for k, v in mo.groupdict().items() if v}
         if kind == "dj":
+            if re.search(r"\bmy\b.*\bplaylist\b", t):
+                continue  # "play my chill playlist" is yours, not a DJ set
             p = (g.get("p") or "").strip()
             now = g.get("v") in ("play", "put on") or t.startswith(("play ", "put on "))
             return FastIntent("dj_play", {"mood": p, "start_now": now})

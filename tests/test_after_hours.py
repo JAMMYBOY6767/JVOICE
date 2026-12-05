@@ -115,6 +115,19 @@ def test_taste_edit_and_clear(tmp_path):
     assert t.summary() == ""
 
 
+def test_the_models_json_slips_are_forgiven():
+    from jammyvoice.music.dj import parse_items
+
+    # what the real fast model sent: a dropped '":' after "artist", then cut off mid-item
+    raw = ('{"tracks": [{"title": "Mystery of Love", "artist": "Cigarettes After Sex", "genre": "dream pop", '
+           '"why": "ethereal"}, {"title": "Sunset Lover", "artist "M83", "genre": "synthpop", "why": "bliss"}, '
+           '{"title": "Holocene", "artist": "Bon Iver", "genre": "indie folk", "why": "raw"}, {"title": "Elec')
+    items = parse_items(raw, "tracks")
+    assert [i.get("artist") for i in items[:3]] == ["Cigarettes After Sex", "M83", "Bon Iver"]
+    raw = '{"items": [{"q": "Two plus two?", "a": "4", "accept" ["four"], "hint": "even"}]}'
+    assert parse_items(raw, "items")[0]["accept"] == ["four"]
+
+
 # ---------- the arcade ----------
 QS = {"items": [{"q": "What is the capital of France?", "a": "Paris", "accept": [], "hint": "Eiffel"},
                 {"q": "How many legs has a spider?", "a": "8", "accept": ["eight"], "hint": ""},
@@ -216,7 +229,8 @@ def test_phrases(said, tool, args):
     assert (got.tool, got.args) == (tool, args)
 
 
-@pytest.mark.parametrize("said", ["play Chon", "play focus", "play some music"])
+@pytest.mark.parametrize("said", ["play Chon", "play focus", "play some music", "play my chill playlist",
+                                  "play my workout playlist"])
 def test_plain_play_still_plays_a_song(said):
     got = match(said, set())
     assert got is None or got.tool == "spotify_play"
@@ -233,8 +247,21 @@ async def test_while_a_game_is_on_answers_go_to_it_and_kill_still_works():
     assert r.intent.tool == "game_answer" and r.intent.args == {"text": "Paris"}
     _, r = a._route("volume to thirty")  # a command still works mid-game
     assert r.intent.tool == "volume_set"
+    for said in ["skip", "next", "pass", "hint", "repeat", "stop the game", "what's my score"]:
+        _, r = a._route(said)
+        assert r.intent.tool == "game_answer", said  # not the media keys
     _, r = a._route("stand down")
     assert type(r.intent).__name__ == "KillIntent"
+    a.dispatch(__import__("jammyvoice.core.states", fromlist=["Trigger"]).Trigger.KILL, source="test")
+    assert not a.arcade.active  # the kill switch ends the game too
+
+
+async def test_play_again_without_a_game_is_left_to_the_model():
+    from tests.core.test_orchestrator import make
+
+    a = make()
+    _, r = a._route("play again")
+    assert r.tier == 1
 
 
 def test_after_hours_tools_are_classified():

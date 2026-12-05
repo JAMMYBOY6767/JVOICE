@@ -18,7 +18,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 from jammyvoice.core.lines import Voice
-from jammyvoice.music.dj import Pick, parse_json, pick_tracks
+from jammyvoice.music.dj import Pick, parse_items, parse_json, pick_tracks
 from jammyvoice.music.port import MusicPort
 from jammyvoice.music.taste import Taste
 from jammyvoice.tools.registry import ToolResult
@@ -45,6 +45,13 @@ HINT = re.compile(r"^(?:(?:give me |can i have |i need )?a hint|hint|clue|(?:giv
 REPEAT = re.compile(r"^(?:repeat(?: that| the question)?|say (?:that|it) again|what was the question|again)"
                     r"(?: please)?$")
 SCORE = re.compile(r"^(?:what'?s|what is|how'?s) (?:my|the) score|score$")
+
+
+def is_game_control(text: str) -> bool:
+    """'skip', 'hint', 'repeat', 'what's my score', 'stop the game': meant for the game that's on."""
+    said = " ".join(re.findall(r"[a-z0-9']+", text.lower()))
+    said = re.sub(r"^(?:hey |ok |okay )?jarvis,? ", "", said)
+    return any(rx.match(said) for rx in (STOP, SKIP, HINT, REPEAT, SCORE)) and said not in ("stop", "cancel")
 
 
 def norm(s: str) -> str:
@@ -195,8 +202,7 @@ class Arcade:
                     "riddles": "classic and clever riddles"}[kind]
             system = (QA_SYSTEM.replace("{what}", what).replace("{difficulty}", difficulty)
                       .replace("{n}", str(n)).replace("{seen}", "; ".join(list(self._seen)[-30:]) or "none"))
-            got = parse_json(await self.ask(system, "Write them now.", 900))
-            items = got.get("items", []) if isinstance(got, dict) else []
+            items = parse_items(await self.ask(system, "Write them now.", 200 + 160 * n), "items")
             out = []
             for it in items:
                 if isinstance(it, dict) and it.get("q") and it.get("a"):
@@ -205,16 +211,16 @@ class Arcade:
                     self._seen.append(str(it["q"])[:120])
             return out[:n] or None
         if kind == "would_you_rather":
-            got = parse_json(await self.ask(WYR_SYSTEM.replace("{n}", str(n)), "Write them now.", 500))
-            items = got.get("items", []) if isinstance(got, dict) else []
+            items = parse_items(await self.ask(WYR_SYSTEM.replace("{n}", str(n)), "Write them now.", 100 + 80 * n),
+                                "items")
             out = [Round(f"Would you rather {str(it['a']).rstrip('.?')}, or {str(it['b']).rstrip('.?')}?",
                          extra={"a": str(it["a"])[:80], "b": str(it["b"])[:80]})
                    for it in items if isinstance(it, dict) and it.get("a") and it.get("b")]
             return out[:n] or None
         if kind == "twenty_questions":
-            got = parse_json(await self.ask(TWENTY_PICK.replace("{difficulty}", difficulty)
-                                            .replace("{seen}", "; ".join(list(self._seen)[-20:]) or "none"),
-                                            "Pick now.", 120))
+            raw = await self.ask(TWENTY_PICK.replace("{difficulty}", difficulty)
+                                 .replace("{seen}", "; ".join(list(self._seen)[-20:]) or "none"), "Pick now.", 120)
+            got = parse_json(raw) or next(iter(parse_items(raw, "thing")), None)
             if not isinstance(got, dict) or not got.get("thing"):
                 return None
             thing = str(got["thing"])[:60]

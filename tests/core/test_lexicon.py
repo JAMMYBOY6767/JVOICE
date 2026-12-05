@@ -26,7 +26,9 @@ def test_parse(text, kind, heard, meant, cat):
 
 
 @pytest.mark.parametrize("text", ["I meant to call mum", "remember to buy milk", "play Sean Paul",
-                                  "I said hello to her", "what do I mean to you"])
+                                  "I said hello to her", "what do I mean to you", "I call my mum every day",
+                                  "I call it a day", "I refer to the manual",
+                                  "when I say I'm fine I mean I'm not"])
 def test_ordinary_speech_is_not_a_lesson(text):
     assert parse(text) is None
 

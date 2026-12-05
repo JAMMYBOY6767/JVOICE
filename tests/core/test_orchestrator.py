@@ -16,6 +16,7 @@ from jammyvoice.config.schema import AppConfig
 from jammyvoice.core.events import EventBus
 from jammyvoice.core.orchestrator import Assistant
 from jammyvoice.core.states import AssistantState as S
+from tests.tools.test_defs import FakePlatform
 
 FRAME = np.zeros(512, np.int16)
 
@@ -97,11 +98,17 @@ class Null:
 
 
 def make(stt=None, client=None, player=None, **cfg):
+    if "safety" not in cfg:  # the real policy, as shipped
+        from pathlib import Path
+
+        from jammyvoice.config.loader import load_config
+
+        cfg["safety"] = load_config(Path(__file__).parents[2] / "config.yaml").safety.model_dump()
     secrets = Secrets(nvidia_api_key=SecretStr("k"), nvidia_model="m", api_token=SecretStr("t"))
     a = Assistant(
         AppConfig(**cfg), secrets, EventBus(), root=None,
         stt=stt or FakeSTT(), tts=FakeTTS(), player=player or FakePlayer(),
-        mic=Null(), wake=Null(), vad=Null(), client=client or FakeClient(),
+        mic=Null(), wake=Null(), vad=Null(), client=client or FakeClient(), platform=FakePlatform(),
     )
     a._loop = asyncio.get_running_loop()
     a._ack = [np.zeros(160, np.int16)]
@@ -290,7 +297,7 @@ async def test_stale_turn_finishing_late_sends_no_trigger():
 async def test_one_breath_wake_with_comma_pause_keeps_the_question():
     """Measured on the fixture: wake fires inside '...jarvis', then a 0.4 s comma pause,
     then the question. The '...vis' tail must not start (and end) the recording."""
-    a = make(stt=FakeSTT(["what time is it"]))
+    a = make(stt=FakeSTT(["tell me a joke"]))
     a.on_frame(FRAME, 0.99, 1.0)  # wake fires while "jarvis" is still voiced
     for _ in range(3):
         a.on_frame(FRAME, 0.0, 1.0)  # rest of "...vis"
@@ -299,7 +306,7 @@ async def test_one_breath_wake_with_comma_pause_keeps_the_question():
     assert a.state is S.LISTENING and not a._ep.started
     await speak(a)  # "what time is it"
     await until(lambda: a.state is S.FOLLOWUP)
-    assert a.client.calls == ["what time is it"]
+    assert a.client.calls == ["tell me a joke"]
 
 
 async def test_ack_only_after_a_real_pause():
@@ -353,3 +360,27 @@ async def test_jonas_shut_down_while_speaking_kills():
     await until(lambda: a.state is S.SPEAKING)
     await speak(a, voiced=10, silent=10)
     await until(lambda: a.state is S.IDLE)
+
+
+async def test_tier0_command_runs_tool_without_llm():
+    a = make(stt=FakeSTT(["Hey Jarvis, volume to thirty"]))
+    said = []
+    q = a.bus.subscribe()
+    wake(a)
+    await speak(a)
+    await until(lambda: a.state is S.FOLLOWUP)
+    while not q.empty():
+        ev = q.get_nowait()
+        if ev.type == "say":
+            said.append(ev.data["text"])
+    assert a.client.calls == []  # no model call at all
+    assert said == ["Volume at 30, sir."]
+    assert a.registry and a.memory.window()[-1]["content"] == "Volume at 30, sir."
+
+
+async def test_open_unknown_app_goes_to_the_model():
+    a = make(stt=FakeSTT(["open spotify"]))
+    wake(a)
+    await speak(a)
+    await until(lambda: a.state is S.FOLLOWUP)
+    assert a.client.calls == ["open spotify"]  # not an alias: tier 1 decides

@@ -64,3 +64,10 @@ for r in turns_run:
 print(f"  turns by origin/status: {dict(by_status)}")
 print(f"  kill listener heard {len(heard)} segments while speaking, false kills: "
       f"{sum(1 for r in heard if r.get('kill')) - len(kills)}")
+
+by_tier = defaultdict(list)
+for r in turns_run:
+    if r.get("status") == "ok" and "total" in r.get("latency_ms", {}):
+        by_tier[r.get("tier")].append(r["latency_ms"]["total"])
+for tier, xs in sorted(by_tier.items(), key=lambda kv: str(kv[0])):
+    print(f"  tier {tier}: {len(xs)} turns, total p50 {statistics.median(xs):.0f} ms, max {max(xs)} ms")

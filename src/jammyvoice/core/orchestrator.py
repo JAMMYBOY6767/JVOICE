@@ -25,20 +25,26 @@ from jammyvoice.audio.capture import MicStream
 from jammyvoice.audio.endpointer import Endpointer
 from jammyvoice.audio.gate import MicGate
 from jammyvoice.audio.playback import Player
-from jammyvoice.brain.client import BrainError, LLMClient, TextDelta
+from jammyvoice.brain.agent import Agent, ModelSlot, log_action
+from jammyvoice.brain.client import LLMClient
+from jammyvoice.brain.fastpath import FastIntent, KillIntent
 from jammyvoice.brain.memory import SessionMemory
-from jammyvoice.brain.prompts import request_options, system_prompt
-from jammyvoice.brain.spoken import SpokenReply
+from jammyvoice.brain.router import Route, route
 from jammyvoice.config.loader import Secrets
 from jammyvoice.config.schema import AppConfig
 from jammyvoice.core.events import Event, EventBus
 from jammyvoice.core.latency import FIRST_AUDIO, FIRST_TOKEN, ROUTED, SPEECH_END, STT_DONE, TurnTimer
 from jammyvoice.core.phrases import is_echo, is_kill, strip_wake
+from jammyvoice.safety.gate import Deny, NeedConfirm, TurnContext, check
+from jammyvoice.safety.policy import Policy
 from jammyvoice.core.states import AssistantState as S
 from jammyvoice.core.states import Effect as E
 from jammyvoice.core.states import Trigger as T
 from jammyvoice.core.states import transition
 from jammyvoice.stt.factory import make_guarded_stt
+from jammyvoice.tools.commands import CommandAllowlist
+from jammyvoice.tools.defs import PlatformThread, register_all
+from jammyvoice.tools.registry import Registry, ToolArgError
 from jammyvoice.tts.piper import PiperTTS
 from jammyvoice.tts.split import clean_for_speech
 from jammyvoice.vad.silero import SileroVAD
@@ -46,22 +52,12 @@ from jammyvoice.wake.oww import OwwWake
 
 log = logging.getLogger(__name__)
 
-ERROR_LINES = {
-    "network": "I can't reach my brain, {a}. Check the internet connection.",
-    "timeout": "My brain is taking too long to answer, {a}.",
-    "rate_limit": "I'm being rate-limited, {a}. Give me a moment.",
-    "auth": "My API key was refused, {a}. Please check the key in the dot env file.",
-    "server": "The language service is having trouble, {a}.",
-    "bad_request": "The language service rejected that request, {a}.",
-}
-
 FRAME_MS = 32  # 512 samples at 16 kHz
 ACK_WAIT_S = 0.6  # quiet this long after "hey jarvis" -> say "Sir?"; a comma pause is ~0.4 s
 ACK_TAIL_S = 0.15  # mic stays shut this long after our ack ends
 REPLY_TAIL_S = 0.30  # ...and this long after a reply ends (room echo, output buffer)
 WAKE_TAIL_MAX_FRAMES = 10  # the "...vis" after a wake hit lasts ~0.1 s; past 0.3 s it's you talking
 PREROLL_FRAMES = 6  # ~200 ms kept before the kill listener's speech start
-NOISE_WORDS = {"uh", "um", "hmm", "mm", "you"}
 _LISTENING_STATES = (S.LISTENING, S.FOLLOWUP, S.CONFIRMING, S.COUNTDOWN)
 
 
@@ -80,6 +76,7 @@ class Assistant:
         wake=None,
         vad=None,
         client=None,
+        platform=None,
     ):
         self.cfg, self.secrets, self.bus, self.root = cfg, secrets, bus, root
         self.stt = stt or make_guarded_stt(cfg.stt)
@@ -90,13 +87,22 @@ class Assistant:
         self.vad = vad or SileroVAD(cfg.audio.sample_rate)
         self.client = client or LLMClient(secrets)
         self.memory = SessionMemory(cfg.brain.memory_tokens)
-        fast = cfg.brain.models.fast
-        self.fast_model = fast.id or secrets.nvidia_fast_model or secrets.nvidia_model
-        opts = request_options(fast, reasoning=False)
-        self._extra_body = opts.get("extra_body")
-        self.memory.set_system(
-            {"role": "system", "content": system_prompt(cfg.brain, 1, False, opts.get("system_prefix", ""), has_tools=False)}
-        )
+        models = cfg.brain.models
+        self.fast_model = models.fast.id or secrets.nvidia_fast_model or secrets.nvidia_model
+        slots = {1: ModelSlot(self.fast_model, models.fast), 2: ModelSlot(models.ultra.id or secrets.nvidia_model, models.ultra)}
+        # tools: registry (what exists) + policy (what's allowed) + gate (per call)
+        if platform is None:
+            from jammyvoice.tools.platform.windows import WindowsPlatform
+
+            platform = WindowsPlatform()
+        self._platform_thread = PlatformThread()
+        self.registry = Registry()
+        register_all(self.registry, platform, cfg, self._platform_thread)
+        self.policy = Policy.from_config(cfg.safety)
+        self.allowlist = CommandAllowlist(cfg.commands.allowlist)
+        self.aliases = {k.lower() for k in cfg.apps}
+        self.agent = Agent(self.client, self.registry, self.policy, self.allowlist, self.memory, cfg.brain, slots,
+                           self._confirm, self.bus.publish)
         self._ack: list[np.ndarray] = []
         self._pending_wake = False
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -160,6 +166,7 @@ class Assistant:
         self.dispatch(T.KILL, source="shutdown")
         self.mic.close()
         self._audio_pool.shutdown(wait=False, cancel_futures=True)
+        self._platform_thread.shutdown()
         await self.client.aclose()
 
     # ---------- the state machine ----------
@@ -394,14 +401,16 @@ class Assistant:
         timer.mark(STT_DONE)
         text = strip_wake(raw)
         self.emit("transcript", tid, text=text)
+        r = route(text, self.cfg.brain, self.aliases)
+        timer.mark(ROUTED)
         quiet = origin != "voice"  # follow-up etc: noise and echo end the window silently
-        if is_kill(text):
+        if isinstance(r.intent, KillIntent):
             self._log_turn(tid, origin, text, "", "kill", timer, raw=raw)
             return "kill"
-        if quiet and (self._is_noise(text) or is_echo(text, self._last_reply)):
+        if quiet and (r.tier is None or is_echo(text, self._last_reply)):
             self._log_turn(tid, origin, text, "", "echo" if text else "empty", timer, raw=raw)
             return "drop"
-        await self._respond(tid, timer, text, origin, audio_s=round(audio.size / 16000, 2), raw=raw)
+        await self._respond(tid, timer, text, origin, r, audio_s=round(audio.size / 16000, 2), raw=raw)
         return "done"
 
     async def handle_text(self, text: str, origin: str) -> None:
@@ -409,63 +418,86 @@ class Assistant:
         timer = TurnTimer(tid)
         timer.mark(SPEECH_END)
         timer.mark(STT_DONE)
-        await self._respond(tid, timer, text, origin)
-
-    @staticmethod
-    def _is_noise(text: str) -> bool:
-        w = text.strip(" .,!?").lower().split()
-        return len(w) == 0 or (len(w) == 1 and w[0].strip(".,!?") in NOISE_WORDS)
+        r = route(text, self.cfg.brain, self.aliases)
+        timer.mark(ROUTED)
+        await self._respond(tid, timer, text, origin, r)
 
     def _log_turn(self, tid, origin, text, reply, status, timer, **extra) -> None:
-        log.info("turn", extra={"turn_id": tid, "origin": origin, "transcript": text, "model": self.fast_model,
+        log.info("turn", extra={"turn_id": tid, "origin": origin, "transcript": text,
                                 "reply": reply, "status": status, "latency_ms": timer.durations(),
                                 "stt": getattr(self.stt, "last_engine", ""), **extra})
         self.emit("turn_done", tid, status=status, latency_ms=timer.durations())
 
-    async def _respond(self, tid: str, timer: TurnTimer, text: str, origin: str, **extra) -> None:
+    # ---------- tier 0 ----------
+    async def _run_fast(self, tid: str, text: str, intent: FastIntent, origin: str) -> str:
+        """A grammar hit: validate, gate, run. No LLM. Returns the line to speak."""
         a = self.cfg.brain.address
-        reply = SpokenReply(self.cfg.brain.max_spoken_sentences, a)
-        status = "ok"
         try:
-            if self._is_noise(text):
-                status = "empty"
-                await self._speak_lines(tid, timer, [f"I didn't catch that, {a}."])
-                return
-            timer.mark(ROUTED)
-            self.memory.add({"role": "user", "content": text})
-            sentences: asyncio.Queue[str | None] = asyncio.Queue()
-            speaker = asyncio.ensure_future(self._speak_queue(tid, timer, sentences))
+            args = self.registry.validate(intent.tool, intent.args)
+        except ToolArgError as e:
+            log.warning("fast path tool unavailable", extra={"tool": intent.tool, "error": e.message})
+            return f"I can't do that yet, {a}."
+        decision = check(intent.tool, args, TurnContext(origin), self.policy, self.allowlist, a)
+        if isinstance(decision, Deny):
+            log_action(tid, text, intent.tool, args, "denied", decision.reason, False, origin)
+            return f"I'm not allowed to do that, {a}."
+        if isinstance(decision, NeedConfirm) and not await self._confirm(decision.readback):
+            log_action(tid, text, intent.tool, args, "declined", "", False, origin)
+            return f"Cancelled, {a}."
+        try:
+            res = await self.registry.get(intent.tool).run(args)
+        except Exception as e:
+            log.exception("tool crashed", extra={"tool": intent.tool})
+            log_action(tid, text, intent.tool, args, "failed", type(e).__name__, False, origin)
+            return f"That didn't work, {a}."
+        log_action(tid, text, intent.tool, args, "ok" if res.ok else "failed", res.say, False, origin)
+        # keep the exchange in memory so "a bit louder" after "volume 40" has context
+        self.memory.add({"role": "user", "content": text})
+        self.memory.add({"role": "assistant", "content": res.say or "Done."})
+        return res.say
+
+    async def _confirm(self, readback: str) -> bool:
+        """Phase 5 (Task 18) speaks the readback and listens for yes/no. Until then
+        nothing that needs a confirm can run: refuse, safely."""
+        log.info("confirm needed but not wired yet", extra={"readback": readback})
+        return False
+
+    async def _respond(self, tid: str, timer: TurnTimer, text: str, origin: str, r: Route, **extra) -> None:
+        a = self.cfg.brain.address
+        status, said, model = "ok", [], ""
+        sentences: asyncio.Queue[str | None] = asyncio.Queue()
+        speaker = asyncio.ensure_future(self._speak_queue(tid, timer, sentences))
+
+        def put(s: str) -> None:
+            if s:
+                said.append(s)
+                sentences.put_nowait(s)
+
+        try:
             try:
-                try:
-                    async for d in self.client.stream_chat(
-                        self.fast_model, self.memory.window(), extra_body=self._extra_body
-                    ):
-                        if isinstance(d, TextDelta):
-                            timer.mark(FIRST_TOKEN)
-                            for s in reply.feed(d.text):
-                                sentences.put_nowait(s)
-                    for s in reply.flush():
-                        sentences.put_nowait(s)
-                except BrainError as e:
-                    status = f"error:{e.kind}"
-                    log.warning("brain error", extra={"turn_id": tid, "kind": e.kind})
-                    if not reply.full_text:
-                        sentences.put_nowait(ERROR_LINES[e.kind].format(a=a))
-                finally:
-                    sentences.put_nowait(None)
-                await speaker
+                if r.tier is None:
+                    status = "empty"
+                    put(f"I didn't catch that, {a}.")
+                elif r.tier == 0:
+                    model = "tier0"
+                    timer.mark(FIRST_TOKEN)  # no model: the "first token" is the routing decision
+                    put(await self._run_fast(tid, text, r.intent, origin))
+                else:
+                    ctx = TurnContext("voice" if origin == "voice" else "followup")
+                    async for s in self.agent.run(text, r, ctx, tid, on_first_text=lambda: timer.mark(FIRST_TOKEN)):
+                        put(s)
+                    model = self.agent.last_model
             finally:
-                if not speaker.done():
-                    speaker.cancel()  # cancelled turn: stop the speaker task too
-            if reply.full_text:
-                self.memory.add({"role": "assistant", "content": reply.full_text})
-            if reply.screen_text:
-                self.emit("show", tid, text=reply.screen_text)
+                sentences.put_nowait(None)
+            await speaker
         except asyncio.CancelledError:
             status = "cancelled"
             raise
         finally:
-            self._log_turn(tid, origin, text, reply.full_text, status, timer, **extra)
+            if not speaker.done():
+                speaker.cancel()  # cancelled turn: stop the speaker task too
+            self._log_turn(tid, origin, text, " ".join(said), status, timer, tier=r.tier, route=r.reason,
+                           model=model, **extra)
 
     # ---------- speech ----------
     async def _speak_lines(self, tid: str, timer: TurnTimer, lines: list[str]) -> None:

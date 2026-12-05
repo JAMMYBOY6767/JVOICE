@@ -83,8 +83,10 @@ class Agent:
         self.last_model = ""
 
     # ---------- public ----------
-    async def run(self, text: str, route: Route, ctx: TurnContext, turn_id: str | None = None) -> AsyncIterator[str]:
+    async def run(self, text: str, route: Route, ctx: TurnContext, turn_id: str | None = None,
+                  on_first_text: Callable[[], None] | None = None) -> AsyncIterator[str]:
         a = self.cfg.address
+        self._on_first_text = on_first_text
         self._tid, self._text = turn_id, text
         self._tainted = ctx.tainted
         self._origin = ctx.origin
@@ -200,6 +202,9 @@ class Agent:
         try:
             async for d in self.client.stream_chat(slot.id, messages, tools=tools, extra_body=extra):
                 if isinstance(d, TextDelta):
+                    if self._on_first_text is not None:
+                        self._on_first_text()  # latency: first token from the model
+                        self._on_first_text = None
                     yield "text", d.text
                 elif isinstance(d, ToolCallDelta):
                     deltas.append(d)
@@ -218,6 +223,9 @@ class Agent:
         try:
             async for d in self.client.stream_chat(slot.id, messages, extra_body=extra):
                 if isinstance(d, TextDelta):
+                    if self._on_first_text is not None:
+                        self._on_first_text()
+                        self._on_first_text = None
                     raw += d.text
         except BrainError as e:
             raise _RoundFailed(e) from e
@@ -283,8 +291,14 @@ class Agent:
         return payload, res
 
     def _log_action(self, tool: str, args: BaseModel | None, result: str, detail: str) -> None:
-        log.info("action", extra={
-            "turn_id": self._tid, "transcript": self._text, "tool": tool,
-            "tool_args": safe_args(tool, args) if args is not None else None,
-            "result": result, "detail": detail, "tainted": self._tainted, "origin": self._origin,
-        })
+        log_action(self._tid, self._text, tool, args, result, detail, self._tainted, self._origin)
+
+
+def log_action(tid, transcript, tool: str, args: BaseModel | None, result: str, detail: str,
+               tainted: bool, origin: str) -> None:
+    """Every tool decision, from any path, lands here (spec: timestamp, transcript, tool, args, result)."""
+    log.info("action", extra={
+        "turn_id": tid, "transcript": transcript, "tool": tool,
+        "tool_args": safe_args(tool, args) if args is not None else None,
+        "result": result, "detail": detail, "tainted": tainted, "origin": origin,
+    })

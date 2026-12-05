@@ -71,6 +71,19 @@ class WebSearch(_A):
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
 
+class ReadWebpage(_A):
+    url: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=500)]
+
+
+class News(_A):
+    topic: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)] | None = None
+
+
+class Weather(_A):
+    place: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)] | None = None
+    day: Literal["today", "tomorrow"] = "today"
+
+
 class FindFiles(_A):
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
     limit: int = Field(5, ge=1, le=20)
@@ -139,6 +152,9 @@ ARG_MODELS: dict[str, type[BaseModel]] = {
     "close_app": CloseApp,
     "open_url": OpenUrl,
     "web_search": WebSearch,
+    "read_webpage": ReadWebpage,
+    "news": News,
+    "weather": Weather,
     "find_files": FindFiles,
     "open_file": OpenPath,
     "open_folder": OpenPath,

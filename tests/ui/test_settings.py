@@ -51,3 +51,16 @@ def test_startup_failure_unticks(app):
     w, _ = make(app, on_startup=lambda on: False)
     w.startup.setChecked(True)
     assert not w.startup.isChecked() and "Couldn't" in w.status.text()
+
+
+def test_home_town_saves_on_enter(app):
+    got = []
+    w, _ = make(app, home="Leeds", on_home=lambda t: got.append(t))
+    assert w.home.text() == "Leeds"
+    w.home.setText("  Manchester ")
+    w.home.editingFinished.emit()
+    w.home.editingFinished.emit()  # unchanged: not saved twice
+    assert got == ["Manchester"] and "Manchester" in w.status.text()
+    w.home.setText("")
+    w.home.editingFinished.emit()
+    assert got[-1] is None

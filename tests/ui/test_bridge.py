@@ -85,3 +85,15 @@ def test_confirm_text_and_buttons(bridge):
     assert hits == [True]
     bridge.apply(Event("confirm_done", None, {"ok": True}))
     assert bridge.confirmText == ""
+
+
+def test_text_box_slots(bridge):
+    sent, closed, opened = [], [], []
+    bridge.on_submit = sent.append
+    bridge.on_typing_closed = closed.append
+    bridge.typeRequested.connect(lambda: opened.append(1))
+    bridge.submitText("   ")
+    bridge.submitText("what's the weather")
+    bridge.closeTyping(True)
+    bridge.openTyping()
+    assert sent == ["what's the weather"] and closed == [True] and opened == [1]

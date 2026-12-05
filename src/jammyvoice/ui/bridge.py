@@ -44,11 +44,15 @@ class Bridge(QObject):
     confirmTextChanged = Signal()
     reducedMotionChanged = Signal()
     toggleRequested = Signal()  # hotkey: show/hide the overlay
+    typeRequested = Signal()  # hotkey or the Type button: open the text box
     _incoming = Signal(object)
 
-    def __init__(self, reduced_motion: bool = False, hint: str = "", stop_key: str = "", parent=None):
+    def __init__(self, reduced_motion: bool = False, hint: str = "", stop_key: str = "", type_key: str = "",
+                 parent=None):
         super().__init__(parent)
-        self._hint, self._stopKey = hint, stop_key
+        self._hint, self._stopKey, self._typeKey = hint, stop_key, type_key
+        self.on_submit: Callable[[str], None] = lambda text: None
+        self.on_typing_closed: Callable[[bool], None] = lambda give_back: None
         self._state = "starting"
         self._heard = ""
         self._reply = ""
@@ -77,6 +81,7 @@ class Bridge(QObject):
     reducedMotion = Property(bool, lambda s: s._reducedMotion, notify=reducedMotionChanged)
     hint = Property(str, lambda s: s._hint, constant=True)
     stopKey = Property(str, lambda s: s._stopKey, constant=True)
+    typeKey = Property(str, lambda s: s._typeKey, constant=True)
 
     def _set(self, name: str, value) -> None:
         if getattr(self, "_" + name) != value:
@@ -146,3 +151,17 @@ class Bridge(QObject):
     @Slot(bool)
     def confirm(self, yes: bool) -> None:
         self.on_confirm(yes)
+
+    @Slot()
+    def openTyping(self) -> None:
+        self.typeRequested.emit()
+
+    @Slot(str)
+    def submitText(self, text: str) -> None:
+        if text.strip():
+            self.on_submit(text)
+
+    @Slot(bool)
+    def closeTyping(self, give_back: bool) -> None:
+        """Esc: put the box away and refocus your app. Clicked elsewhere: just put it away."""
+        self.on_typing_closed(give_back)

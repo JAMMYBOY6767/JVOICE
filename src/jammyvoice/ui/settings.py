@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from jammyvoice.ui.icon import BRASS, NIGHT, RULE, dial_icon
@@ -28,6 +28,12 @@ QComboBox {{
     padding: 7px 12px; font-family: "Segoe UI Variable Text", "Segoe UI"; font-size: 10pt;
 }}
 QComboBox:hover, QComboBox:focus {{ border-color: {BRASS}; }}
+QLineEdit {{
+    color: {PAPER}; background: #152036; border: 1px solid {RULE}; border-radius: 8px;
+    padding: 7px 12px; font-family: "Segoe UI Variable Text", "Segoe UI"; font-size: 10pt;
+    selection-background-color: #5a4a2a;
+}}
+QLineEdit:hover, QLineEdit:focus {{ border-color: {BRASS}; }}
 QComboBox::drop-down {{ border: none; width: 26px; }}
 QComboBox::down-arrow {{ image: url({_IMG}/chevron.svg); width: 12px; height: 8px; margin-right: 12px; }}
 QComboBox QAbstractItemView {{
@@ -124,7 +130,8 @@ class SettingsWindow(QWidget):
     def __init__(self, *, inputs: list[str], outputs: list[str], current_input: str | None,
                  current_output: str | None, on_devices: Callable[[str | None, str | None], str | None],
                  on_test_sound: Callable[[], None], level: Callable[[], float],
-                 startup_on: bool | None, on_startup: Callable[[bool], bool], on_edit_config: Callable[[], None]):
+                 startup_on: bool | None, on_startup: Callable[[bool], bool], on_edit_config: Callable[[], None],
+                 home: str | None = None, on_home: Callable[[str | None], str | None] | None = None):
         super().__init__(None, Qt.WindowType.Window)
         self.setObjectName("settings")
         self.setWindowTitle("JammyVoice settings")
@@ -158,6 +165,28 @@ class SettingsWindow(QWidget):
         speaker_row.setSpacing(10)
         speaker_row.addWidget(self.speaker, 1)
         speaker_row.addWidget(test)
+
+        self.home = QLineEdit(home or "")
+        self.home.setPlaceholderText("Your town, for the weather")
+        self.home.setAccessibleName("Home town")
+        self.home.setMinimumHeight(38)
+        self.home.setMaxLength(80)
+        self._home_saved = home or ""
+
+        def home_done() -> None:
+            town = " ".join(self.home.text().split())
+            if town == self._home_saved or on_home is None:
+                return
+            err = on_home(town or None)
+            if err:
+                self._say(err, error=True)
+            else:
+                self._home_saved = town
+                self._say(f"Saved. Weather is for {town} now." if town else "Saved. I'll ask which town.")
+
+        self.home.editingFinished.connect(home_done)
+        if on_home is None:
+            self.home.setEnabled(False)
 
         self.startup = QCheckBox("Start with Windows")
         if startup_on is None:
@@ -216,6 +245,10 @@ class SettingsWindow(QWidget):
         lay.addWidget(label("Speaker"))
         lay.addSpacing(8)
         lay.addLayout(speaker_row)
+        lay.addSpacing(22)
+        lay.addWidget(label("Home town"))
+        lay.addSpacing(8)
+        lay.addWidget(self.home)
         lay.addSpacing(22)
         lay.addWidget(rule())
         lay.addSpacing(16)

@@ -83,6 +83,17 @@ _TIMER = [
     re.compile(r"(?:set |start )?(?:a |an )?(?P<n>[a-z0-9 ]+?) (?P<u>second|minute|min|hour) timer"),
 ]
 _SEARCH = re.compile(r"(?:search (?:the web |the internet |google )?for|google|look up) (?P<q>.+)")
+_DAY = r"(?: (?P<d>today|tomorrow|right now|now|outside))?"
+_WEATHER = [
+    # "what's the weather (like) (tomorrow) (in leeds) (tomorrow)", "weather in paris"
+    re.compile(r"(?:(?:what's|whats|what is|how's|hows|how is) )?(?:the )?weather(?: going to be| gonna be)?(?: like)?"
+               + _DAY.replace("<d>", "<d1>") + r"(?: (?:in|for|at) (?P<p>[a-z' ]{2,40}?))?" + _DAY),
+    re.compile(r"(?:is it|will it|is it going to|is it gonna) (?:rain|snow|be cold|be hot|be sunny)" + _DAY),
+    re.compile(r"how (?:cold|hot|warm) is it" + _DAY),
+]
+_NEWS = re.compile(r"(?:(?:what's|whats|what is|tell me|read me|give me|read|what are) )?(?:the )?(?:latest |top )?"
+                   r"(?:news|headlines)(?: (?:today|headlines))?(?: (?:about|on|for) (?P<q>[a-z0-9' ]{2,60}))?"
+                   r"|what's in the news|whats in the news|what's happening in the world")
 
 
 def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
@@ -116,6 +127,15 @@ def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
     mo = _SEARCH.fullmatch(t)
     if mo and len(mo.group("q").split()) <= 12:
         return FastIntent("web_search", {"query": mo.group("q")})
+    for rx in _WEATHER:
+        mo = rx.fullmatch(t)
+        if mo:
+            g = mo.groupdict()
+            day = "tomorrow" if "tomorrow" in (g.get("d"), g.get("d1")) else "today"
+            return FastIntent("weather", {"place": g.get("p"), "day": day})
+    mo = _NEWS.fullmatch(t)
+    if mo:
+        return FastIntent("news", {"topic": mo.group("q")})
     return None
 
 

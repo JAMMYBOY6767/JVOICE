@@ -84,7 +84,83 @@ Window {
     Timer {
         id: idleCollapse
         interval: 6000
-        onTriggered: if (!hover.hovered && win.st === "idle" && !bridge.notice) win.expanded = false
+        onTriggered: if (!hover.hovered && win.st === "idle" && !bridge.notice && !typeBox.visible) win.expanded = false
+    }
+
+    // ---------- the text box: its own window, because the overlay never takes focus ----------
+    Window {
+        id: typeBox
+        objectName: "typeBox"
+        flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
+        color: "transparent"
+        title: "Type to Jarvis"
+        width: win.wide
+        height: 56
+        visible: false
+        x: win.rightEdge - width
+        y: win.y - height - 8
+
+        onVisibleChanged: if (visible) { field.text = ""; field.forceActiveFocus() }
+        onActiveChanged: if (!active && visible) bridge.closeTyping(false)   // clicked away: put it away, leave focus be
+
+        Rectangle {
+            anchors.fill: parent
+            radius: 14
+            color: win.night
+            border.width: 1
+            border.color: field.activeFocus ? win.brass : win.rule
+            antialiasing: true
+
+            TextInput {
+                id: field
+                objectName: "typeField"
+                anchors.left: parent.left
+                anchors.right: sendHint.left
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: win.pad + 2
+                anchors.rightMargin: 12
+                color: win.paper
+                selectionColor: Qt.rgba(232 / 255, 182 / 255, 90 / 255, 0.35)
+                selectedTextColor: win.paper
+                font.family: win.textFace
+                font.pixelSize: 16
+                clip: true
+                maximumLength: 500
+                cursorDelegate: Rectangle {
+                    width: 2
+                    color: win.brass
+                    visible: field.cursorVisible
+                }
+                Accessible.role: Accessible.EditableText
+                Accessible.name: "Type to Jarvis"
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: field.text === ""
+                    text: "Type to Jarvis"
+                    color: win.mist
+                    font: field.font
+                }
+                Keys.onReturnPressed: send()
+                Keys.onEnterPressed: send()
+                Keys.onEscapePressed: bridge.closeTyping(true)
+                function send() {
+                    if (field.text.trim() === "") return
+                    bridge.submitText(field.text)
+                }
+            }
+            Text {
+                id: sendHint
+                anchors.right: parent.right
+                anchors.rightMargin: win.pad
+                anchors.verticalCenter: parent.verticalCenter
+                text: field.text === "" ? "Esc" : "Enter"
+                color: field.text === "" ? win.mist : win.brass
+                font.family: win.numFace
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+            }
+        }
     }
     function toggle() { expanded = !expanded; if (expanded && st === "idle") idleCollapse.restart() }
 
@@ -283,8 +359,15 @@ Window {
                 Item { width: 1; height: 5; visible: buttons.visible }
                 Row {
                     id: buttons
-                    visible: win.busy
+                    visible: win.busy || win.st === "idle"
                     spacing: 8
+                    Pill {   // type instead of talking
+                        visible: ["idle", "listening", "followup", "thinking", "speaking"].indexOf(win.st) >= 0
+                        label: "Type"
+                        hint: win.st === "idle" ? bridge.typeKey : ""
+                        tone: win.brass
+                        onPressed: bridge.openTyping()
+                    }
                     Pill {   // confirming: the overlay's yes
                         visible: win.st === "confirming"
                         label: "Yes"
@@ -298,7 +381,7 @@ Window {
                         onPressed: bridge.confirm(false)
                     }
                     Pill {   // everything else: stop now (in a countdown, that cancels it)
-                        visible: win.st !== "confirming"
+                        visible: win.busy && win.st !== "confirming"
                         label: win.st === "countdown" ? "Cancel" : "Stop"
                         hint: bridge.stopKey
                         tone: win.signal

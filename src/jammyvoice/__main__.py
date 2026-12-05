@@ -66,7 +66,7 @@ def _key_label(combo: str) -> str:
     return "+".join(p.strip().title() for p in combo.split("+"))
 
 
-async def _run_core(cfg, secrets, on_ready=None, on_event=None, on_toggle=None) -> None:
+async def _run_core(cfg, secrets, on_ready=None, on_event=None, on_toggle=None, on_type=None) -> None:
     from jammyvoice.core.hotkeys import Hotkeys
     from jammyvoice.core.orchestrator import Assistant
 
@@ -85,7 +85,7 @@ async def _run_core(cfg, secrets, on_ready=None, on_event=None, on_toggle=None) 
     try:
         print("Loading models...", flush=True)
         await asst.start()
-        hk = Hotkeys(cfg.hotkeys, asyncio.get_running_loop(), asst.ptt_down, asst.ptt_up, asst.kill, on_toggle)
+        hk = Hotkeys(cfg.hotkeys, asyncio.get_running_loop(), asst.ptt_down, asst.ptt_up, asst.kill, on_toggle, on_type)
         hk.start()
         print(f'Ready. Say "Hey Jarvis", or hold [{cfg.hotkeys.push_to_talk}] and talk. '
               f'"Stand down" or [{cfg.hotkeys.kill}] stops it.', flush=True)
@@ -132,7 +132,7 @@ class _Core:
         try:
             self._task = self.loop.create_task(_run_core(
                 self.cfg, self.secrets, on_ready=self._ready, on_event=self.bridge.post,
-                on_toggle=self.bridge.toggleRequested.emit))
+                on_toggle=self.bridge.toggleRequested.emit, on_type=self.bridge.typeRequested.emit))
             self.loop.run_until_complete(self._task)
         except asyncio.CancelledError:
             pass
@@ -185,12 +185,13 @@ def _single_instance(on_again):
 
 def _main_overlay() -> int:
     from PySide6.QtCore import QMetaObject, Qt, QTimer
+    from PySide6.QtGui import QWindow
     from PySide6.QtWidgets import QApplication, QMessageBox
 
     from jammyvoice.audio.capture import list_devices
-    from jammyvoice.config.edit import set_audio
+    from jammyvoice.config.edit import set_audio, set_values
     from jammyvoice.core.states import Trigger
-    from jammyvoice.ui import shortcuts
+    from jammyvoice.ui import focus, shortcuts
     from jammyvoice.ui.bridge import Bridge
     from jammyvoice.ui.icon import dial_icon
     from jammyvoice.ui.motion import reduced_motion_enabled
@@ -228,11 +229,43 @@ def _main_overlay() -> int:
         reduced_motion=reduced_motion_enabled(cfg.ui.reduced_motion),
         hint=f"Say “Hey Jarvis” or hold {_key_label(hk.push_to_talk)}",
         stop_key=_key_label(hk.kill),
+        type_key=_key_label(hk.type_request),
     )
     engine, win = create_overlay(bridge)
     core = _Core(cfg, secrets, bridge)
     bridge.on_stop = lambda: core.asst is not None and core.call(core.asst.kill, "overlay")
     bridge.on_confirm = lambda yes: core.asst is not None and core.call(core.asst.resolve_confirm, yes)
+
+    # ----- the text box: focus in, then back to the app you were in before anything runs
+    type_box = engine.rootObjects()[0].findChild(QWindow, "typeBox")
+    typing_from = [0]
+
+    def open_typing() -> None:
+        if type_box is None:
+            return
+        if not win.isVisible():
+            show_overlay()
+        if not type_box.isVisible():
+            typing_from[0] = focus.foreground()
+        type_box.show()
+        type_box.raise_()
+        type_box.requestActivate()
+        focus.take_focus(int(type_box.winId()))
+
+    def close_typing(give_back: bool = True) -> None:
+        if type_box is not None and type_box.isVisible():
+            type_box.hide()
+            if give_back:
+                focus.give_back(typing_from[0])
+
+    def submit_typed(text: str) -> None:
+        close_typing()  # the app you were in has focus again before the request runs
+        if core.asst is not None:
+            core.call(core.asst.type_request, text)
+
+    bridge.on_submit = submit_typed
+    bridge.on_typing_closed = close_typing
+    bridge.typeRequested.connect(open_typing, Qt.ConnectionType.QueuedConnection)  # hotkey thread too
 
     def toggle_overlay() -> None:
         win.setVisible(not win.isVisible())
@@ -271,6 +304,16 @@ def _main_overlay() -> int:
             return f"In use now, but not saved: {e}"
         return None
 
+    def set_home(town: str | None) -> str | None:
+        if core.asst is not None:
+            core.call(core.asst.set_home, town)
+        try:
+            set_values(ROOT / "config.yaml", "web", {"home": town})
+        except Exception as e:  # noqa: BLE001
+            log.exception("saving home town failed")
+            return f"In use now, but not saved: {e}"
+        return None
+
     def startup_from_settings(on: bool) -> bool:
         try:
             shortcuts.set_startup(on)
@@ -304,6 +347,8 @@ def _main_overlay() -> int:
             startup_on=shortcuts.startup_enabled(),
             on_startup=startup_from_settings,
             on_edit_config=edit_config,
+            home=a.web_home if a is not None else cfg.web.home,
+            on_home=set_home,
         )
         settings_win.show()
         settings_win.raise_()

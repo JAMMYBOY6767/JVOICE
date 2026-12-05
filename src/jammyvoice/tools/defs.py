@@ -23,6 +23,7 @@ from jammyvoice.tools.paths import PathDenied, expand_roots, find_files, is_runn
 from jammyvoice.tools.power import COUNTDOWN_S, PowerControl
 from jammyvoice.tools.registry import Registry, Tool, ToolResult
 from jammyvoice.tools.scheduler import Scheduler, say_span
+from jammyvoice.tools import web
 
 log = logging.getLogger(__name__)
 APPS_STALE_S = 300  # re-read the Start menu at most this often (and on a miss)
@@ -50,6 +51,19 @@ class PlatformThread:
 
     def shutdown(self) -> None:
         self._pool.shutdown(wait=False, cancel_futures=True)
+
+
+def windows_locale() -> str:
+    """'en-GB' from Windows' regional settings; en-US if that can't be read."""
+    try:
+        import ctypes
+
+        buf = ctypes.create_unicode_buffer(85)
+        if ctypes.windll.kernel32.GetUserDefaultLocaleName(buf, 85):
+            return buf.value or "en-US"
+    except (AttributeError, OSError):
+        pass
+    return "en-US"
 
 
 def _ordinal(n: int) -> str:
@@ -101,7 +115,9 @@ def say_clock(t: datetime, now: datetime, a: str) -> str:
 
 def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callable | None = None, *,
                  scheduler: Scheduler | None = None, power: PowerControl | None = None,
-                 on_power: Callable[[str], None] | None = None, app_index: AppIndex | None = None) -> None:
+                 on_power: Callable[[str], None] | None = None, app_index: AppIndex | None = None,
+                 fetch: Callable[[str], tuple[str, str, bytes]] | None = None,
+                 get_home: Callable[[], str | None] | None = None) -> None:
     a = cfg.brain.address
     run = run or PlatformThread()
     apps = {k.lower(): v for k, v in cfg.apps.items()}
@@ -214,6 +230,59 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
         url = cfg.web.search_url.replace("{q}", quote_plus(x.query))
         await run(platform.launch, url)
         return ToolResult(True, {"searched": x.query}, f"Searching for {x.query}, {a}.")
+
+    # ---------- reading the web ----------
+    fetch_ = fetch or web.fetch
+    get_home = get_home or (lambda: cfg.web.home)
+    loc = cfg.web.locale or windows_locale()
+    fahrenheit = loc.upper().endswith("-US")
+    places: dict[str, web.Place] = {}  # town -> coordinates, looked up once
+
+    async def get(url: str) -> tuple[str, str, bytes]:
+        return await asyncio.get_running_loop().run_in_executor(None, fetch_, url)
+
+    async def read_webpage(x: A.ReadWebpage) -> ToolResult:
+        url = web.spoken_url(x.url)
+        try:
+            final, ctype, body = await get(url)
+        except web.WebError as e:
+            return ToolResult(False, {"error": e.message}, f"I couldn't read it: {e.message}, {a}.")
+        if not any(t in ctype for t in ("html", "text/plain", "xml")):
+            return ToolResult(False, {"error": "not a web page"}, f"That isn't a page I can read, {a}.")
+        title, text = web.page_text(web._decode(body, ctype))
+        if not text:
+            return ToolResult(False, {"title": title}, f"I couldn't find any words on that page, {a}.")
+        return ToolResult(True, {"url": final, "title": title, "text": text},
+                          f"I've read {title or 'the page'}, {a}.", show=title or final)
+
+    async def news(x: A.News) -> ToolResult:
+        topic = x.topic or None
+        try:
+            _, _, body = await get(web.news_url(topic, loc))
+            items = web.parse_rss(body)
+        except web.WebError as e:
+            return ToolResult(False, {"error": e.message}, f"I couldn't get the news: {e.message}, {a}.")
+        say = web.say_headlines(items, topic, a)
+        return ToolResult(True, {"headlines": [{"title": h.title, "source": h.source} for h in items]}, say,
+                          show="\n".join(h.title for h in items[:5]))
+
+    async def weather(x: A.Weather) -> ToolResult:
+        town = x.place or get_home()
+        if not town:
+            return ToolResult(False, {"error": "no town"},
+                              f"Which town, {a}? You can set your home town in Settings.")
+        key = town.strip().lower()
+        try:
+            if key not in places:
+                place = web.parse_geocode((await get(web.geocode_url(town)))[2])
+                if place is None:
+                    return ToolResult(False, {"error": "unknown place"}, f"I don't know where {town} is, {a}.")
+                places[key] = place
+            place = places[key]
+            say, data = web.say_weather(place.name, (await get(web.forecast_url(place, fahrenheit)))[2], x.day, a)
+        except web.WebError as e:
+            return ToolResult(False, {"error": e.message}, f"I couldn't get the weather: {e.message}, {a}.")
+        return ToolResult(True, data, say)
 
     roots = expand_roots(cfg.files.roots)
     where = ", ".join(r.name for r in roots) or "no folders"
@@ -389,7 +458,14 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
         Tool("lock_screen", "Lock the computer.", A.NoArgs, lock_screen),
         Tool("close_app", f"Close an open app by name or alias (it may ask to save). Aliases: {names}.", A.CloseApp, close_app),
         Tool("open_url", "Open a web page (http or https) in the browser.", A.OpenUrl, open_url),
-        Tool("web_search", "Search the web: opens the results in the browser. You can't read them.", A.WebSearch, web_search),
+        Tool("web_search", "Search the web: opens the results in the browser for the user to look at. "
+             "To answer from the web yourself, use news, weather or read_webpage instead.", A.WebSearch, web_search),
+        Tool("read_webpage", "Fetch a web page by its address (e.g. bbc.co.uk/news or a full https link) and get "
+             "its text, to summarise or answer from. Not search result pages.", A.ReadWebpage, read_webpage,
+             untrusted_output=True),
+        Tool("news", "Latest news headlines, optionally about a topic.", A.News, news, untrusted_output=True),
+        Tool("weather", "Weather now and today, or tomorrow, for a town (default: the user's home town).",
+             A.Weather, weather),
         Tool("find_files", f"Find files or folders by name in the user's folders ({where}). Newest first.",
              A.FindFiles, find, untrusted_output=True),
         Tool("open_file", "Open a document by full path (from find_files) or a path inside the user's folders.", A.OpenPath, open_file),

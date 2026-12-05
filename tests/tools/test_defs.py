@@ -276,3 +276,78 @@ async def test_create_file_refuses_outside_and_scripts(full):
 async def test_create_folder(full):
     res = await fcall(full, "create_folder", {"path": "Projects/2026"})
     assert res.ok and (full[2] / "Projects" / "2026").is_dir()
+
+
+# ---------- reading the web ----------
+def web_env(home=None, pages=None):
+    from tests.tools.test_web import FORECAST, GEO, RSS
+
+    from jammyvoice.tools.web import WebError
+
+    calls = []
+    pages = pages if pages is not None else {}
+
+    def fetch(url):
+        calls.append(url)
+        if "geocoding" in url:
+            return url, "application/json", GEO
+        if "forecast" in url:
+            return url, "application/json", FORECAST
+        if "news.google.com" in url:
+            return url, "application/xml", RSS
+        if url in pages:
+            return url, "text/html", pages[url]
+        raise WebError("that page didn't load")
+
+    r = Registry()
+    cfg = AppConfig(web={"home": home, "locale": "en-GB"})
+    register_all(r, FakePlatform(), cfg, run=direct, fetch=fetch)
+    return (r, None), calls
+
+
+async def test_weather_uses_home_town_and_remembers_where_it_is():
+    env, calls = web_env(home="Manchester")
+    res = await call(env, "weather")
+    assert res.ok and res.say.startswith("It's 10 degrees and overcast in Manchester")
+    await call(env, "weather", {"day": "tomorrow"})
+    assert sum("geocoding" in c for c in calls) == 1  # looked up once
+    assert all("Manchester" not in c for c in calls if "forecast" in c)  # only coordinates go out
+
+
+async def test_weather_without_a_town_asks():
+    env, calls = web_env()
+    res = await call(env, "weather")
+    assert not res.ok and "Settings" in res.say and calls == []
+
+
+async def test_news_reads_headlines_and_is_untrusted():
+    env, _ = web_env()
+    res = await call(env, "news")
+    assert res.ok and "MI6 chief warns of sabotage, from BBC." in res.say
+    assert env[0].get("news").untrusted_output and env[0].get("read_webpage").untrusted_output
+    assert not env[0].get("weather").untrusted_output
+
+
+async def test_read_webpage_returns_text_for_the_model():
+    from tests.tools.test_web import HTML
+
+    env, _ = web_env(pages={"https://bbc.co.uk/news": HTML.encode()})
+    res = await call(env, "read_webpage", {"url": "bbc dot co dot uk slash news"})
+    assert res.ok and "council met on Monday" in res.data["text"] and res.data["title"] == "Big story | News"
+
+
+async def test_read_webpage_failure_is_said():
+    env, _ = web_env()
+    res = await call(env, "read_webpage", {"url": "https://nowhere.example"})
+    assert not res.ok and "didn't load" in res.say
+
+
+def test_web_tools_are_safe_in_shipped_policy():
+    from pathlib import Path
+
+    from jammyvoice.config.loader import load_config
+    from jammyvoice.safety.policy import Policy, SafetyClass
+
+    pol = Policy.from_config(load_config(Path(__file__).parents[2] / "config.yaml").safety)
+    for t in ("read_webpage", "news", "weather"):
+        assert pol.class_of(t) is SafetyClass.SAFE

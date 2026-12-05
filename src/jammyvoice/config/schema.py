@@ -75,6 +75,7 @@ class HotkeyConfig(_S):
     push_to_talk: str = "right ctrl"
     kill: str = "ctrl+alt+q"
     toggle_overlay: str = "ctrl+alt+j"
+    type_request: str = "ctrl+alt+k"  # open the text box
 
 
 class FilesConfig(_S):
@@ -83,6 +84,8 @@ class FilesConfig(_S):
 
 class WebConfig(_S):
     search_url: str = "https://www.google.com/search?q={q}"  # {q} = the query
+    home: str | None = None  # town for the weather; None = ask
+    locale: str | None = None  # e.g. en-GB, for news and units; None = Windows' own
 
     @field_validator("search_url")
     @classmethod

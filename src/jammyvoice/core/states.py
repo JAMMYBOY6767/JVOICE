@@ -34,6 +34,7 @@ class Trigger(StrEnum):
     FOLLOWUP_TIMEOUT = "followup_timeout"
     KILL = "kill"
     MUTE = "mute"
+    TYPED = "typed"  # a request typed into the overlay's text box
     UNMUTE = "unmute"
 
 
@@ -89,6 +90,12 @@ _TABLE: dict[tuple[S, T], tuple[S, list[E]]] = {
     (S.COUNTDOWN, T.CANCEL_PHRASE): (S.IDLE, [E.ABORT_POWER]),
     (S.COUNTDOWN, T.COUNTDOWN_DONE): (S.IDLE, []),
     (S.MUTED, T.UNMUTE): (S.IDLE, []),
+    # typing a request: like speaking one, minus the listening. Typing over a reply replaces it.
+    (S.IDLE, T.TYPED): (S.THINKING, []),
+    (S.LISTENING, T.TYPED): (S.THINKING, []),
+    (S.FOLLOWUP, T.TYPED): (S.THINKING, []),
+    (S.THINKING, T.TYPED): (S.THINKING, [E.STOP_AUDIO, E.CANCEL_TURN]),
+    (S.SPEAKING, T.TYPED): (S.THINKING, [E.STOP_AUDIO, E.CANCEL_TURN]),
 }
 
 

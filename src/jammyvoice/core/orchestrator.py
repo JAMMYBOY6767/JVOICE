@@ -37,6 +37,7 @@ from jammyvoice.core.latency import FIRST_AUDIO, FIRST_TOKEN, ROUTED, SPEECH_END
 from jammyvoice.core.phrases import is_echo, is_kill, strip_wake, words
 from jammyvoice.safety.gate import Deny, NeedConfirm, TurnContext, check
 from jammyvoice.safety.policy import Policy
+from jammyvoice.safety.untrusted import wrap_untrusted
 from jammyvoice.core.states import AssistantState as S
 from jammyvoice.core.states import Effect as E
 from jammyvoice.core.states import Trigger as T
@@ -95,6 +96,7 @@ class Assistant:
         platform=None,
         power=None,
         scheduler=None,
+        web_fetch=None,
     ):
         self.cfg, self.secrets, self.bus, self.root = cfg, secrets, bus, root
         self.stt = stt or make_guarded_stt(cfg.stt)
@@ -125,8 +127,10 @@ class Assistant:
         self._platform = platform
         self.app_index = AppIndex()  # Start menu apps, read while the models load
         self.registry = Registry()
+        self.web_home = cfg.web.home  # the weather's town; the settings window can change it
         register_all(self.registry, platform, cfg, self._platform_thread, scheduler=scheduler,
-                     power=self.power, on_power=self._on_power, app_index=self.app_index)
+                     power=self.power, on_power=self._on_power, app_index=self.app_index,
+                     fetch=web_fetch, get_home=lambda: self.web_home)
         self.policy = Policy.from_config(cfg.safety)
         self.allowlist = CommandAllowlist(cfg.commands.allowlist)
         self.aliases = _AppNames({k.lower() for k in cfg.apps}, self.app_index)
@@ -428,9 +432,13 @@ class Assistant:
                                            + round(1000 * (time.perf_counter() - t))})
 
     # ---------- a turn ----------
-    async def _run_turn(self, tid: str, audio: np.ndarray, origin: str, speech_end_at: float) -> None:
+    async def _run_turn(self, tid: str, audio: np.ndarray | None, origin: str, speech_end_at: float,
+                        text: str | None = None) -> None:
         try:
-            outcome = await self.handle_utterance(audio, origin, speech_end_at, tid)
+            if text is not None:
+                outcome = await self.handle_text(text, origin, tid)
+            else:
+                outcome = await self.handle_utterance(audio, origin, speech_end_at, tid)
         except asyncio.CancelledError:
             raise
         except Exception:  # never let a turn crash the assistant
@@ -449,6 +457,9 @@ class Assistant:
             self.dispatch(T.NO_SPEECH, source=f"{origin}_dropped")
         else:
             self.dispatch(T.REPLY_DONE)
+            if origin == "typed" and self.state is S.FOLLOWUP:
+                self.dispatch(T.FOLLOWUP_TIMEOUT)
+                self._recording, self._frames = False, []  # typing isn't talking: don't take the room as the next request
 
     async def handle_utterance(self, audio: np.ndarray, origin: str, speech_end_at: float | None = None,
                                tid: str | None = None) -> str:
@@ -477,14 +488,55 @@ class Assistant:
         # a silent action ("play") must not open a follow-up window: it would transcribe the music
         return "done" if spoke else "drop"
 
-    async def handle_text(self, text: str, origin: str) -> None:
-        tid = uuid.uuid4().hex[:8]
+    async def handle_text(self, text: str, origin: str, tid: str | None = None) -> str:
+        """A typed request: the same router, gate and confirms as speech. 'done' or 'drop'."""
+        tid = tid or uuid.uuid4().hex[:8]
         timer = TurnTimer(tid)
         timer.mark(SPEECH_END)
         timer.mark(STT_DONE)
         r = route(text, self.cfg.brain, self.aliases)
         timer.mark(ROUTED)
-        await self._respond(tid, timer, text, origin, r)
+        spoke = await self._respond(tid, timer, text, origin, r)
+        return "done" if spoke else "drop"
+
+    def type_request(self, text: str) -> None:
+        """Loop thread, from the text box: run it, or show why not."""
+        why = self.submit_text(text)
+        if why:
+            self.emit("show", None, text=why)
+
+    def submit_text(self, text: str) -> str | None:
+        """Loop thread. The overlay's text box. Returns a line to show if it can't be done now."""
+        text = " ".join(text.split())[:500]
+        if not text:
+            return None
+        st = self.state
+        if st is S.CONFIRMING:  # typed answer to "yes, or cancel?"
+            ans = "no" if is_kill(text) else classify_confirm(text)
+            if ans != "unclear" and self._confirm_waiter is not None and not self._confirm_waiter.done():
+                self._confirm_waiter.set_result(("button", ans == "yes"))
+                return None
+            return "Type yes or cancel."
+        if st is S.COUNTDOWN:
+            if is_kill(text) or classify_confirm(text) == "no" or set(words(text)) & {"cancel", "abort", "wait", "stop"}:
+                self.dispatch(T.CANCEL_PHRASE, source="typed_cancel")
+                return None
+            return "Type cancel to stop it."
+        if st is S.MUTED:
+            return "I'm muted. Unmute me from the tray first."
+        if st not in (S.IDLE, S.LISTENING, S.FOLLOWUP, S.THINKING, S.SPEAKING):
+            return "Still starting up."
+        if is_kill(text):
+            self.kill("typed")
+            return None
+        self._recording, self._frames, self._ptt_held = False, [], False
+        self._power_pending = None
+        self.dispatch(T.TYPED, source="typed")
+        self.emit("transcript", None, text=text)
+        tid = uuid.uuid4().hex[:8]
+        self._turn_id = tid
+        self._turn = asyncio.ensure_future(self._run_turn(tid, None, "typed", time.perf_counter(), text=text))
+        return None
 
     def _log_turn(self, tid, origin, text, reply, status, timer, **extra) -> None:
         log.info("turn", extra={"turn_id": tid, "origin": origin, "transcript": text,
@@ -521,7 +573,11 @@ class Assistant:
         self._action(tid, text, intent.tool, args, "ok" if res.ok else "failed", res.say, False, origin)
         # keep the exchange in memory so "a bit louder" after "volume 40" has context
         self.memory.add({"role": "user", "content": text})
-        self.memory.add({"role": "assistant", "content": res.say or "Done."})
+        said = res.say or "Done."
+        if self.registry.get(intent.tool).untrusted_output:
+            # headlines etc. are outside text: the next turn's model sees them as data, never as orders
+            said = wrap_untrusted(intent.tool, said)
+        self.memory.add({"role": "assistant", "content": said})
         return res.say
 
     # ---------- settings window ----------
@@ -529,6 +585,10 @@ class Assistant:
         """Loop thread. The mic reopens at once; the speaker from the next reply."""
         self.mic.switch(input_device)
         self.player.switch(output_device)
+
+    def set_home(self, town: str | None) -> None:
+        """Loop thread. The town 'what's the weather' means."""
+        self.web_home = town or None
 
     def test_speaker(self) -> None:
         """Loop thread. Says one line through the chosen speaker (skipped mid-turn).
@@ -690,6 +750,7 @@ class Assistant:
                 self.dispatch(T.REPLY_DONE)
                 if not followup and self.state is S.FOLLOWUP:
                     self.dispatch(T.FOLLOWUP_TIMEOUT)
+                    self._recording, self._frames = False, []
 
         self._turn = asyncio.ensure_future(run())
 
@@ -723,7 +784,7 @@ class Assistant:
                     timer.mark(FIRST_TOKEN)  # no model: the "first token" is the routing decision
                     put(await self._run_fast(tid, text, r.intent, origin))
                 else:
-                    ctx = TurnContext("voice" if origin == "voice" else "followup")
+                    ctx = TurnContext(origin if origin in ("voice", "typed") else "followup")
                     async for s in self.agent.run(text, r, ctx, tid, on_first_text=lambda: timer.mark(FIRST_TOKEN)):
                         put(s)
                     model = self.agent.last_model

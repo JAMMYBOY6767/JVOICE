@@ -36,3 +36,19 @@ def test_set_audio_back_to_default_and_output(tmp_path):
     assert data["audio"]["input_device"] is None
     assert data["audio"]["output_device"] == "Speakers (Realtek)"
     assert data["audio"]["sample_rate"] == 16000
+
+
+def test_set_web_home_in_the_real_config(tmp_path):
+    from pathlib import Path
+
+    from jammyvoice.config.edit import set_values
+    from jammyvoice.config.loader import load_config
+
+    real = Path(__file__).parents[2] / "config.yaml"
+    p = tmp_path / "config.yaml"
+    p.write_bytes(real.read_bytes())
+    set_values(p, "web", {"home": "Manchester"})
+    cfg = load_config(p)
+    assert cfg.web.home == "Manchester" and cfg.web.search_url.startswith("https://www.google.com")
+    before, after = real.read_bytes().split(b"\r\n"), p.read_bytes().split(b"\r\n")
+    assert len(before) == len(after) and sum(a != b for a, b in zip(before, after)) == 1

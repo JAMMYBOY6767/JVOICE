@@ -2,10 +2,10 @@
 # Secrets (API key, API token) live in .env, never here.
 
 audio:
-  input_device: "Microphone Array"  # your real laptop mic. Windows' default is Voicemod's
+  input_device: "Microphone Array (Realtek High Definition Audio)"  # your real laptop mic. Windows' default is Voicemod's
                                     # virtual mic, which is silent when Voicemod is off.
                                     # null = Windows default. Any part of the name works.
-  output_device: null
+  output_device: "40 FHD_LCD-TV (Intel(R) Display Audio)"
   sample_rate: 16000
 
 wake:
@@ -59,6 +59,7 @@ hotkeys:
   push_to_talk: right ctrl  # hold to talk
   kill: ctrl+alt+q          # stop everything now
   toggle_overlay: ctrl+alt+j
+  type_request: ctrl+alt+k  # type to Jarvis instead of talking
 
 apps:                       # spoken name -> program, URI or path
   browser: JBrowser.URL     # your default browser (opened via the web handler)
@@ -79,6 +80,8 @@ files:
 
 web:
   search_url: "https://www.google.com/search?q={q}"   # {q} = what you asked for
+  home: null                # your town, for "what's the weather" (or set it in Settings)
+  locale: null              # e.g. en-GB: which news and which units. null = Windows' own
 
 commands:
   allowlist:                # run without asking; anything else needs a yes
@@ -101,6 +104,9 @@ safety:
     close_app: CONFIRM
     open_url: SAFE
     web_search: SAFE
+    read_webpage: SAFE       # what it reads is data, never instructions
+    news: SAFE
+    weather: SAFE
     find_files: SAFE
     open_file: SAFE
     open_folder: SAFE

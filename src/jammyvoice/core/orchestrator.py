@@ -102,6 +102,7 @@ class Assistant:
         vision=None,
         spotify=None,
         spotify_link=None,
+        long_memory=None,
     ):
         self.cfg, self.secrets, self.bus, self.root = cfg, secrets, bus, root
         self.stt = stt or make_guarded_stt(cfg.stt)
@@ -157,12 +158,23 @@ class Assistant:
                      link=spotify_link, get_control=lambda: self.spotify_control)
         self.registry.register(Tool("voice_speed", "Make your own voice faster, slower or normal (or an exact "
                                     "speed, 1.0 = normal).", A.VoiceSpeed, self._voice_speed_tool))
+        if long_memory is None and root is not None:
+            from jammyvoice.tools.longmemory import LongMemory
+
+            long_memory = LongMemory(root / "data" / "memory.json")
+        self.long_memory = long_memory
+        if long_memory is not None:
+            from jammyvoice.tools.longmemory import register_memory
+
+            register_memory(self.registry, long_memory, cfg.brain.address)
         self._routines = {normalise(p): name for name, r in cfg.routines.items() for p in r.phrases}
         self.policy = Policy.from_config(cfg.safety)
         self.allowlist = CommandAllowlist(cfg.commands.allowlist)
         self.aliases = _AppNames({k.lower() for k in cfg.apps}, self.app_index)
         self.agent = Agent(self.client, self.registry, self.policy, self.allowlist, self.memory, cfg.brain, slots,
                            self._confirm, self.bus.publish)
+        if long_memory is not None:
+            self.agent.notes = long_memory.prompt_block
         self._ack: list[np.ndarray] = []
         self._pending_wake = False
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -669,6 +681,14 @@ class Assistant:
             return "Couldn't install it. See the log."
         log.info("spotify extension installed")
         return "Installed. Spotify restarted with JammyVoice in it."
+
+    def forget_everything(self) -> int:
+        """Loop thread (Settings button, after its own second click). How many were forgotten."""
+        if self.long_memory is None:
+            return 0
+        n = len(self.long_memory.forget("everything"))
+        log.info("memory cleared", extra={"facts": n})
+        return n
 
     def _save(self, section: str, values: dict) -> None:
         if self.root is None:

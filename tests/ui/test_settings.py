@@ -123,3 +123,13 @@ def test_failed_install_is_shown_as_an_error(app):
 
     QCoreApplication.processEvents()
     assert "Spicetify isn't installed" in w.status.text() and w.install_btn.text() == "Install in Spotify"
+
+
+def test_forget_everything_needs_two_clicks(app):
+    cleared = []
+    w, _ = make(app, memory_count=3, on_forget_all=lambda: cleared.append(1))
+    assert w.forget_btn.text() == "Forget all 3 memories"
+    w.forget_btn.click()
+    assert cleared == [] and "Click again" in w.forget_btn.text()
+    w.forget_btn.click()
+    assert cleared == [1] and w.forget_btn.text() == "Memory is empty" and "Forgotten" in w.status.text()

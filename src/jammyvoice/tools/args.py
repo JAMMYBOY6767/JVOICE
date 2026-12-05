@@ -136,6 +136,18 @@ class SpotifyShuffle(_A):
     on: bool | None = Field(None, description="Leave out to flip it")
 
 
+class Remember(_A):
+    text: _s(3, 200)
+
+
+class Recall(_A):
+    query: str | None = Field(None, max_length=100, description="What to look for; leave out for everything")
+
+
+class Forget(_A):
+    what: _s(1, 200) = Field(description="Words from the thing to forget, or 'everything'")
+
+
 class VoiceSpeed(_A):
     change: Literal["faster", "slower", "normal"] | None = None
     speed: float | None = Field(None, ge=0.5, le=2.0, description="An exact speed, 1.0 = normal")
@@ -211,6 +223,9 @@ ARG_MODELS: dict[str, type[BaseModel]] = {
     "web_search": WebSearch,
     "read_webpage": ReadWebpage,
     "ask_web": WebSearch,
+    "remember": Remember,
+    "recall": Recall,
+    "forget": Forget,
     "news": News,
     "paste": NoArgs,
     "read_file": ReadFile,

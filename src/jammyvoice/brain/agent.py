@@ -85,6 +85,7 @@ class Agent:
         self.confirm, self.emit, self.sleep = confirm, emit, sleep
         self.last_extra_body: dict | None = None
         self.last_model = ""
+        self.notes: Callable[[], str] | None = None  # what the user asked to be remembered
         self._last_say = ""
 
     # ---------- public ----------
@@ -199,6 +200,8 @@ class Agent:
     def _prepare(self, slot: ModelSlot, tier: int, reasoning: bool, json_mode: bool) -> tuple[list[dict], dict | None]:
         opts = request_options(slot.cfg, reasoning)
         prompt = system_prompt(self.cfg, tier, reasoning, opts.get("system_prefix", ""), has_tools=True)
+        if self.notes is not None:
+            prompt += self.notes()
         prompt += f"\nCurrent local time: {datetime.now().astimezone():%A %Y-%m-%d %H:%M (UTC%z)}."
         if json_mode:
             schemas = self.registry.openai_schemas(self._offered(tier))

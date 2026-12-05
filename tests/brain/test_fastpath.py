@@ -151,3 +151,22 @@ def test_queue_needs_a_real_song():
                                   "look up how to get the fortnite pirate token"])
 def test_plain_searches_go_to_the_model_to_be_answered(text):
     assert m(text) is None
+
+
+@pytest.mark.parametrize("text,tool,args", [
+    ("Remember that my brother is called Sam.", "remember", {"text": "my brother is called Sam"}),
+    ("remember my PS5 is in the loft", "remember", {"text": "my PS5 is in the loft"}),
+    ("What do you know about me?", "recall", {}),
+    ("forget everything", "forget", {"what": "everything"}),
+    ("forget that my PS5 is in the loft", "forget", {"what": "my ps5 is in the loft"}),
+])
+def test_memory_phrases(text, tool, args):
+    r = m(text)
+    assert isinstance(r, FastIntent), text
+    assert (r.tool, r.args) == (tool, args)
+
+
+@pytest.mark.parametrize("text", ["remember to call mum at five", "forget it", "never mind, forget it"])
+def test_not_memory(text):
+    r = m(text)
+    assert not (isinstance(r, FastIntent) and r.tool in ("remember", "forget"))

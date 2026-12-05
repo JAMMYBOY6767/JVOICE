@@ -107,6 +107,9 @@ safety:
     open_url: SAFE
     web_search: SAFE
     ask_web: SAFE            # reads search results; they are data, never instructions
+    remember: SAFE           # only what you ask; passwords and card numbers refused
+    recall: SAFE
+    forget: CONFIRM
     read_webpage: SAFE       # what it reads is data, never instructions
     news: SAFE
     weather: SAFE

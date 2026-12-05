@@ -146,7 +146,8 @@ class SettingsWindow(QWidget):
                  on_spotify: Callable[[str, Callable[[str | None], None]], None] | None = None,
                  spotify_control: str = "spicetify", on_spotify_control: Callable[[str], None] | None = None,
                  ext_installed: bool = False, ext_connected: bool = False,
-                 on_install: Callable[[Callable[[str], None]], None] | None = None):
+                 on_install: Callable[[Callable[[str], None]], None] | None = None,
+                 memory_count: int | None = None, on_forget_all: Callable[[], None] | None = None):
         super().__init__(None, Qt.WindowType.Window)
         self.setObjectName("settings")
         self.setWindowTitle("JammyVoice settings")
@@ -351,6 +352,32 @@ class SettingsWindow(QWidget):
 
             self.startup.toggled.connect(startup_changed)
 
+        # memory: forgetting everything takes a second click
+        self.forget_btn = QPushButton(self._memory_text(memory_count))
+        self.forget_btn.setProperty("role", "link")
+        self.forget_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.forget_btn.setAccessibleName("Forget everything Jarvis remembers")
+        self._forget_armed = QTimer(self)
+        self._forget_armed.setSingleShot(True)
+        self._forget_armed.setInterval(4000)
+        self._forget_armed.timeout.connect(lambda: self.forget_btn.setText(self._memory_text(memory_count)))
+
+        def forget_clicked() -> None:
+            nonlocal memory_count
+            if not self._forget_armed.isActive():
+                self._forget_armed.start()
+                self.forget_btn.setText("Click again to forget it all")
+                return
+            self._forget_armed.stop()
+            if on_forget_all is not None:
+                on_forget_all()
+            memory_count = 0
+            self.forget_btn.setText(self._memory_text(0))
+            self._say("Forgotten. Jarvis remembers nothing now.")
+
+        self.forget_btn.clicked.connect(forget_clicked)
+        self.forget_btn.setVisible(bool(memory_count) and on_forget_all is not None)
+
         self.status = QLabel(" ")
         self.status.setProperty("role", "hint")
         self.status.setAccessibleName("Status")
@@ -426,7 +453,11 @@ class SettingsWindow(QWidget):
         lay.addSpacing(16)
         lay.addWidget(rule())
         lay.addSpacing(16)
-        lay.addWidget(self.startup)
+        bottom = QHBoxLayout()
+        bottom.addWidget(self.startup)
+        bottom.addStretch(1)
+        bottom.addWidget(self.forget_btn)
+        lay.addLayout(bottom)
         lay.addSpacing(16)
         lay.addWidget(self.status)
         lay.addSpacing(10)
@@ -451,6 +482,12 @@ class SettingsWindow(QWidget):
     def hideEvent(self, event) -> None:  # noqa: N802
         self._timer.stop()
         super().hideEvent(event)
+
+    @staticmethod
+    def _memory_text(n: int | None) -> str:
+        if not n:
+            return "Memory is empty"
+        return f"Forget all {n} memories" if n != 1 else "Forget the 1 memory"
 
     @staticmethod
     def _ext_text(installed: bool, connected: bool) -> str:

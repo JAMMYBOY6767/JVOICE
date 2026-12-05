@@ -84,6 +84,7 @@ _TIMER = [
     re.compile(r"(?:set |start )?(?:a |an )?(?P<n>[a-z0-9 ]+?) (?P<u>second|minute|min|hour) timer"),
 ]
 _SEARCH = re.compile(r"(?:search (?:the web |the internet |google )?for|google|look up) (?P<q>.+)")
+_REMEMBER_RAW = re.compile(r"(?:remember|don't forget|keep in mind)(?: that|:)?[ ,]+(.+)$", re.I)
 # only these open the browser; any other search is answered out loud
 _SHOW_SEARCH = re.compile(r"(?:open|show me|show|pull up|bring up) (?:a |the )?(?:google |web |search )*(?:results |search )?"
                           r"(?:for |on )?(?P<q>.+?)(?: in (?:my|the) browser| on google)|(?:google|search for) (?P<q2>.+?)"
@@ -105,6 +106,15 @@ _THIS = r"(?:this|it|this window|the window|that|that window)"
 _APP = r"(?P<app>[a-z0-9' ]{2,40}?)"
 _SIDE = r"(?:the )?(?P<side>left|right|top|bottom)(?: side| half)?(?: of the screen)?"
 _MORE: list[tuple[re.Pattern, str, Callable[[dict], dict]]] = [
+    # memory ("remember to ..." is a reminder, so the model takes it)
+    (re.compile(r"(?:please )?(?:remember|don't forget|keep in mind)(?: that|:)? (?!to )(?P<t>.{3,200})"),
+     "remember", lambda g: {"text": g["t"]}),
+    (re.compile(r"what do you (?:know|remember)(?: about me)?|what have i (?:told|asked) you(?: to remember)?"
+                r"|what's in your memory|list (?:your|my) memories"),
+     "recall", lambda g: {}),
+    (re.compile(r"forget (?P<all>everything|all of it|everything about me|everything i told you)"
+                r"|forget (?:that |about |what i said about )?(?P<t>.{2,120})"),
+     "forget", lambda g: {"what": "everything" if g.get("all") else g["t"]}),
     # paste (asks first)
     (re.compile(r"paste(?: it| that| (?:what's|what is) on (?:my |the )?clipboard| (?:my |the )?clipboard)?(?: here| in here)?"),
      "paste", lambda g: {}),
@@ -188,6 +198,8 @@ def _more(t: str) -> FastIntent | None:
             return None
         if tool == "window" and args.get("app") in ("everything", "all"):
             args = {"action": "minimize_all"}
+        if tool == "forget" and args["what"] in ("it", "that", "this", "about it", "about that", "it then"):
+            return None  # "forget it" means never mind
         if tool == "define" and not args["word"]:
             continue
         if tool == "window" and not args.get("app"):
@@ -240,7 +252,13 @@ def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
     mo = _NEWS.fullmatch(t)
     if mo:
         return FastIntent("news", {"topic": mo.group("q")})
-    return _more(t)
+    hit = _more(t)
+    if hit is not None and hit.tool == "remember":
+        # keep the user's own capitals ("Sam", "PS5"), which normalising dropped
+        mo = _REMEMBER_RAW.search(text)
+        if mo and mo.group(1).lower().strip(" .!?") == hit.args["text"]:
+            hit = FastIntent("remember", {"text": mo.group(1).strip(" .!?")})
+    return hit
 
 
 _YES = {"yes", "yeah", "yep", "yup", "sure", "ok", "okay", "confirm", "confirmed", "proceed", "affirmative",

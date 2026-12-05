@@ -409,6 +409,8 @@ def _main_overlay() -> int:
             ext_installed=spicetify_installed(),
             ext_connected=bool(a is not None and a.spotify_link and a.spotify_link.connected),
             on_install=install_in_spotify,
+            memory_count=len(a.long_memory) if a is not None and a.long_memory is not None else None,
+            on_forget_all=lambda: core.asst is not None and core.call(core.asst.forget_everything),
         )
         settings_win.show()
         settings_win.raise_()

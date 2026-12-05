@@ -142,6 +142,10 @@ def describe(tool: str, args: BaseModel, a: str) -> str:
         return f"Open {d['url']}, {a}?"
     if tool in ("open_file", "open_folder"):
         return f"Open {d['path']}, {a}?"
+    if tool == "forget":
+        if d["what"].strip().lower() in ("everything", "all", "all of it", "everything about me"):
+            return f"Forget everything you've asked me to remember, {a}?"
+        return f"Forget what I remember about {d['what']}, {a}?"
     if tool == "clipboard_write":
         return f"Replace your clipboard with {len(d['text'])} characters, {a}?"
     return f"Run {tool.replace('_', ' ')}, {a}?"

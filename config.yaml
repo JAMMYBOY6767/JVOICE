@@ -112,6 +112,9 @@ safety:
     remember: SAFE           # only what you ask; passwords and card numbers refused
     recall: SAFE
     forget: CONFIRM
+    make_shortcut: SAFE      # what a shortcut runs still goes through these rules
+    list_shortcuts: SAFE
+    remove_shortcut: SAFE
     read_webpage: SAFE       # what it reads is data, never instructions
     news: SAFE
     weather: SAFE

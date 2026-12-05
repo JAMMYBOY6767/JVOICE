@@ -149,6 +149,15 @@ class Forget(_A):
     what: _s(1, 200) = Field(description="Words from the thing to forget, or 'everything'")
 
 
+class MakeShortcut(_A):
+    phrase: _s(2, 60) = Field(description="What the user will say, e.g. 'Minecraft Bedrock'")
+    does: _s(2, 200) = Field(description="What to do instead, as a spoken request, e.g. 'open OderSo launcher'")
+
+
+class RemoveShortcut(_A):
+    phrase: _s(1, 60)
+
+
 class VoiceSpeed(_A):
     change: Literal["faster", "slower", "normal"] | None = None
     speed: float | None = Field(None, ge=0.5, le=2.0, description="An exact speed, 1.0 = normal")
@@ -225,6 +234,9 @@ ARG_MODELS: dict[str, type[BaseModel]] = {
     "read_webpage": ReadWebpage,
     "ask_web": WebSearch,
     "remember": Remember,
+    "make_shortcut": MakeShortcut,
+    "list_shortcuts": NoArgs,
+    "remove_shortcut": RemoveShortcut,
     "recall": Recall,
     "forget": Forget,
     "news": News,

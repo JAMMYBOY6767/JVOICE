@@ -119,6 +119,7 @@ class Assistant:
         spotify=None,
         spotify_link=None,
         long_memory=None,
+        shortcuts=None,
     ):
         self.cfg, self.secrets, self.bus, self.root = cfg, secrets, bus, root
         self.stt = stt or make_guarded_stt(cfg.stt)
@@ -184,6 +185,15 @@ class Assistant:
             from jammyvoice.tools.longmemory import register_memory
 
             register_memory(self.registry, long_memory, cfg.brain.address)
+        if shortcuts is None and root is not None:
+            from jammyvoice.tools.shortcuts import Shortcuts
+
+            shortcuts = Shortcuts(root / "data" / "shortcuts.json")
+        self.shortcuts = shortcuts
+        if shortcuts is not None:
+            from jammyvoice.tools.shortcuts import register_shortcuts
+
+            register_shortcuts(self.registry, shortcuts, cfg.brain.address, check=self._shortcut_problem)
         if hasattr(self.stt, "set_vocabulary"):
             self.stt.set_vocabulary(self._vocabulary)
         self._routines = {normalise(p): name for name, r in cfg.routines.items() for p in r.phrases}
@@ -205,6 +215,7 @@ class Assistant:
         self._frames: list[np.ndarray] = []
         self._ep = self._new_endpointer()
         self._ptt_held = False
+        self._ptt_tail: tuple[int, float] | None = None  # frames still queued when the key came up
         self._origin = "voice"
         # the wake word fires before "...jarvis" has finished; that tail is not the request
         self._in_wake_tail = False
@@ -340,7 +351,7 @@ class Assistant:
     def ptt_down(self) -> None:
         if self._ptt_held:
             return  # key auto-repeat
-        self._ptt_held = True
+        self._ptt_held, self._ptt_tail = True, None
         self.dispatch(T.PTT_DOWN, source="ptt")
 
     def ptt_up(self) -> None:
@@ -348,11 +359,17 @@ class Assistant:
             return
         self._ptt_held = False
         if self._recording and self.state in _LISTENING_STATES:
-            self._finish_recording(speech_end_at=time.perf_counter())
+            # a busy CPU leaves frames waiting in the mic queue: they hold the end of what you
+            # said, so finish once they're in (live: a 6 s press came out as 0 s of audio)
+            backlog = getattr(getattr(self.mic, "_q", None), "qsize", lambda: 0)()
+            if backlog > 0:
+                self._ptt_tail = (backlog + 1, time.perf_counter())
+            else:
+                self._finish_recording(speech_end_at=time.perf_counter())
 
     def kill(self, source: str = "kill_hotkey") -> None:
         # Right Ctrl is push-to-talk, so Right-Ctrl+Alt+Q starts a recording first: drop it
-        self._ptt_held, self._recording, self._frames = False, False, []
+        self._ptt_held, self._recording, self._frames, self._ptt_tail = False, False, [], None
         self.dispatch(T.KILL, source=source)
 
     # ---------- inputs: audio ----------
@@ -404,6 +421,12 @@ class Assistant:
         if not self._ep.started and prob < self.cfg.vad.speech_threshold and self._quiet_since is None:
             self._quiet_since = time.monotonic()
         self._frames.append(frame)
+        if self._ptt_tail is not None:
+            left, released = self._ptt_tail
+            self._ptt_tail = (left - 1, released) if left > 1 else None
+            if left <= 1:
+                self._finish_recording(speech_end_at=released)
+            return
         if self._ptt_held:
             return  # push-to-talk: the key decides when you're done
         ev = self._ep.feed(prob)
@@ -420,7 +443,7 @@ class Assistant:
 
     def _finish_recording(self, speech_end_at: float) -> None:
         audio = np.concatenate(self._frames) if self._frames else np.zeros(0, np.int16)
-        self._frames, self._recording = [], False
+        self._frames, self._recording, self._ptt_tail = [], False, None
         if self.state is S.CONFIRMING:  # the answer belongs to the turn that asked
             if self._confirm_waiter is not None and not self._confirm_waiter.done():
                 self._confirm_waiter.set_result(("audio", audio))
@@ -541,7 +564,7 @@ class Assistant:
         timer.mark(STT_DONE)
         text = strip_wake(raw)
         self.emit("transcript", tid, text=text)
-        r = route(text, self.cfg.brain, self.aliases, self._routines)
+        text, r = self._route(text)
         timer.mark(ROUTED)
         quiet = origin != "voice"  # follow-up etc: noise and echo end the window silently
         if isinstance(r.intent, KillIntent):
@@ -561,7 +584,7 @@ class Assistant:
         timer = TurnTimer(tid)
         timer.mark(SPEECH_END)
         timer.mark(STT_DONE)
-        r = route(text, self.cfg.brain, self.aliases, self._routines)
+        text, r = self._route(text)
         timer.mark(ROUTED)
         spoke = await self._respond(tid, timer, text, origin, r)
         return "done" if spoke else "drop"
@@ -609,7 +632,7 @@ class Assistant:
         log.info("turn", extra={"turn_id": tid, "origin": origin, "transcript": text,
                                 "reply": reply, "status": status, "latency_ms": timer.durations(),
                                 "stt": getattr(self.stt, "last_engine", ""),
-                                "level": getattr(self.stt, "last_level", 0), **extra})
+                                "speech_level": getattr(self.stt, "last_level", 0), **extra})
         self.emit("turn_done", tid, status=status, latency_ms=timer.durations())
 
     # ---------- tier 0 ----------
@@ -701,6 +724,21 @@ class Assistant:
             return "Couldn't install it. See the log."
         log.info("spotify extension installed")
         return "Installed. Spotify restarted with JammyVoice in it."
+
+    def _route(self, text: str) -> tuple[str, Route]:
+        """Your shortcuts first ("Minecraft Bedrock" -> "open OderSo launcher"), once, then the router."""
+        sc = self.shortcuts.expand(text) if self.shortcuts is not None else None
+        if sc is not None:
+            log.info("shortcut", extra={"phrase": sc.phrase, "does": sc.does})
+            text = sc.does
+        return text, route(text, self.cfg.brain, self.aliases, self._routines)
+
+    async def _shortcut_problem(self, does: str) -> str | None:
+        """Will this shortcut work? An app it opens must exist; anything else the router or model handles."""
+        m = re.fullmatch(r"(?:open|launch|start|run|load)(?: up)? (.+)", normalise(does))
+        if m and m.group(1) not in self.aliases:
+            return f"I can't find an app called {m.group(1)}"
+        return None
 
     async def _notice_fact(self, text: str) -> str | None:
         """Ask the fast model whether the user's own words hold a lasting fact; save it if so.

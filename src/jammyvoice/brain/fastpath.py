@@ -106,6 +106,13 @@ _THIS = r"(?:this|it|this window|the window|that|that window)"
 _APP = r"(?P<app>[a-z0-9' ]{2,40}?)"
 _SIDE = r"(?:the )?(?P<side>left|right|top|bottom)(?: side| half)?(?: of the screen)?"
 _MORE: list[tuple[re.Pattern, str, Callable[[dict], dict]]] = [
+    # voice shortcuts: list and remove (making one is read from the raw words, see _shortcut)
+    (re.compile(r"(?:what|list|show me|show)(?: are)?(?: all)?(?: my| your| the)? (?:voice )?shortcuts"
+                r"|what shortcuts (?:do i have|have i made|are there)"),
+     "list_shortcuts", lambda g: {}),
+    (re.compile(r"(?:delete|remove|forget|get rid of|cancel) (?:the |my |that )?(?:voice )?shortcut(?: for| called)? "
+                r"(?P<p>.{2,60})"),
+     "remove_shortcut", lambda g: {"phrase": g["p"]}),
     # memory ("remember to ..." is a reminder, so the model takes it)
     (re.compile(r"(?:please )?(?:remember|don't forget|keep in mind)(?: that|:)? (?!to )(?P<t>.{3,200})"),
      "remember", lambda g: {"text": g["t"]}),
@@ -208,12 +215,39 @@ def _more(t: str) -> FastIntent | None:
     return None
 
 
+_SHORTCUT_RAW = [
+    # "when I say Minecraft Bedrock, open OderSo launcher" (needs the comma or a joining word)
+    re.compile(r"(?:when(?:ever)?|if) i say (?P<p>.{2,60}?)\s*(?:,|;|:| then\b| - | you should\b| i want you to\b"
+               r"| i mean\b| it means\b| that means\b| please\b)+\s*(?P<d>.{2,200})", re.I),
+    # typed: "Open Minecraft Bedrock = open Oderso launcher.exe"
+    re.compile(r"(?P<p>[^=]{2,60}?)\s*(?:=|->|→)\s*(?P<d>.{2,200})", re.I),
+    # "make a shortcut called movie night to open Netflix"
+    re.compile(r"(?:make|create|add|set up)(?: me)? (?:a |an )?(?:new )?(?:voice )?shortcut(?: called| for| named)? "
+               r"(?P<p>.{2,60}?)\s*(?:,| to| that| which| so it| and make it)+\s+(?P<d>.{2,200})", re.I),
+]
+
+
+def _shortcut(text: str) -> FastIntent | None:
+    raw = strip_wake(text).strip().rstrip(".!?")
+    for rx in _SHORTCUT_RAW:
+        mo = rx.fullmatch(raw)
+        if mo:
+            p = mo.group("p").strip(" ,\"'")
+            d = mo.group("d").strip(" ,\"'")
+            if re.search("[a-zA-Z]{2}", p) and re.search("[a-zA-Z]{2}", d):  # words, not "2+2 = 4"
+                return FastIntent("make_shortcut", {"phrase": p, "does": d})
+    return None
+
+
 def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
     t = normalise(text)
     if not t:
         return None
     if is_kill(t):
         return KillIntent()
+    made = _shortcut(text)
+    if made is not None:
+        return made
     for rx, tool, args in _RULES:
         mo = rx.fullmatch(t)
         if not mo:

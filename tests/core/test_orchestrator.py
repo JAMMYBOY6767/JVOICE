@@ -838,3 +838,39 @@ async def test_names_to_listen_for(tmp_path):
     a.long_memory.add("Their dog is called Biscuit")
     v = a._vocabulary()
     assert "OderSo" in v and "Biscuit" in v and "Claude" in v and "Their" not in v and len(v) <= 45
+
+
+async def test_a_shortcut_runs_what_it_stands_for(tmp_path):
+    from jammyvoice.tools.shortcuts import Shortcuts
+
+    a = make()
+    a.shortcuts = Shortcuts(tmp_path / "s.json")
+    a.shortcuts.add("Minecraft Bedrock", "volume to thirty")
+    said, _ = await _typed_turn(a, "open Minecraft Bedrock")
+    assert said == ["Volume at 30, sir."] and a.client.calls == []
+
+
+async def test_ptt_release_waits_for_frames_still_queued():
+    """Busy CPU: the key comes up while the end of the request is still in the mic queue."""
+    import queue
+
+    heard = []
+
+    class STT(FakeSTT):
+        def transcribe(self, audio):
+            heard.append(audio.size)
+            return "hello"
+
+    a = make(stt=STT())
+    a.mic._q = queue.Queue()
+    a.ptt_down()
+    await asyncio.sleep(0.25)  # ack plays, gate reopens
+    for _ in range(3):
+        a.mic._q.put(FRAME)  # three frames not analysed yet
+    a.ptt_up()
+    assert a.state is S.LISTENING  # not finished: waiting for them
+    for _ in range(4):
+        a.mic._q.get_nowait() if not a.mic._q.empty() else None
+        a.on_frame(FRAME, 0.0, 0.9)
+    await until(lambda: a.state is S.FOLLOWUP)
+    assert heard and heard[0] == 4 * FRAME.size and a._ptt_tail is None

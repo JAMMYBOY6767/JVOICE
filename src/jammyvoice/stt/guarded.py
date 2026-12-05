@@ -82,9 +82,9 @@ class GuardedSTT:
             return self._transcribe(audio)
 
     def _transcribe(self, audio: np.ndarray) -> str:
+        self.last_level = level(audio)  # before trimming: a silent press shows as ~10, not 0
         clip = trim_silence(audio)
         self.last_engine = ""
-        self.last_level = level(clip)
         if clip.size == 0:
             return ""
         clip = louder(clip)

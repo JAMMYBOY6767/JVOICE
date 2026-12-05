@@ -170,3 +170,25 @@ def test_memory_phrases(text, tool, args):
 def test_not_memory(text):
     r = m(text)
     assert not (isinstance(r, FastIntent) and r.tool in ("remember", "forget"))
+
+
+@pytest.mark.parametrize("text,args", [
+    ("Open Minecraft Bedrock = open Oderso launcher.exe", {"phrase": "Open Minecraft Bedrock", "does": "open Oderso launcher.exe"}),
+    ("When I say Minecraft Bedrock, open OderSo launcher.", {"phrase": "Minecraft Bedrock", "does": "open OderSo launcher"}),
+    ("whenever I say movie night then open Netflix", {"phrase": "movie night", "does": "open Netflix"}),
+    ("make a shortcut called chill to play my chill vibes playlist", {"phrase": "chill", "does": "play my chill vibes playlist"}),
+])
+def test_making_shortcuts(text, args):
+    r = m(text)
+    assert isinstance(r, FastIntent) and (r.tool, r.args) == ("make_shortcut", args)
+
+
+@pytest.mark.parametrize("text", ["2+2 = 4", "when i say hello", "what is two plus two"])
+def test_not_shortcuts(text):
+    r = m(text)
+    assert not (isinstance(r, FastIntent) and r.tool == "make_shortcut")
+
+
+def test_list_and_remove_shortcuts():
+    assert m("what shortcuts do I have").tool == "list_shortcuts"
+    assert m("delete the shortcut movie night").args == {"phrase": "movie night"}

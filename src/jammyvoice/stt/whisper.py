@@ -23,7 +23,8 @@ class WhisperSTT:
 
                 compute = "int8" if self.device == "cpu" else "float16"
                 self._model = WhisperModel(self.size, device=self.device, compute_type=compute,
-                                           cpu_threads=os.cpu_count() or 4)
+                                           cpu_threads=max(1, (os.cpu_count() or 2) // 2))
+                # half the cores: the wake word and voice detection must keep up in real time
         return self._model
 
     def warmup(self) -> None:

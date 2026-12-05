@@ -1,0 +1,56 @@
+import pytest
+
+from jammyvoice.tools.registry import Registry
+from jammyvoice.tools.shortcuts import ShortcutRefused, Shortcuts, register_shortcuts
+
+
+@pytest.fixture
+def sc(tmp_path):
+    return Shortcuts(tmp_path / "data" / "shortcuts.json")
+
+
+def test_kept_across_restarts_and_matched_loosely(sc):
+    sc.add("Minecraft Bedrock", "open OderSo launcher.exe")
+    again = Shortcuts(sc.path)
+    for said in ["Minecraft Bedrock.", "minecraft bedrock please", "Open Minecraft Bedrock", "launch minecraft bedrock"]:
+        assert again.expand(said).does == "open OderSo launcher.exe", said
+    assert again.expand("minecraft") is None and again.expand("open minecraft") is None
+
+
+def test_phrase_with_a_verb_also_answers_without_it(sc):
+    sc.add("Open Minecraft Bedrock", "open OderSo launcher")
+    assert sc.expand("minecraft bedrock").does == "open OderSo launcher"
+
+
+@pytest.mark.parametrize("phrase,does", [("stand down", "open notepad"), ("chill", "chill"), ("x", "open notepad"),
+                                         ("movie night", "")])
+def test_refused(sc, phrase, does):
+    with pytest.raises(ShortcutRefused):
+        sc.add(phrase, does)
+
+
+def test_remove_and_replace(sc):
+    sc.add("movie night", "open Netflix")
+    _, old = sc.add("Movie night", "open Disney Plus")
+    assert old.does == "open Netflix" and len(sc) == 1
+    assert sc.remove("the movie night").phrase == "Movie night" and len(sc) == 0
+    assert sc.remove("nothing") is None
+
+
+async def test_tools_check_the_app_exists(sc):
+    r = Registry()
+
+    async def check(does):
+        return "I can't find an app called photoshop" if "photoshop" in does else None
+
+    register_shortcuts(r, sc, "sir", check=check)
+
+    async def call(name, args=None):
+        return await r.get(name).run(r.validate(name, args or {}))
+
+    res = await call("make_shortcut", {"phrase": "Minecraft Bedrock", "does": "open OderSo launcher"})
+    assert res.say == "Done. When you say Minecraft Bedrock, I'll open OderSo launcher."
+    res = await call("make_shortcut", {"phrase": "edit", "does": "open photoshop"})
+    assert not res.ok and "can't find an app called photoshop" in res.say and len(sc) == 1
+    assert (await call("list_shortcuts")).say == "Minecraft Bedrock means open OderSo launcher."
+    assert (await call("remove_shortcut", {"phrase": "minecraft bedrock"})).ok

@@ -670,7 +670,7 @@ class Assistant:
             self.dispatch(T.NO_SPEECH, source=f"{origin}_dropped")
         else:
             self.dispatch(T.REPLY_DONE)
-            if origin == "typed" and self.state is S.FOLLOWUP:
+            if origin in ("typed", "api") and self.state is S.FOLLOWUP:
                 self.dispatch(T.FOLLOWUP_TIMEOUT)
                 self._recording, self._frames = False, []  # typing isn't talking: don't take the room as the next request
 
@@ -724,7 +724,14 @@ class Assistant:
         if why:
             self.emit("show", None, text=why)
 
-    def submit_text(self, text: str) -> str | None:
+    def status(self) -> dict:
+        """Loop thread. For the local API."""
+        g = self.arcade.game if getattr(self, "arcade", None) is not None else None
+        return {"state": self.state.value, "busy": self._turn_id is not None,
+                "game": g.kind if g is not None else None,
+                "tutorial": self.tutor.goal if self.tutor.active else None}
+
+    def submit_text(self, text: str, origin: str = "typed") -> str | None:
         """Loop thread. The overlay's text box. Returns a line to show if it can't be done now."""
         text = " ".join(text.split())[:500]
         if not text:
@@ -754,7 +761,7 @@ class Assistant:
         self.emit("transcript", None, text=text)
         tid = uuid.uuid4().hex[:8]
         self._turn_id = tid
-        self._turn = asyncio.ensure_future(self._run_turn(tid, None, "typed", time.perf_counter(), text=text))
+        self._turn = asyncio.ensure_future(self._run_turn(tid, None, origin, time.perf_counter(), text=text))
         return None
 
     def _log_turn(self, tid, origin, text, reply, status, timer, **extra) -> None:
@@ -1356,7 +1363,7 @@ class Assistant:
                     else:
                         put(await self._run_fast(tid, text, r.intent, origin))
                 else:
-                    ctx = TurnContext(origin if origin in ("voice", "typed") else "followup")
+                    ctx = TurnContext(origin if origin in ("voice", "typed", "api") else "followup")
                     # alongside the answer: did they mention something worth remembering?
                     noticing = (asyncio.ensure_future(self._notice_fact(text))
                                 if self.cfg.brain.auto_remember and self.long_memory is not None

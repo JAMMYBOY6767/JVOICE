@@ -82,10 +82,20 @@ async def _run_core(cfg, secrets, on_ready=None, on_event=None, on_toggle=None, 
 
         tasks.append(asyncio.ensure_future(forward()))
         await asyncio.sleep(0)  # let the subscriber attach before "starting" goes out
-    hk = None
+    hk = api = None
     try:
         print("Loading models...", flush=True)
         await asst.start()
+        try:  # the local API for JammyHub: 127.0.0.1 only, token from .env
+            from jammyvoice.api.server import LocalApi
+
+            api = LocalApi(bus, secrets.api_token.get_secret_value(), status=asst.status,
+                           command=lambda t: asst.submit_text(t, origin="api"), stop=lambda: asst.kill("api"),
+                           host=cfg.api.host, port=cfg.api.port)
+            await api.start()
+        except OSError:
+            log.warning("couldn't open the local API port; the API is off", exc_info=True)
+            api = None
         hk = Hotkeys(cfg.hotkeys, asyncio.get_running_loop(), asst.ptt_down, asst.ptt_up, asst.kill, on_toggle, on_type,
                      on_ptt_cancel=asst.ptt_cancel)
         hk.start()
@@ -96,6 +106,8 @@ async def _run_core(cfg, secrets, on_ready=None, on_event=None, on_toggle=None, 
             on_ready(asst)
         await asst.run_mic()
     finally:
+        if api is not None:
+            await api.aclose()
         if hk is not None:
             hk.stop()
         for t in tasks:

@@ -16,6 +16,7 @@ import random
 import re
 import time
 import uuid
+from dataclasses import replace
 from collections import deque
 from collections.abc import AsyncIterator
 from datetime import datetime
@@ -40,6 +41,9 @@ from jammyvoice.core.events import Event, EventBus
 from jammyvoice.core.latency import FIRST_AUDIO, FIRST_TOKEN, ROUTED, SPEECH_END, STT_DONE, TurnTimer
 from jammyvoice.core.greeting import welcome
 from jammyvoice.core.tutor import Tutor
+from jammyvoice.core.lexicon import Refused as LexRefused
+from jammyvoice.core.lexicon import closest_span, is_music
+from jammyvoice.core.lexicon import parse as parse_teaching
 from jammyvoice.core.phrases import called_by_name, is_echo, is_kill, strip_wake, words
 from jammyvoice.safety.gate import Deny, NeedConfirm, TurnContext, check
 from jammyvoice.safety.policy import Policy
@@ -128,6 +132,7 @@ class Assistant:
         spotify_link=None,
         long_memory=None,
         shortcuts=None,
+        lexicon=None,
     ):
         self.cfg, self.secrets, self.bus, self.root = cfg, secrets, bus, root
         self.stt = stt or make_guarded_stt(cfg.stt)
@@ -202,6 +207,14 @@ class Assistant:
             from jammyvoice.tools.shortcuts import register_shortcuts
 
             register_shortcuts(self.registry, shortcuts, cfg.brain.address, check=self._shortcut_problem)
+        if lexicon is None:
+            from jammyvoice.core.lexicon import Lexicon
+
+            lexicon = Lexicon(root / "data" / "learned.json" if root is not None else None, cfg.learning.auto)
+        self.lexicon = lexicon
+        self._last_heard = ""  # your last request as I heard it, for "I meant ..."
+        self._lex_made: list[str] = []  # what I reinterpreted last turn, not yet challenged
+        self._register_learning()
         self.tutor = Tutor(cfg.tutorial, cfg.brain.address, self._tutor_fingerprint, self._tutor_look,
                            self._tutor_say, self._tutor_free,
                            lambda goal: self.emit("tutorial", None, goal=goal or ""))
@@ -839,14 +852,104 @@ class Assistant:
         return "Installed. Spotify restarted with JammyVoice in it."
 
     def _route(self, text: str) -> tuple[str, Route]:
-        """Your shortcuts first ("Minecraft Bedrock" -> "open OderSo launcher"), once, then the router."""
+        """What you taught me first ("Sean" -> Chon), then your shortcuts ("Minecraft Bedrock" ->
+        "open OderSo launcher"), once, then the router. The kill phrase is never reinterpreted."""
         if self.tutor.active and " ".join(words(strip_wake(text))) in TUTOR_NEXT:
             return text, Route(0, FastIntent("tutorial_next", {}), "tutorial")
+        if is_kill(text):
+            return text, route(text, self.cfg.brain, self.aliases, self._routines)
+        made_before, self._lex_made = self._lex_made, []
+        taught = parse_teaching(strip_wake(text))
+        if taught is not None:
+            got = self._teach(text, taught, made_before)
+            if got is not None:
+                return got
+        for h in made_before:  # you let it stand: a little more sure next time
+            self.lexicon.confirm(h)
+        heard, hints = text, []
+        text, made, hints = self.lexicon.apply(text)
+        if made:
+            log.info("understood", extra={"heard": heard, "understood": text,
+                                          "corrections": [[m.entry.heard, m.entry.meant, m.confidence] for m in made]})
+            self._lex_made = [m.entry.heard for m in made]
+        self._last_heard = heard
         sc = self.shortcuts.expand(text) if self.shortcuts is not None else None
         if sc is not None:
             log.info("shortcut", extra={"phrase": sc.phrase, "does": sc.does})
             text = sc.does
-        return text, route(text, self.cfg.brain, self.aliases, self._routines)
+        r = route(text, self.cfg.brain, self.aliases, self._routines)
+        if hints and r.tier in (1, 2):  # not sure enough to change your words: let the model weigh it
+            text += " [" + "; ".join(f'"{h.entry.heard}" may mean "{h.entry.meant}"' for h in hints) + "]"
+        return text, r
+
+    def _teach(self, text: str, t, made_before: list[str]) -> tuple[str, Route] | None:
+        """'When I say Sean about music I mean Chon' / 'I meant Chon'. None: not a teaching after all."""
+        a = self.cfg.brain.address
+        if t.kind == "teach":
+            try:
+                e = self.lexicon.teach(t.heard, t.meant, t.category)
+            except LexRefused as x:
+                line = f"{x.message}, {a}."
+            else:
+                about = " and we're talking music" if e.category == "music" else ""
+                line = f"Very good, {a}. When you say {e.heard}{about}, I'll take it you mean {e.meant}."
+                log.info("taught", extra={"heard": e.heard, "meant": e.meant, "category": e.category})
+            return text, Route(0, FastIntent("_say", {"text": line}), "learning")
+        # "I meant Chon": which words of the last request should have been Chon?
+        for h in made_before:  # what I changed last time was wrong
+            self.lexicon.doubt(h)
+        if not self._last_heard:
+            return None
+        span = closest_span(strip_wake(self._last_heard), t.meant)
+        if span is None:
+            return None  # nothing to swap: the model can take it from the conversation
+        try:
+            e = self.lexicon.correct(span, t.meant, "music" if is_music(self._last_heard) else "general")
+        except LexRefused:
+            return None
+        log.info("corrected", extra={"heard": span, "meant": t.meant, "learned": e is not None,
+                                     "confidence": e.confidence if e else None})
+        fixed = re.sub(rf"(?<![A-Za-z0-9']){re.escape(span)}(?![A-Za-z0-9'])", t.meant, self._last_heard,
+                       flags=re.I)
+        again, r = self._route(fixed)  # the corrected request runs like any other, through the same gate
+        return again, replace(r, preface=f"Ah, {t.meant}. My apologies, {a}.")
+
+    def _register_learning(self) -> None:
+        a = self.cfg.brain.address
+
+        async def listing(_: A.NoArgs) -> ToolResult:
+            es = self.lexicon.entries
+            if not es:
+                return ToolResult(True, {"count": 0}, f"I haven't learned anything yet, {a}. Tell me, say, "
+                                  "'when I say Sean about music, I mean Chon'.")
+            items = [f"{e.heard} means {e.meant}" + (" in music" if e.category == "music" else "") for e in es]
+            data = {"count": len(es), "entries": [
+                {"heard": e.heard, "meant": e.meant, "category": e.category, "confidence": e.confidence,
+                 "confirmations": e.confirmations, "taught": e.explicit} for e in es[:30]]}
+            first = "; ".join(items[:3]) + (f"; and {len(items) - 3} more" if len(items) > 3 else "")
+            return ToolResult(True, data, f"I've learned {len(es)}, {a}: {first}.", show="\n".join(items))
+
+        async def forgetting(x: A.LearnedForget) -> ToolResult:
+            gone = self.lexicon.forget(x.word)
+            if not gone:
+                return ToolResult(False, {}, f"I haven't learned anything about {x.word}, {a}.")
+            return ToolResult(True, {"forgot": [e.heard for e in gone]},
+                              f"Forgotten. {gone[0].heard} means {gone[0].heard} again, {a}.")
+
+        async def clearing(_: A.NoArgs) -> ToolResult:
+            n = self.lexicon.clear()
+            return ToolResult(True, {"forgot": n}, f"Done, {a}. I've forgotten all {n} of them." if n
+                              else f"There was nothing to forget, {a}.")
+
+        for tool in [
+            Tool("learned_list", "List what I've learned the user means by words I mishear ('Sean' -> Chon).",
+                 A.NoArgs, listing),
+            Tool("learned_forget", "Stop reinterpreting one word I learned (the user says it's wrong).",
+                 A.LearnedForget, forgetting),
+            Tool("learned_clear", "Forget everything learned about what the user means by misheard words.",
+                 A.NoArgs, clearing, readback=lambda _: f"Forget everything I've learned about how you speak, {a}?"),
+        ]:
+            self.registry.register(tool)
 
     async def _shortcut_problem(self, does: str) -> str | None:
         """Will this shortcut work? An app it opens must exist; anything else the router or model handles."""
@@ -891,6 +994,8 @@ class Assistant:
         """Names Whisper should spell right: yours from config, your Desktop launchers, apps you
         use and the names in what you asked to be remembered. Any thread."""
         words = list(self.cfg.stt.vocabulary)
+        if getattr(self, "lexicon", None) is not None:  # what you taught me ("Chon")
+            words += self.lexicon.words()[:15]
         if getattr(self, "shortcuts", None) is not None:  # your shortcut words, so "Chon" isn't heard as "Sean"
             for s in self.shortcuts.all:
                 words.append(s.phrase)
@@ -1196,13 +1301,17 @@ class Assistant:
 
         try:
             try:
+                if r.preface:
+                    put(r.preface)
                 if r.tier is None:
                     status = "empty"
                     put(f"I'm afraid I didn't quite catch that, {a}.")
                 elif r.tier == 0:
                     model = "tier0"
                     timer.mark(FIRST_TOKEN)  # no model: the "first token" is the routing decision
-                    if r.intent.tool == "routine":
+                    if r.intent.tool == "_say":  # learning: a line, no tool
+                        put(r.intent.args["text"])
+                    elif r.intent.tool == "routine":
                         for step in self.cfg.routines[r.intent.args["name"]].steps:
                             if step.say is not None:
                                 put(step.say.replace("{a}", a))

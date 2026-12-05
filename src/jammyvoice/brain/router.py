@@ -19,6 +19,7 @@ class Route:
     intent: FastIntent | KillIntent | None = None
     reason: str = ""
     reasoning: bool = False
+    preface: str = ""  # said before the answer ("Ah, Chon.")
 
 
 def route(text: str, cfg: BrainConfig, aliases: set[str], routines: dict[str, str] | None = None) -> Route:

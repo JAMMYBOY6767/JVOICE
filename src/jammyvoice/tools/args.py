@@ -159,6 +159,10 @@ class RemoveShortcut(_A):
     phrase: _s(1, 60)
 
 
+class LearnedForget(_A):
+    word: _s(1, 40) = Field(description="The word or name to stop reinterpreting, as heard or as meant")
+
+
 class TutorialStart(_A):
     goal: str = Field("", max_length=200,
                       description="What the user wants to do, e.g. 'install OBS'. Empty if they didn't say.")
@@ -260,6 +264,9 @@ ARG_MODELS: dict[str, type[BaseModel]] = {
     "tutorial_start": TutorialStart,
     "tutorial_stop": NoArgs,
     "tutorial_next": NoArgs,
+    "learned_list": NoArgs,
+    "learned_forget": LearnedForget,
+    "learned_clear": NoArgs,
     "spotify_now_playing": NoArgs,
     "spotify_like": SpotifyLike,
     "spotify_queue": SpotifyQueue,

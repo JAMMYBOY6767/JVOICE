@@ -62,7 +62,7 @@ from jammyvoice.tools.scheduler import Scheduler
 from jammyvoice.tools import args as A
 from jammyvoice.tools.registry import Registry, Tool, ToolArgError, ToolResult
 from jammyvoice.tts.eleven import make_tts
-from jammyvoice.tts.split import clean_for_speech
+from jammyvoice.tts.split import clean_for_speech, first_clause
 from jammyvoice.vad.silero import SileroVAD
 from jammyvoice.wake.oww import OwwWake
 
@@ -982,7 +982,10 @@ class Assistant:
             return asked, said
 
         async def visualize(x: A.Visualize) -> ToolResult:
-            if x.topic:
+            if x.material:
+                asked = " ".join(x.material.split())[:200]
+                material = f"Visualise what the user told you, keeping every fact they gave: {x.material}"
+            elif x.topic:
                 asked, material = x.topic, f"Explain and visualise: {x.topic}"
             else:
                 asked, said = last_exchange()
@@ -1542,6 +1545,7 @@ class Assistant:
         self._saying = ""
 
         async def synth() -> None:
+            first = True
             try:
                 while (item := await sentences.get()) is not None:
                     s, played = item if isinstance(item, tuple) else (item, None)
@@ -1552,6 +1556,11 @@ class Assistant:
                         spoken.append(s)
                         self._saying = " ".join(spoken)
                         self.emit("say", tid, text=s)
+                        head, rest = first_clause(s) if first else (s, "")
+                        first = False
+                        if rest:  # start talking on the first few words while the rest renders
+                            pcm_q.put_nowait((await self._loop.run_in_executor(None, self.tts.synthesize, head), None))
+                            s = rest
                         pcm_q.put_nowait((await self._loop.run_in_executor(None, self.tts.synthesize, s), played))
                     elif played is not None:
                         played.set_result(None)

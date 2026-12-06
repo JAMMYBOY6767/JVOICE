@@ -75,6 +75,9 @@ class BrainConfig(_S):
     complexity_keywords: list[str] = ["explain", "compare", "plan", "write", "why"]
     think_harder_phrases: list[str] = ["think harder", "think carefully"]
     complex_word_count: int = 25
+    # these only need the big model when the question itself is long ("why is the sky blue" doesn't)
+    light_keywords: list[str] = ["explain", "why"]
+    light_word_count: int = 12
     max_spoken_sentences: int = Field(6, ge=1, le=20)
     max_tool_rounds: int = 4
     memory_tokens: int = 6000

@@ -29,10 +29,19 @@ class KokoroTTS:
     rate = RATE
 
     def __init__(self, voice: str, models_dir: Path, speed: float = 1.0):
+        import os
+
+        import onnxruntime as ort
         from kokoro_onnx import Kokoro
 
         model, voices = files(models_dir)
-        self._k = Kokoro(str(model), str(voices))
+        # onnxruntime uses one thread per *physical* core by default: on a 2-core, 4-thread laptop
+        # CPU, using all four makes a long sentence come out about a third sooner
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = os.cpu_count() or 0
+        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        session = ort.InferenceSession(str(model), opts, providers=["CPUExecutionProvider"])
+        self._k = Kokoro.from_session(session, str(voices))
         if voice not in self._k.get_voices():
             raise ValueError(f"Kokoro has no voice called {voice}")
         self._voice = voice

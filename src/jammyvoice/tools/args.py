@@ -196,6 +196,7 @@ class KnowledgeView(_A):
 
 class Visualize(_A):
     topic: str = Field("", max_length=200, description="What to draw up. Empty = what was just explained")
+    material: str = Field("", max_length=4000, description="Text the user dictated to be drawn up as it is")
 
 
 class GameAnswer(_A):

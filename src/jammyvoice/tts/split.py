@@ -14,6 +14,24 @@ def clean_for_speech(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+_CLAUSE = re.compile(r"[,;:]\s+|\s+[-\u2013\u2014]\s+")
+
+
+def first_clause(sentence: str, at_most: int = 9, at_least: int = 2, rest_at_least: int = 4) -> tuple[str, str]:
+    """A long opening sentence split at its first comma (or dash), so the voice can start on a few
+    words while it renders the rest: on a slow PC that is the wait before Jarvis speaks."""
+    if len(sentence.split()) < at_least + rest_at_least:
+        return sentence, ""
+    for m in _CLAUSE.finditer(sentence):
+        head = sentence[: m.start() + 1].rstrip() if m.group().strip() in ",;:" else sentence[: m.start()].rstrip()
+        n = len(head.split())
+        if n > at_most:
+            break
+        if n >= at_least and len(sentence[m.end():].split()) >= rest_at_least:
+            return head, sentence[m.end():].strip()
+    return sentence, ""
+
+
 class SentenceSplitter:
     def __init__(self) -> None:
         self._buf = ""

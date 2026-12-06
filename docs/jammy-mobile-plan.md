@@ -61,8 +61,7 @@ tested yet.
    transcribe an empty room. BLOCKED actions stay blocked.
 6. **Phone tools, and routing that knows where a turn came from.** "Play CHON" from the phone must
    not play on the laptop, so for `origin=phone` the fast path and the DJ's MusicPort map music to
-   phone music tools (`phone_music_play`, `phone_music_control`,
-   `phone_now_playing`) that JARVIS can call. They are carried out **on the phone**: the backend
+   a phone tool (`phone_open_music`) that JARVIS can call. They are carried out **on the phone**: the backend
    sends an action and waits for the phone to report success or failure. They never report
    success on their own.
 7. **Showing it on the laptop.** The orb and logs mark actions that came from the phone.
@@ -80,8 +79,8 @@ orb UI · push-to-talk                      api/server.py  (127.0.0.1:8767)
 AVAudioSession (native module)                  ▲
 records 16 kHz mono ──── WSS over ────►  tailscale serve (HTTPS, tailnet only)
 plays Kokoro PCM    ◄─── Tailscale ────      │
-Spotify Web API (PKCE, token in Keychain)     ▼
-  ▲  runs phone_music_* actions        orchestrator: Whisper → lexicon → router →
+opens Spotify via spotify: links        ▼
+  ▲  runs phone_* actions              orchestrator: Whisper → lexicon → router →
   └─────────────── asks ───────────────  Lightning/Ultra → gate → tools → Kokoro
 ```
 
@@ -129,7 +128,7 @@ don't install on a phone. The workable free route:
      anywhere with no PC dev server.
    - Either needs a rebuild only when native code changes.
 4. **Updating keeps your settings.** Installing a new .ipa over the old one with the same bundle ID
-   keeps app data and Keychain items, so pairing and Spotify login survive. Signing in again is
+   keeps app data and Keychain items, so pairing survives. Signing in again is
    only needed if you delete the app.
 
 **What a free account can't sign:** push notifications, App Groups, iCloud and Siri entitlements.
@@ -166,26 +165,26 @@ paid entitlements.
 
 ### Spotify on the iPhone
 
-- **Uses Spotify's official Web API**, controlling the Spotify app on your iPhone through Spotify
-  Connect. Login uses PKCE, so there's no client secret in the app, and the token is kept in the
-  iOS Keychain. You can disconnect from Settings.
-- **You need:**
-  - **Spotify Premium.** Since March 2026, development-mode apps require the app owner to have
-    Premium, and the playback endpoints need Premium anyway.
-  - **A free Spotify developer app** that you create, with up to 5 users, which is fine for you.
-- **What will work:** play an artist, song or playlist by name; pause, resume and skip; what's
-  playing; queue a song; "more like this", where JARVIS picks with the model, the same way the DJ
-  does now.
-- **What won't, honestly:**
-  - **Volume:** Spotify's API usually can't change the volume on an iPhone, and iOS gives apps no
-    way to set the system volume. "Turn it down" will say so and suggest the volume buttons.
-  - **The Spotify app must be awake:** if it hasn't been opened recently, the iPhone isn't an
-    active Connect device and play commands fail with "no active device". Jammy will then say
-    "Open Spotify once and try again", and won't pretend it played.
-  - Development-mode search returns at most 10 results, and Spotify's recommendations endpoint is
-    closed to new apps.
-- **Which Spotify gets controlled:** music asked for from the phone plays on the **phone**
-  (`phone_music_*`). From the PC, it's still the PC's Spotify.
+**Decided 6 Dec 2026: no Spotify Premium.** Since March 2026, Spotify's developer mode (needed for
+both its Web API and its iOS SDK) requires the app owner to have Premium, and its playback
+endpoints need Premium anyway. So Jammy **can't control** Spotify on the phone: no pause, skip,
+volume or "what's playing" from the app. iOS doesn't let one app control another's playback either.
+
+What it **will** do, using only official, supported means:
+- **Open Spotify where you asked.** "Play CHON" or "play instrumental math rock" opens the
+  Spotify app on that artist, song or search through Spotify's official `spotify:` links. You tap
+  play. JARVIS says that's what it did; it never claims the music started.
+- **Find music.** "Find more music like this" and "find me some good CHON songs" go to JARVIS,
+  which answers with the model and web search, the same way the DJ picks now. Each suggestion is a
+  link that opens in Spotify.
+- **Pause, skip and volume** stay on your headphone buttons and the lock-screen controls, which
+  already work with Spotify.
+- **Coexisting with music still applies:** Spotify keeps playing while you talk, and gets quieter
+  while JARVIS answers.
+- **Phone-only.** Music asked for from the phone only ever opens Spotify on the phone (a
+  `phone_open_music` tool). It never starts Spotify on the laptop.
+- **If you get Premium later,** full control through the Web API can be added without changing
+  anything else.
 
 ### Research and PC control
 
@@ -202,14 +201,14 @@ paid entitlements.
 - **Stack:**
   - Expo SDK (current), a development build, TypeScript and Expo Router.
   - `expo-audio` (recording and playback) and `expo-secure-store` (Keychain).
-  - `expo-auth-session` (Spotify PKCE) and `expo-camera` (scanning the pairing QR code).
+  - `expo-camera` (scanning the pairing QR code).
   - The one native module described above. No other dependencies unless one is needed.
 - **Screens:**
   - **Orb (home):** the same small 2D orb as the desktop, expanding to show text. Its states are
     idle, listening, processing, speaking, music, disconnected and error. A compact player bar at
     the bottom, and one push-to-talk button.
   - **Conversation:** swipe up for what you said, what JARVIS said, actions and links.
-  - **Settings:** laptop pairing and connection status, mic choice, Spotify connect and disconnect.
+  - **Settings:** laptop pairing and connection status, and the mic choice.
 - **Reliability:**
   - Reconnects with backoff and shows the real connection status.
   - A request sent while disconnected is never queued and replayed later. The app says it
@@ -228,7 +227,7 @@ paid entitlements.
    build**, then **SideStore install**. This is the first time it's on your phone.
 4. **Push-to-talk, the spoken reply, the Bluetooth mic and output**, with interrupting. These need
    **you to test on the iPhone**, because I can't run a physical iPhone from here.
-5. Spotify (PKCE, the phone music tools, ducking).
+5. Music: Spotify links, the phone music tool and ducking.
 6. Research links, then PC-control confirms on the phone.
 7. The installation guide (`jammy-mobile/INSTALL.md`), every step from zero.
 
@@ -240,11 +239,11 @@ paid entitlements.
   quality and SideStore signing. Those stay marked **untested** until you've tried them and told me
   the result.
 
-### Accounts and costs (all free except Premium)
+### Accounts and costs (all free)
 
 | What | Why | Cost |
 |---|---|---|
 | GitHub account | Cloud macOS builds (no Mac) | Free |
 | Apple ID (secondary recommended) | SideStore signing | Free (7-day refresh) |
 | Tailscale | Secure access away from home | Free personal plan |
-| Spotify developer app | Official playback control | Free, but **needs Premium** |
+| Spotify | Opened by link only (no Premium) | Free |

@@ -44,7 +44,8 @@ class SttConfig(_S):
 
 
 class TtsConfig(_S):
-    engine: Literal["piper", "elevenlabs"] = "piper"
+    engine: Literal["piper", "kokoro", "elevenlabs"] = "piper"
+    kokoro_voice: str = Field("bm_george", pattern=r"^[a-z]{2}_[a-z]{2,20}$")  # the free local voice
     voice: str = "en_GB-alan-medium"  # the local Piper voice (also the fallback for ElevenLabs)
     eleven_voice: str = Field("", pattern=r"^([A-Za-z0-9]{10,40})?$")  # ElevenLabs voice id
     eleven_model: str = Field("eleven_flash_v2_5", pattern=r"^[a-z0-9_]{3,40}$")

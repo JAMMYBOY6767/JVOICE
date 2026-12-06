@@ -26,8 +26,9 @@ stt:
   vocabulary: []            # extra names to listen out for, e.g. [OderSo, Hypixel]; apps and memories are added
 
 tts:
-  engine: elevenlabs        # piper (local) | elevenlabs (online, needs ELEVENLABS_API_KEY in .env)
-  voice: en_GB-alan-medium  # the local voice; also speaks when ElevenLabs can't
+  engine: kokoro            # kokoro (free, on this PC, natural) | piper (local, fastest, robotic) | elevenlabs (online, paid credits)
+  kokoro_voice: bm_george   # British men: bm_george (older, posh), bm_daniel, bm_fable, bm_lewis
+  voice: en_GB-alan-medium  # Piper: the last resort if Kokoro can't load
   eleven_voice: onwK4e9ZLuTAKqWW03F9   # ElevenLabs "Daniel" (built in)
   eleven_model: eleven_flash_v2_5     # fastest; eleven_multilingual_v2 sounds a little richer
   speed: 1.0                # 0.7 slow .. 1.5 fast (Settings has a slider)

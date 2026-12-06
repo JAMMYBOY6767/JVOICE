@@ -109,11 +109,24 @@ class ElevenLabsTTS:
 
 
 def make_tts(cfg, eleven_key: str | None, models_dir):
-    """The voice config.yaml asks for; ElevenLabs without a key falls back to the local voice."""
+    """The voice config.yaml asks for. The local voice behind it (for ElevenLabs without a key or
+    out of credit) is Kokoro when its files are there, else Piper."""
     from jammyvoice.tts.piper import PiperTTS
 
-    def local():
+    def piper():
         return PiperTTS(cfg.voice, models_dir, cfg.speed)
+
+    def local():
+        from jammyvoice.tts import kokoro
+
+        if kokoro.available(models_dir):
+            try:
+                return kokoro.KokoroTTS(cfg.kokoro_voice, models_dir, cfg.speed)
+            except Exception:  # noqa: BLE001 -- a broken Kokoro must not leave me mute
+                log.warning("Kokoro voice failed to load; using Piper", exc_info=True)
+        elif cfg.engine == "kokoro":
+            log.warning("tts.engine is kokoro but models/kokoro/ is missing its files; using Piper")
+        return piper()
 
     if cfg.engine == "elevenlabs":
         if eleven_key:

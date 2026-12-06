@@ -96,6 +96,11 @@ def _is_name(word: str) -> bool:
     return w in _NAME_LIKE or difflib.SequenceMatcher(None, w, _NAME).ratio() >= 0.75
 
 
+def name_position(text: str) -> int | None:
+    """Which word (0-based) sounds like my name, for the log. None if none does."""
+    return next((i for i, m in enumerate(_WORD_SPAN.finditer(text)) if _is_name(m.group())), None)
+
+
 def called_by_name(text: str) -> str | None:
     """'Morning Jarvis' -> '' and 'Jarvis, what time is it' -> 'what time is it': you spoke to me.
     None when the name is not said to me ('I told Jarvis yesterday'). Whisper's spellings count

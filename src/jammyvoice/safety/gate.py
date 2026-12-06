@@ -151,6 +151,13 @@ def describe(tool: str, args: BaseModel, a: str) -> str:
     return f"Run {tool.replace('_', ' ')}, {a}?"
 
 
+# SAFE tools whose worst case, if outside text steered them, is the wrong song or a game move:
+# a song title read back from Spotify mustn't make every next song need a yes. Nothing here
+# can touch files, messages, settings or the shell.
+CONTAINED = frozenset({"spotify_play", "spotify_queue", "spotify_now_playing", "spotify_shuffle", "dj_play",
+                       "dj_why", "game_start", "game_answer", "game_stop", "game_again", "taste_show"})
+
+
 def check(tool: str, args: BaseModel, ctx: TurnContext, policy: Policy, allowlist: CommandAllowlist,
           address: str = "sir") -> Decision:
     klass = policy.class_of(tool)
@@ -162,6 +169,6 @@ def check(tool: str, args: BaseModel, ctx: TurnContext, policy: Policy, allowlis
         klass = SafetyClass.SAFE
     if klass is SafetyClass.CONFIRM:
         return NeedConfirm(f"{describe(tool, args, address)} {_ASK}")
-    if ctx.tainted:
+    if ctx.tainted and tool not in CONTAINED:
         return NeedConfirm(f"That came after reading outside text. {describe(tool, args, address)} {_ASK}")
     return Allow()

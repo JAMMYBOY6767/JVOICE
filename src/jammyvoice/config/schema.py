@@ -24,6 +24,9 @@ class WakeConfig(_S):
     # "Jarvis" with any greeting: when the "hey jarvis" model nearly fires, check the words themselves
     by_name: bool = True
     name_check_from: float = Field(0.03, gt=0, lt=1)  # how near a miss is worth a listen
+    # "Jarvis" without "hey" barely moves the model, so anything this short is always checked
+    # (the words are checked for the name and thrown away, never logged or kept)
+    name_check_short_s: float = Field(3.0, ge=0, le=4)
 
 
 class VadConfig(_S):

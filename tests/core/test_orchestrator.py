@@ -898,12 +898,19 @@ async def test_name_said_about_me_does_not_wake(heard):
     assert a.state is S.IDLE and a.client.calls == []
 
 
-async def test_ordinary_talk_is_never_transcribed():
+async def test_long_ordinary_talk_is_never_transcribed():
     stt = FakeSTT(quick=["Morning, Jarvis."])
     a = make(stt=stt)
-    await speak(a, voiced=12, score=0.0)
+    await speak(a, voiced=110, score=0.0)  # over 3 s and nothing like the wake word
     await asyncio.sleep(0.05)
     assert a.state is S.IDLE and stt.quick == ["Morning, Jarvis."]
+
+
+async def test_just_jarvis_wakes_even_when_the_model_barely_stirs():
+    """'Jarvis' without 'hey' scores near zero on the hey_jarvis model: short speech is checked anyway."""
+    a = make(stt=FakeSTT(quick=["Jarvis."]))
+    await speak(a, voiced=20, score=0.0)
+    await until(lambda: a.state is S.LISTENING)
 
 
 async def test_name_check_can_be_turned_off():

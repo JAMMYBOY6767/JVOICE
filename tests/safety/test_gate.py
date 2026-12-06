@@ -114,3 +114,16 @@ def test_run_command_never_bypasses_blocked(argv):
 
 def test_run_command_other_program_needs_confirm():
     assert isinstance(gate("run_command", RunCommand(argv=["notepad", "x.txt"])), NeedConfirm)
+
+
+def test_music_and_games_stay_easy_after_a_song_title_was_read():
+    from jammyvoice.safety.gate import CONTAINED
+    from jammyvoice.tools.args import DjPlay
+
+    pol = Policy({"dj_play": "SAFE", "open_url": "SAFE"})
+    tainted = TurnContext("voice", True)
+    assert isinstance(check("dj_play", DjPlay(mood="chill"), tainted, pol, CommandAllowlist([])), Allow)
+    assert isinstance(check("open_url", OpenUrl(url="https://example.com"), tainted, pol, CommandAllowlist([])),
+                      NeedConfirm)  # anything else still asks
+    assert not CONTAINED & {"run_command", "open_url", "type_text", "paste", "append_to_file", "power",
+                            "make_shortcut", "remember", "spotify_like", "music_rate", "taste_edit"}

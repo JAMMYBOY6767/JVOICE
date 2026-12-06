@@ -45,7 +45,7 @@ from jammyvoice.arcade.games import is_game_control
 from jammyvoice.core.lexicon import Refused as LexRefused
 from jammyvoice.core.lexicon import closest_span, is_music
 from jammyvoice.core.lexicon import parse as parse_teaching
-from jammyvoice.core.phrases import called_by_name, is_echo, is_kill, strip_wake, words
+from jammyvoice.core.phrases import called_by_name, name_position, is_echo, is_kill, strip_wake, words
 from jammyvoice.safety.gate import Deny, NeedConfirm, TurnContext, check
 from jammyvoice.safety.policy import Policy
 from jammyvoice.safety.untrusted import wrap_untrusted
@@ -583,7 +583,9 @@ class Assistant:
         if ev in ("end", "max"):
             seg, peak = np.concatenate(self._name_frames), self._name_peak
             self._reset_name_listener()
-            if peak >= self.cfg.wake.name_check_from and not self._name_busy:
+            secs = seg.size / self.cfg.audio.sample_rate
+            worth = peak >= self.cfg.wake.name_check_from or 0.25 <= secs <= self.cfg.wake.name_check_short_s
+            if worth and not self._name_busy:
                 self._name_busy = True
                 asyncio.ensure_future(self._check_name(seg, peak))
 
@@ -595,8 +597,10 @@ class Assistant:
         finally:
             self._name_busy = False
         rest = called_by_name(text)
+        # never the words: only how many, and where (if anywhere) something like my name was
         log.info("name check", extra={"called": rest is not None, "score": round(peak, 3),
-                                      "stt_ms": round(1000 * (time.perf_counter() - t))})
+                                      "stt_ms": round(1000 * (time.perf_counter() - t)),
+                                      "words": len(words(text)), "name_at": name_position(text)})
         if rest is None or self.state is not S.IDLE or self._ptt_held:
             return
         self.wake.reset()

@@ -187,12 +187,31 @@ class Cad:
             raise ValueError("outside the 3D folder")
         return r
 
+    def _models(self) -> list[Path]:
+        """The models: .scad files with their .stl beside them. A file with none (a view of how pieces go
+        together, a library) isn't a model to change."""
+        if not self.folder.is_dir():
+            return []
+        return [p for p in self.folder.glob("*.scad") if p.is_file() and p.with_suffix(".stl").is_file()]
+
     def last(self) -> Path | None:
         """The newest model: what "make it taller" changes (also after a restart, or your own edit)."""
-        if not self.folder.is_dir():
-            return None
-        files = [p for p in self.folder.glob("*.scad") if p.is_file()]
+        files = self._models()
         return max(files, key=lambda p: p.stat().st_mtime) if files else None
+
+    def named(self, name: str) -> Path | None:
+        """The model the user named ("the smart glasses", "smart glasses.scad"): same name first, then the
+        newest whose name holds every word they said."""
+        def key(s: str) -> str:
+            return re.sub(r"[^a-z0-9]+", "", s.lower())
+
+        words = [w for w in re.findall(r"[a-z0-9]+", name.lower().replace(".scad", " "))
+                 if w not in {"the", "my", "a", "scad", "file", "model", "3d"}]
+        if not words:
+            return self.last()
+        files = sorted(self._models(), key=lambda p: p.stat().st_mtime, reverse=True)
+        exact = [p for p in files if key(p.stem) == "".join(words)]
+        return (exact or [p for p in files if all(w in key(p.stem) for w in words)] or [None])[0]
 
     def save(self, title: str, code: str) -> Path:
         """A new file, never over an old one: 'Cable Clip.scad', then 'Cable Clip (2).scad'."""

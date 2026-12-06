@@ -88,10 +88,33 @@ def test_saving_never_overwrites_and_last_is_the_newest(tmp_path):
     p2 = cad.save("Cable Clip", CLIP)
     assert p1.name == "Cable Clip.scad" and p2.name == "Cable Clip (2).scad"
     assert p1.read_text() == "my own edit"
+    for p in (p1, p2):
+        p.with_suffix(".stl").write_text(box_stl(1, 1, 1))
     os.utime(p1, (p2.stat().st_mtime + 5,) * 2)  # you edited the first one in OpenSCAD since
     assert cad.last() == p1
     evil = cad.save("../../evil", "cube(1);")
     assert evil.parent == (tmp_path / "3D").resolve()
+
+
+def test_a_scad_without_its_stl_is_not_a_model(tmp_path):
+    import os
+
+    cad = fake_cad(tmp_path, FakeOpenSCAD())
+    glasses = cad.save("Smart Glasses", CLIP)
+    glasses.with_suffix(".stl").write_text(box_stl(1, 1, 1))
+    view = cad.save("Smart Glasses - Assembled", "include <Smart Glasses.scad>")
+    os.utime(view, (glasses.stat().st_mtime + 5,) * 2)  # newer, but only a view of how it goes together
+    assert cad.last() == glasses
+
+
+def test_a_model_found_by_the_name_said(tmp_path):
+    cad = fake_cad(tmp_path, FakeOpenSCAD())
+    for name in ("Smart Glasses", "Cable Clip", "Smart Glasses Case"):
+        cad.save(name, CLIP).with_suffix(".stl").write_text(box_stl(1, 1, 1))
+    assert cad.named("the smart glasses").name == "Smart Glasses.scad"
+    assert cad.named("smartglasses.scad file").name == "Smart Glasses.scad"
+    assert cad.named("glasses case").name == "Smart Glasses Case.scad"
+    assert cad.named("spaceship") is None
 
 
 def test_render_reports_size_or_errors(tmp_path):
@@ -214,12 +237,29 @@ async def test_edit_changes_the_last_model_as_a_new_file(tmp_path):
     taller = CLIP.replace("[length, 12, 10]", "[length, 12, 20]")
     a, asked = _assistant(tmp_path, fake, [f"```openscad\n{taller}```"])
     first = a.cad.save("Cable Clip", CLIP)
+    first.with_suffix(".stl").write_text(box_stl(40, 12, 10))
     res = await _call(a, "model_3d_edit", {"change": "make it 10 mm taller"})
     assert res.ok and res.say == "Done, sir: the cable clip is now 40 by 12 by 20 millimetres. It's open in OpenSCAD."
     assert first.read_text() == CLIP  # the old one is kept
     assert (tmp_path / "Jarvis 3D" / "Cable Clip (2).scad").read_text() == taller
     system, user = asked[0]
     assert system == C.EDIT_SYSTEM and CLIP.strip() in user and "make it 10 mm taller" in user
+
+
+async def test_edit_a_model_by_name(tmp_path):
+    import os
+
+    labelled = CLIP + "// label: CLIP\n"
+    a, asked = _assistant(tmp_path, FakeOpenSCAD(), [f"```openscad\n{labelled}```"])
+    clip = a.cad.save("Cable Clip", CLIP)
+    clip.with_suffix(".stl").write_text(box_stl(40, 12, 10))
+    hook = a.cad.save("Hook", "// title: Hook\ncube(5);")
+    hook.with_suffix(".stl").write_text(box_stl(5, 5, 5))
+    os.utime(clip, (hook.stat().st_mtime - 50,) * 2)  # the hook is newer: the name decides
+    res = await _call(a, "model_3d_edit", {"change": "label each part", "model": "the cable clip"})
+    assert res.ok and "// title: Cable Clip" in asked[0][1] and "Hook" not in asked[0][1]
+    res = await _call(a, "model_3d_edit", {"change": "label it", "model": "spaceship"})
+    assert not res.ok and "can't find a model called spaceship" in res.say
 
 
 async def test_nothing_to_edit_or_no_openscad(tmp_path):

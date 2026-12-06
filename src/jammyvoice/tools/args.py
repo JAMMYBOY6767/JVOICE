@@ -211,7 +211,9 @@ class Model3D(_A):
 
 
 class Model3DEdit(_A):
-    change: _s(2, 600) = Field(description="What to change on the last 3D model, e.g. 'make it 10 mm taller'")
+    change: _s(2, 600) = Field(description="What to change, e.g. 'make it 10 mm taller', 'label each part'")
+    model: str = Field("", max_length=80, description="Which model, by the name the user said, e.g. 'smart "
+                       "glasses'. Empty = the last one made.")
 
 
 class GameAnswer(_A):

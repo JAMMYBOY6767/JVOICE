@@ -1273,7 +1273,12 @@ class Assistant:
                                 " ".join(x.description.split()[:5]), None)
 
         async def model_3d_edit(x: A.Model3DEdit) -> ToolResult:
-            old = await blocking(self.cad.last)
+            if x.model.strip():
+                old = await blocking(self.cad.named, x.model)
+                if old is None:
+                    return ToolResult(False, {}, f"I can't find a model called {x.model} in {self.cad.folder.name}, {a}.")
+            else:
+                old = await blocking(self.cad.last)
             if old is None:
                 return ToolResult(False, {}, f"There's no 3D model to change yet, {a}. Ask me to make one first.")
             try:
@@ -1291,8 +1296,10 @@ class Assistant:
             "description; if the parts are on their screen, call look_at_screen first and pass on what it saw. "
             "Never write OpenSCAD code yourself or with create_file: this tool has it written.", A.Model3D, model_3d))
         self.registry.register(Tool(
-            "model_3d_edit", "Change the last 3D model made with model_3d ('make it 10 mm taller', 'make the hole "
-            "bigger'); saves it as a new version and shows it.", A.Model3DEdit, model_3d_edit))
+            "model_3d_edit", "Change a 3D model in the user's Jarvis 3D folder (Documents/Jarvis 3D): the last one made, "
+            "or one they name ('make it 10 mm taller', 'make the hole bigger', 'label each part of the smart glasses'). "
+            "Saves it as a new version and shows it. It finds and reads the file itself: never use find_files or "
+            "read_file for it.", A.Model3DEdit, model_3d_edit))
 
     async def _ask_senior(self, system: str, user: str, max_tokens: int = 3000) -> str:
         """One long answer from the senior model (the fast one if it fails), for work like 3D models.

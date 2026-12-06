@@ -338,6 +338,9 @@ _FUN = [
     (re.compile(rf"(?:let'?s |can we |shall we |i want to |start |play |begin )?(?:play )?(?:a )?(?:game of |round of )?"
                 rf"(?P<g>{_GAME_RX})(?: game| round)?(?:,? (?:on )?(?P<d>easy|medium|hard)(?: mode| difficulty)?)?"
                 rf"(?: (?:with |of )?(?P<genre>[a-z &'-]{{2,30}}?)(?: music| songs| tracks)?)?(?: please)?"), "game"),
+    (re.compile(r"(?:can you |please |could you )?(?:visuali[sz]e|draw (?:me )?(?:a diagram|a map|it up|that up)|"
+                r"show me (?:that|it|this) visually|map (?:that|it|this) out)(?: (?:that|it|this)(?: for me)?|"
+                r" (?:for me))?(?: (?P<topic>(?!that\b|it\b|this\b).{2,120}?))?(?: for me)?(?: please)?"), "visualize"),
     (re.compile(r"(?:play (?:that |it )?again|another (?:game|round)|rematch|same again|one more (?:game|round))"),
      "again"),
     (re.compile(r"(?:why (?:did you (?:pick|choose)|these|those) (?:these |those |that |this |them )?(?:songs?|tracks?|"
@@ -383,6 +386,8 @@ def _fun(t: str) -> FastIntent | None:
             return FastIntent("music_rate", {"stars": n})
         if kind == "taste":
             return FastIntent("taste_show", {})
+        if kind == "visualize":
+            return FastIntent("visualize", {"topic": (g.get("topic") or "").strip()})
     return None
 
 

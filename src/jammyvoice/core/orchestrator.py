@@ -217,6 +217,7 @@ class Assistant:
         self._lex_made: list[str] = []  # what I reinterpreted last turn, not yet challenged
         self._register_learning()
         self._register_fun()
+        self._register_visualize()
         self.tutor = Tutor(cfg.tutorial, cfg.brain.address, self._tutor_fingerprint, self._tutor_look,
                            self._tutor_say, self._tutor_free,
                            lambda goal: self.emit("tutorial", None, goal=goal or ""))
@@ -953,6 +954,79 @@ class Assistant:
         self.dj = DJ(self._ask_fast, port, self.taste, voice)
         self.arcade = Arcade(self._ask_fast, port, self.taste, voice)
         register_fun(self.registry, self.dj, self.arcade, self.taste, a)
+
+    def _register_visualize(self) -> None:
+        from pathlib import Path as _P
+
+        from jammyvoice.music.dj import parse_json
+        from jammyvoice.tools import visualize as V
+
+        a = self.cfg.brain.address
+        root = _P(self.cfg.visualize.vault).expanduser() if self.cfg.visualize.vault else \
+            _P.home() / "Documents" / "Jarvis"
+        self.vault = V.Vault(root)
+        self.obsidian_config = None  # None = Obsidian's own list (tests point it elsewhere)
+
+        def last_exchange() -> tuple[str, str]:
+            """Your last question and my answer, skipping the "visualize" request itself."""
+            msgs = [m for m in self.memory.window() if m.get("role") in ("user", "assistant")
+                    and isinstance(m.get("content"), str)]
+            asked = said = ""
+            for m in reversed(msgs):
+                text = m["content"]
+                if m["role"] == "assistant" and not said:
+                    said = text
+                elif m["role"] == "user" and said and not re.search(r"\bvisuali[sz]e", text, re.I):
+                    asked = text
+                    break
+            return asked, said
+
+        async def visualize(x: A.Visualize) -> ToolResult:
+            if x.topic:
+                asked, material = x.topic, f"Explain and visualise: {x.topic}"
+            else:
+                asked, said = last_exchange()
+                if not said:
+                    return ToolResult(False, {}, f"There's nothing to visualise yet, {a}. Ask me something "
+                                      "first, or say visualize and a topic.")
+                material = f"Question: {asked}\nAnswer: {said}"
+            plan = None
+            for _ in range(2):  # the fast model now and then garbles its JSON: one more go
+                try:
+                    plan = parse_json(await self._ask_fast(V.VIS_SYSTEM, material[:6000], 1100))
+                except Exception:  # noqa: BLE001
+                    log.warning("visualize: the model didn't answer", exc_info=True)
+                if isinstance(plan, dict) and (plan.get("diagram") or plan.get("points")):
+                    break
+                plan = None
+            if plan is None:
+                return ToolResult(False, {}, f"I'm afraid I couldn't draw that up just now, {a}. Do try again.")
+            try:
+                vault = self.vault
+                drawn = await self._loop.run_in_executor(None, vault.draw, plan, asked or x.topic)
+                registered = await self._loop.run_in_executor(None, V.register, vault.root, self.obsidian_config)
+            except (OSError, ValueError):
+                log.warning("visualize: couldn't write the vault", exc_info=True)
+                return ToolResult(False, {}, f"I couldn't write to the Jarvis vault, {a}.")
+            log.info("visualized", extra={"concepts": len(drawn.concepts), "vault": registered})
+            if registered == "no-obsidian":
+                await self._platform_thread(self._platform.launch, str(drawn.path))
+                return ToolResult(True, {"note": str(drawn.path)}, f"I've written it up, {a}, but Obsidian "
+                                  "doesn't seem to be installed, so it opens as a plain note.")
+            await self._platform_thread(self._platform.launch, vault.uri(drawn.path))
+            ideas = ", ".join(drawn.concepts[:3])
+            line = f"Drawn up in Obsidian, {a}: {drawn.title}" + (f", with {ideas} and more." if ideas else ".")
+            if drawn.new_vault:
+                line += " Press Control G there to see the whole map glow."
+            if registered == "added":
+                line += " If Obsidian says it can't find the vault, close it and ask me again."
+            return ToolResult(True, {"note": str(drawn.path), "title": drawn.title, "ideas": drawn.concepts},
+                              line, show=str(drawn.path))
+
+        self.registry.register(Tool(
+            "visualize", "Draw up an explanation as linked notes with a diagram in the user's Obsidian vault "
+            "'Jarvis' and open it ('visualize', 'visualize that', 'visualise photosynthesis'). Empty topic = "
+            "what you just explained.", A.Visualize, visualize))
 
     async def _ask_fast(self, system: str, user: str, max_tokens: int = 400) -> str:
         """One quick answer from the fast model, for the DJ and the games. Never sees tools."""

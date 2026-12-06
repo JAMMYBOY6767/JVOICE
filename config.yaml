@@ -153,6 +153,7 @@ safety:
     game_answer: SAFE
     game_stop: SAFE
     game_again: SAFE
+    visualize: SAFE          # writes notes only inside its own Obsidian vault, never overwrites
     find_files: SAFE
     open_file: SAFE
     open_folder: SAFE
@@ -186,6 +187,9 @@ tutorial:                   # "tutorial mode, help me install OBS": I watch and 
   look_every_s: 4           # at most one look at the screen this often
   settle_s: 1.5             # the screen must stop changing this long first (checked on this PC)
   idle_stop_min: 20         # stop watching after this long with no progress
+
+visualize:                  # "Visualize": what I just explained, as linked notes and a diagram in Obsidian
+  vault: ""                 # empty = Documents/Jarvis (its own vault; your other vaults are never touched)
 
 learning:                   # "when I say Sean about music I mean Chon", "I meant Chon", "I call Spotify Spot"
   auto: true                # learn from your corrections too, a little more each time (false: only what you teach)

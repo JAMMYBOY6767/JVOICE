@@ -189,6 +189,10 @@ class GameStart(_A):
     genre: str = Field("", max_length=40, description="For music games: a genre to stick to")
 
 
+class Visualize(_A):
+    topic: str = Field("", max_length=200, description="What to draw up. Empty = what was just explained")
+
+
 class GameAnswer(_A):
     text: _s(1, 200)
 
@@ -307,6 +311,7 @@ ARG_MODELS: dict[str, type[BaseModel]] = {
     "game_answer": GameAnswer,
     "game_stop": NoArgs,
     "game_again": NoArgs,
+    "visualize": Visualize,
     "spotify_now_playing": NoArgs,
     "spotify_like": SpotifyLike,
     "spotify_queue": SpotifyQueue,

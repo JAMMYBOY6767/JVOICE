@@ -1,0 +1,120 @@
+import json
+
+import pytest
+
+from jammyvoice.tools.visualize import MAP, Vault, clean_diagram, register, safe_name
+
+PLAN = {"title": "How Black Holes Form", "summary": "A dying giant star collapses.",
+        "diagram": '```mermaid\nflowchart TD\n  A["Massive star"] --> B["Supernova"]\n  B --> C["Black hole"]\n```',
+        "points": ["Needs a star over 20 suns", "The core collapses"],
+        "concepts": [{"name": "Supernova", "about": "A star exploding."},
+                     {"name": "Event Horizon", "about": "The point of no return."},
+                     {"name": "supernova", "about": "duplicate"}]}
+
+
+def test_draws_a_linked_topic_note_and_idea_notes(tmp_path):
+    v = Vault(tmp_path / "Jarvis")
+    d = v.draw(PLAN, "how do black holes form?")
+    assert d.new_vault and d.title == "How Black Holes Form" and d.concepts == ["Supernova", "Event Horizon"]
+    note = d.path.read_text(encoding="utf-8")
+    assert "```mermaid\nflowchart TD" in note and "[[Supernova]] · [[Event Horizon]]" in note
+    assert f"[[{MAP}]]" in note and 'asked: "how do black holes form?"' in note
+    idea = (v.root / "Ideas" / "Supernova.md").read_text(encoding="utf-8")
+    assert "A star exploding." in idea and "- [[How Black Holes Form]]" in idea
+    assert "[[How Black Holes Form]]" in (v.root / f"{MAP}.md").read_text(encoding="utf-8")
+    appearance = json.loads((v.root / ".obsidian" / "appearance.json").read_text())
+    assert appearance["enabledCssSnippets"] == ["jarvis-hologram"]
+    assert (v.root / ".obsidian" / "snippets" / "jarvis-hologram.css").exists()
+
+
+def test_never_overwrites_and_ideas_grow(tmp_path):
+    v = Vault(tmp_path / "Jarvis")
+    first = v.draw(PLAN, "q")
+    first.path.write_text("my own edits", encoding="utf-8")
+    (v.root / ".obsidian" / "appearance.json").write_text("{}")  # you changed the look
+    second = v.draw(PLAN, "q again")
+    assert first.path.read_text(encoding="utf-8") == "my own edits"
+    assert second.title == "How Black Holes Form (2)" and not second.new_vault
+    assert (v.root / ".obsidian" / "appearance.json").read_text() == "{}"
+    idea = (v.root / "Ideas" / "Supernova.md").read_text(encoding="utf-8")
+    assert idea.count("A star exploding.") == 1 and "[[How Black Holes Form (2)]]" in idea
+
+
+def test_names_cannot_escape_the_vault(tmp_path):
+    v = Vault(tmp_path / "Jarvis")
+    d = v.draw({"title": "../../evil", "concepts": [{"name": r"..\..\x", "about": ""}], "points": ["p"]}, "q")
+    assert v.root.resolve() in d.path.resolve().parents
+    assert all(v.root.resolve() in p.resolve().parents for p in (tmp_path / "Jarvis").rglob("*.md"))
+    assert not (tmp_path / "evil.md").exists()
+    assert safe_name('a/b:c*?"<>|#^[x]') == "a b c x"
+
+
+@pytest.mark.parametrize("raw,ok", [("flowchart TD\nA-->B", True), ("```mermaid\ngraph LR\nA-->B\n```", True),
+                                    ("rm -rf /", False), ('flowchart TD\nclick A "http://x"', True)])
+def test_diagram_cleaning(raw, ok):
+    d = clean_diagram(raw)
+    assert bool(d) == ok and "click" not in d
+
+
+def test_register_adds_the_vault_and_keeps_the_others(tmp_path):
+    cfg = tmp_path / "obsidian" / "obsidian.json"
+    cfg.parent.mkdir()
+    cfg.write_text(json.dumps({"vaults": {"abc": {"path": r"C:\Music Theory", "ts": 1, "open": True}}, "x": 1}))
+    assert register(tmp_path / "Jarvis", cfg) == "added"
+    data = json.loads(cfg.read_text())
+    assert data["vaults"]["abc"] == {"path": r"C:\Music Theory", "ts": 1, "open": True} and data["x"] == 1
+    assert len(data["vaults"]) == 2 and cfg.with_suffix(".json.bak").exists()
+    assert register(tmp_path / "Jarvis", cfg) == "known"
+    assert register(tmp_path / "Jarvis", tmp_path / "nope" / "obsidian.json") == "no-obsidian"
+    cfg.write_text("{broken")
+    assert register(tmp_path / "Other", cfg) == "no-obsidian" and cfg.read_text() == "{broken"
+
+
+# ---------- in the assistant ----------
+async def test_visualize_draws_the_last_answer(tmp_path):
+    from tests.core.test_orchestrator import make
+
+    a = make()
+    a.vault = Vault(tmp_path / "Jarvis")
+    cfg = tmp_path / "obsidian" / "obsidian.json"
+    cfg.parent.mkdir()
+    cfg.write_text("{}")
+    a.obsidian_config = cfg
+    seen = []
+
+    async def ask(system, user, n):
+        seen.append(user)
+        return json.dumps(PLAN)
+
+    a._ask_fast = ask
+    a.memory.add({"role": "user", "content": "how do black holes form?"})
+    a.memory.add({"role": "assistant", "content": "A massive star collapses, sir."})
+    a.memory.add({"role": "user", "content": "visualize that"})
+    reg = a.registry
+    res = await reg.get("visualize").run(reg.validate("visualize", {}))
+    assert res.ok and "Drawn up in Obsidian" in res.say and "Supernova" in res.say
+    assert "how do black holes form?" in seen[0] and "A massive star collapses" in seen[0]
+    assert a.fake_platform.calls[-1][0] == "launch" and "obsidian://open?vault=Jarvis&file=Topics/How%20Black" \
+        in a.fake_platform.calls[-1][1]
+
+
+async def test_visualize_with_nothing_said_yet(tmp_path):
+    from tests.core.test_orchestrator import make
+
+    a = make()
+    a.vault = Vault(tmp_path / "Jarvis")
+    res = await a.registry.get("visualize").run(a.registry.validate("visualize", {}))
+    assert not res.ok and "nothing to visualise" in res.say and not (tmp_path / "Jarvis").exists()
+
+
+def test_visualize_is_safe_and_phrases_route():
+    from pathlib import Path
+
+    from jammyvoice.brain.fastpath import match
+    from jammyvoice.config.loader import load_config
+    from jammyvoice.safety.policy import Policy, SafetyClass
+
+    pol = Policy.from_config(load_config(Path(__file__).parents[2] / "config.yaml").safety)
+    assert pol.class_of("visualize") is SafetyClass.SAFE
+    assert match("Jarvis, visualize that", set()).args == {"topic": ""}
+    assert match("visualise black holes", set()).args == {"topic": "black holes"}

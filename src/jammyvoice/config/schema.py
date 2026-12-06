@@ -182,6 +182,11 @@ class TutorialConfig(_S):
     change_threshold: float = Field(2.0, gt=0, le=50.0)  # mean grey difference (0-255) that counts as a change
 
 
+class VisualizeConfig(_S):
+    """"Visualize": what I explained, drawn up as linked notes in an Obsidian vault of its own."""
+    vault: str = ""  # empty = Documents/Jarvis
+
+
 class LearningConfig(_S):
     """What you mean by what I hear ("Sean" -> Chon). Things you teach outright are always kept."""
     auto: bool = True  # learn from "I meant ..." corrections too
@@ -205,4 +210,5 @@ class AppConfig(_S):
     spotify: SpotifyConfig = SpotifyConfig()
     tutorial: TutorialConfig = TutorialConfig()
     learning: LearningConfig = LearningConfig()
+    visualize: VisualizeConfig = VisualizeConfig()
     routines: dict[str, Routine] = {}

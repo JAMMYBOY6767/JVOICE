@@ -26,6 +26,7 @@ import asyncio
 import hmac
 import json
 import logging
+import re
 from collections import deque
 from collections.abc import Callable
 from urllib.parse import parse_qs, urlsplit
@@ -145,7 +146,8 @@ class LocalApi:
                 log.warning("local api: unknown phone")
                 await conn.close(4003, "not paired")
                 return
-            await self._phone(conn, name)
+            app = re.sub(r"[^0-9A-Za-z.\-]", "", str(hello.get("app") or ""))[:16] or "before 1.1.2"
+            await self._phone(conn, name, app)
             return
         if not (kind == "hello" and self._token_ok(hello.get("token"))):
             log.warning("local api: bad token")
@@ -164,12 +166,12 @@ class LocalApi:
             self.bus.unsubscribe(q)
 
     # ---------- a paired phone ----------
-    async def _phone(self, conn, name: str) -> None:
+    async def _phone(self, conn, name: str, app: str = "") -> None:
         link = PhoneLink(name, conn.send)
         link.conn = conn
         self.links.add(link)
         q = self.bus.subscribe()
-        log.info("phone connected", extra={"phone": name})
+        log.info("phone connected", extra={"phone": name, "app": app})
         await link.send({"type": "ready", "status": self._status(), "phone": name})
         sender = asyncio.ensure_future(self._send_events(conn, q, link))
         rec: list[bytes] | None = None
@@ -222,7 +224,12 @@ class LocalApi:
                 elif kind == "action_result":
                     link.resolve(msg.get("id"), {"ok": bool(msg.get("ok")),
                                                  "detail": str(msg.get("detail") or "")[:300],
-                                                 "playing": msg.get("playing") is True})
+                                                 "playing": msg.get("playing") is True,
+                                                 # why it only opened the song: "off" (set to open the
+                                                 # search) or "unsupported" (YouTube Music); None from
+                                                 # an app too old to say
+                                                 "autoplay": msg.get("autoplay")
+                                                 if msg.get("autoplay") in ("off", "unsupported") else None})
                 elif kind == "ping":
                     await link.send({"type": "pong", "status": self._status()})
                 else:

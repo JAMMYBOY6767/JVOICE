@@ -169,6 +169,18 @@ async def test_phone_turns_tell_the_model_where_they_came_from():
     assert "iPhone" not in msgs[0]["content"]
 
 
+async def test_when_the_phone_only_opened_the_song_jarvis_says_why():
+    for autoplay, expect, never in ((None, "out of date", "Play it"), ("off", "Play it", "out of date"),
+                                    ("unsupported", "Tap play", "Jammy")):
+        a = make()
+        q = a.bus.subscribe()
+        link = phone(results=[{"ok": True, "detail": "Amazon Music", "playing": False, "autoplay": autoplay}])
+        a.submit_text("play chon", origin="phone", link=link)
+        await until(lambda: a.state in (S.IDLE, S.FOLLOWUP), timeout=4)
+        line = said(a, q)
+        assert expect in line and never not in line, (autoplay, line)
+
+
 async def test_a_failed_open_is_reported_as_a_failure():
     a = make()
     q = a.bus.subscribe()

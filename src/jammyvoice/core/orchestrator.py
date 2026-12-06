@@ -1205,8 +1205,12 @@ class Assistant:
             if res.get("playing"):  # the phone's shortcut reported that the music app played it
                 return ToolResult(True, {"app": app, "query": query, "playing": True},
                                   f"Playing {query} on {app}, {a}.")
+            hint = {"off": " To have me play songs myself, set Jammy's Settings to \"Play it\".",
+                    "unsupported": ""}.get(res.get("autoplay"),
+                                           " Your Jammy app is out of date: install the latest and I can "
+                                           "play songs for you.")
             return ToolResult(True, {"app": app, "query": query},
-                              f"I've opened {query} in {app}, {a}. Tap play when you're ready.")
+                              f"I've opened {query} in {app}, {a}. Tap play when you're ready.{hint}")
 
         async def pair_phone(_: A.NoArgs) -> ToolResult:
             if self._phone_turn() is not None:

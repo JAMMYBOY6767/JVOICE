@@ -206,8 +206,8 @@ class Visualize(_A):
 
 
 class Model3D(_A):
-    description: _s(3, 600) = Field(description="The part to make, with every size the user said, e.g. "
-                                    "'a 40 mm cable clip for a 6 mm cable'")
+    description: _s(3, 2000) = Field(description="The part to make, with every size and part the user gave (or "
+                                     "look_at_screen saw), e.g. 'a 40 mm cable clip for a 6 mm cable'")
 
 
 class Model3DEdit(_A):

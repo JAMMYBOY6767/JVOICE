@@ -1282,7 +1282,9 @@ class Assistant:
         self.registry.register(Tool(
             "model_3d", "Design a 3D-printable part and show it: writes an OpenSCAD model, renders it to STL and "
             "opens it in OpenSCAD ('make this: a 40 mm cable clip for a 6 mm cable', 'make me a 3D model of a "
-            "phone stand'). Put every size the user said in the description.", A.Model3D, model_3d))
+            "phone stand', 'design a case for these parts'). Put every size and part the user gave in the "
+            "description; if the parts are on their screen, call look_at_screen first and pass on what it saw. "
+            "Never write OpenSCAD code yourself or with create_file: this tool has it written.", A.Model3D, model_3d))
         self.registry.register(Tool(
             "model_3d_edit", "Change the last 3D model made with model_3d ('make it 10 mm taller', 'make the hole "
             "bigger'); saves it as a new version and shows it.", A.Model3DEdit, model_3d_edit))
@@ -1299,7 +1301,8 @@ class Assistant:
             extra = request_options(slot.cfg, False).get("extra_body")
             out = ""
             try:
-                async for d in self.client.stream_chat(slot.id, msgs, extra_body=extra, max_tokens=max_tokens):
+                async for d in self.client.stream_chat(slot.id, msgs, extra_body=extra, max_tokens=max_tokens,
+                                                       read_timeout=90.0 if tier == 2 else 30.0):
                     if isinstance(d, TextDelta):
                         out += d.text
             except Exception:  # noqa: BLE001

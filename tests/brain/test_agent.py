@@ -33,9 +33,10 @@ class Script:
     def __init__(self, *steps):
         self.steps, self.requests = list(steps), []
 
-    async def stream_chat(self, model, messages, tools=None, extra_body=None, max_tokens=512):
+    async def stream_chat(self, model, messages, tools=None, extra_body=None, max_tokens=512, read_timeout=None):
         self.requests.append({"model": model, "messages": [dict(m) for m in messages],
-                              "tools": [t["function"]["name"] for t in tools or []]})
+                              "tools": [t["function"]["name"] for t in tools or []],
+                              "read_timeout": read_timeout})
         step = self.steps.pop(0) if self.steps else say("Done.")
         if isinstance(step, Exception):
             raise step
@@ -137,6 +138,8 @@ async def test_agent_escalate():
     assert out == ["Here is the deep answer."]
     assert [r["model"] for r in script.requests] == ["fast-model", "ultra-model"]
     assert "escalate" not in script.requests[1]["tools"]  # no escalating past the top
+    # tool calls arrive whole once written: the 550B senior gets a longer quiet spell than the fast model
+    assert [r["read_timeout"] for r in script.requests] == [15.0, 45.0]
     assert script.requests[1]["messages"][1]["content"] == "explain relativity"  # same memory
 
 

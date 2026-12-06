@@ -74,6 +74,7 @@ Delta = TextDelta | ToolCallDelta | Done
 
 class LLMClient:
     def __init__(self, secrets: Secrets, connect_timeout: float = 3.0, read_timeout: float = 8.0):
+        self._connect_timeout = connect_timeout  # offline still fails fast, whatever a stream may wait
         self._client = openai.AsyncOpenAI(
             base_url=secrets.nvidia_base_url,
             api_key=secrets.nvidia_api_key.get_secret_value(),
@@ -88,8 +89,13 @@ class LLMClient:
         tools: list[dict[str, Any]] | None = None,
         extra_body: dict[str, Any] | None = None,
         max_tokens: int = 512,
+        read_timeout: float | None = None,
     ) -> AsyncIterator[Delta]:
+        """read_timeout: the longest silence allowed in this stream (default: the client's). Tool calls arrive
+        in one piece when the model has finished them, so a long call is a long silence."""
         kw: dict[str, Any] = dict(model=model, messages=messages, stream=True, max_tokens=max_tokens, temperature=0.4)
+        if read_timeout is not None:
+            kw["timeout"] = openai.Timeout(read_timeout, connect=self._connect_timeout)
         if tools:
             kw["tools"] = tools
         if extra_body:

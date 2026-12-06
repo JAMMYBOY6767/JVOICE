@@ -58,6 +58,10 @@ _CLAIM = re.compile(
 NUDGE = ("You did not call any tool, so nothing happened. If the user asked for an action, call the right tool now; "
          "if none fits, say you can't do that. Never say you did something you did not do.")
 _SECRET_TEXT_TOOLS = {"type_text", "clipboard_write", "create_file"}  # log length + hash, never the text
+# The longest silence a round may have. Tool calls arrive in one piece once the model has written them, so
+# a long call (a part described for a 3D model) is a long quiet spell: the senior model, at 550B, needs
+# more. Being offline still fails in seconds (the connect timeout).
+READ_TIMEOUT_S = {1: 15.0, 2: 45.0}
 
 
 PHONE_ONLY = frozenset({"phone_open_music"})
@@ -277,7 +281,8 @@ class Agent:
         tools = self.registry.openai_schemas(self._offered(tier))
         deltas: list[ToolCallDelta] = []
         try:
-            async for d in self.client.stream_chat(slot.id, messages, tools=tools, extra_body=extra):
+            async for d in self.client.stream_chat(slot.id, messages, tools=tools, extra_body=extra,
+                                                   read_timeout=READ_TIMEOUT_S[tier]):
                 if isinstance(d, TextDelta):
                     if self._on_first_text is not None:
                         self._on_first_text()  # latency: first token from the model
@@ -299,7 +304,8 @@ class Agent:
                                     f"Your last reply could not be used: {self._json_feedback}. {JSON_INSTRUCTIONS}"}]
         raw = ""
         try:
-            async for d in self.client.stream_chat(slot.id, messages, extra_body=extra):
+            async for d in self.client.stream_chat(slot.id, messages, extra_body=extra,
+                                                   read_timeout=READ_TIMEOUT_S[tier]):
                 if isinstance(d, TextDelta):
                     if self._on_first_text is not None:
                         self._on_first_text()

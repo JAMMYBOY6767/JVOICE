@@ -112,6 +112,17 @@ class _AppNames:
 KILL_MAX_S = 2.5  # longest sound the kill listener transcribes while I'm talking
 
 
+_ON_PHONE = re.compile(
+    r"\s+(?:on|in|from|with|using|through)\s+(?:my\s+|the\s+)?(?:i\s?phone|phone|ios|mobile|jammy(?: mobile)?|"
+    r"amazon\s?music|amazon|youtube\s?music|youtube|spotify|music app)(?=\s|$).*$", re.I)
+
+
+def _phone_query(q: str) -> str:
+    """'cliffs of dover on my iOS' -> 'cliffs of dover': where to play it isn't part of the song."""
+    out = _ON_PHONE.sub("", q.strip()).strip(" .,!?")
+    return out or q.strip()
+
+
 class Assistant:
     def __init__(
         self,
@@ -1182,17 +1193,20 @@ class Assistant:
             link = self._phone_turn()
             if link is None:
                 return ToolResult(False, {}, f"That opens music on your phone, {a}. Ask me from Jammy Mobile.")
+            query = _phone_query(x.query) if x.kind != "app" else x.query
             # long enough for an iOS Shortcut to run and hand back to Jammy (Amazon Music auto-play)
-            res = await link.ask({"action": "open_music", "query": x.query, "kind": x.kind}, timeout=30)
+            res = await link.ask({"action": "open_music", "query": query, "kind": x.kind}, timeout=30)
             if not res.get("ok"):
                 why = res.get("detail") or "it didn't work"
                 return ToolResult(False, {"why": why}, f"I couldn't play that on your phone, {a}: {why}")
             app = res.get("detail") or "your music app"
+            if x.kind == "app":
+                return ToolResult(True, {"app": app}, f"I've opened {app} on your phone, {a}.")
             if res.get("playing"):  # the phone's shortcut reported that the music app played it
-                return ToolResult(True, {"app": app, "query": x.query, "playing": True},
-                                  f"Playing {x.query} on {app}, {a}.")
-            return ToolResult(True, {"app": app, "query": x.query},
-                              f"I've opened {x.query} in {app}, {a}. Tap play when you're ready.")
+                return ToolResult(True, {"app": app, "query": query, "playing": True},
+                                  f"Playing {query} on {app}, {a}.")
+            return ToolResult(True, {"app": app, "query": query},
+                              f"I've opened {query} in {app}, {a}. Tap play when you're ready.")
 
         async def pair_phone(_: A.NoArgs) -> ToolResult:
             if self._phone_turn() is not None:
@@ -1216,9 +1230,9 @@ class Assistant:
                 else "There weren't any paired phones."))
 
         self.registry.register(Tool(
-            "phone_open_music", "On the user's phone (only when they're talking to you from Jammy Mobile): open "
-            "their music app (YouTube Music or Amazon Music) on an artist, song, album or search, ready to play. "
-            "You can't pause, skip or see what's playing on the phone.", A.PhoneOpenMusic, phone_open_music))
+            "phone_open_music", "On the user's phone (only when they're talking to you from Jammy Mobile): play or open "
+            "an artist, song, album or search in their music app (Amazon Music or YouTube Music), or with kind "
+            "\"app\" just open the music app. You can't pause, skip or see what's playing on the phone.", A.PhoneOpenMusic, phone_open_music))
         self.registry.register(Tool(
             "pair_phone", "Show a 6-digit code to pair the user's phone with Jammy Mobile ('pair my phone').",
             A.NoArgs, pair_phone))

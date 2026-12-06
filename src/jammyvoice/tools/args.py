@@ -196,7 +196,8 @@ class KnowledgeView(_A):
 
 class PhoneOpenMusic(_A):
     query: _s(1, 120)
-    kind: Literal["search", "artist", "song", "album", "playlist"] = "search"
+    # "app": just open the music app itself (query is then its name)
+    kind: Literal["search", "artist", "song", "album", "playlist", "app"] = "search"
 
 
 class Visualize(_A):

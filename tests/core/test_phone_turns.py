@@ -144,6 +144,31 @@ async def test_when_the_phone_says_it_is_playing_jarvis_says_so():
     assert "Playing radiohead on Amazon Music" in line and "Tap play" not in line
 
 
+async def test_where_to_play_it_is_not_part_of_the_song():
+    from jammyvoice.core.orchestrator import _phone_query
+
+    assert _phone_query("cliffs of dover eric johnson on my ios") == "cliffs of dover eric johnson"
+    assert _phone_query("chon on amazon music") == "chon"
+    assert _phone_query("muse on my phone please") == "muse"
+    assert _phone_query("songs from the big chair") == "songs from the big chair"  # an album title stays
+    a = make()
+    link = phone(results=[{"ok": True, "detail": "Amazon Music", "playing": True}])
+    a.submit_text("play cliffs of dover by eric johnson on my iOS", origin="phone", link=link)
+    await until(lambda: a.state in (S.IDLE, S.FOLLOWUP), timeout=4)
+    acts = [m for m in link.out if isinstance(m, dict) and m.get("type") == "action"]
+    assert acts[0]["query"] == "cliffs of dover eric johnson"
+
+
+async def test_phone_turns_tell_the_model_where_they_came_from():
+    a = make()
+    a.agent._origin = "phone"
+    msgs, _ = a.agent._prepare(a.agent.models[1], 1, False, False)
+    assert "iPhone" in msgs[0]["content"] and "never a PC app" in msgs[0]["content"]
+    a.agent._origin = "voice"
+    msgs, _ = a.agent._prepare(a.agent.models[1], 1, False, False)
+    assert "iPhone" not in msgs[0]["content"]
+
+
 async def test_a_failed_open_is_reported_as_a_failure():
     a = make()
     q = a.bus.subscribe()

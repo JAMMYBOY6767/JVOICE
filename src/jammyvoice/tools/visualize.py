@@ -22,9 +22,12 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
+from jammyvoice.tools import knowledge as K
+
 log = logging.getLogger(__name__)
 
 MAP = "Jarvis Map"
+QUEUE_NOTE = "Review Queue"
 _BAD = re.compile(r'[\\/:*?"<>|#^\[\]\x00-\x1f]')
 _DIAGRAM_START = re.compile(r"^(flowchart|graph|mindmap|timeline|sequenceDiagram|classDiagram|stateDiagram|pie)\b")
 
@@ -180,6 +183,8 @@ class Drawn:
     path: Path
     concepts: list[str]
     new_vault: bool
+    merged_into: str | None = None   # an existing note was updated instead of making a new one
+    stats: dict | None = None        # new, updated, duplicates, merged, contradictions, review
 
 
 class Vault:
@@ -289,22 +294,49 @@ class Vault:
             n += 1
         return p
 
-    def draw(self, plan: dict, asked: str) -> Drawn:
-        new = self.ensure()
-        title = safe_name(plan.get("title") or asked or "Untitled")
-        path = self._unique("Topics", title)
-        title = path.stem
+    @staticmethod
+    def _concepts(plan: dict, title: str) -> list[tuple[str, str]]:
         concepts = []
         for c in plan.get("concepts") or []:
             if isinstance(c, dict) and c.get("name"):
                 name = safe_name(c["name"], 40)
                 if name.lower() not in {x.lower() for x, _ in concepts} and name.lower() != title.lower():
                     concepts.append((name, " ".join(str(c.get("about") or "").split())[:300]))
-        concepts = concepts[:8]
+        return concepts[:8]
+
+    def check(self, plan: dict) -> K.Check:
+        """What already in the vault this plan might duplicate (see knowledge.py)."""
+        self.ensure()
+        title = safe_name(plan.get("title") or "Untitled")
+        return K.check(K.Index(self.root, skip=(MAP,)), plan, [n for n, _ in self._concepts(plan, title)])
+
+    def draw(self, plan: dict, asked: str, chk: K.Check | None = None, judged: K.Verdict | None = None) -> Drawn:
+        """Write the plan up, as one note per thing: a subject the vault already has is added to, an idea
+        it already has (by name or alias, or judged the same) is linked to rather than made again, and
+        anything that disagrees with what's written goes to the Review Queue, unresolved."""
+        new = self.ensure()
+        v = judged or K.Verdict()
+        title = safe_name(plan.get("title") or asked or "Untitled")
+        if chk is None:
+            chk = self.check(plan)
+        stats = {"new": 0, "updated": 0, "duplicates": 0, "merged": 0, "contradictions": 0, "review": 0}
+        concepts = []  # the same idea under the name the vault already uses
+        for name, about in self._concepts(plan, title):
+            same = chk.ideas.get(name) or v.same_ideas.get(name)
+            if same is not None:
+                stats["duplicates"] += 1
+                stats["merged"] += 1
+                name = same.name
+            if name.lower() not in {x.lower() for x, _ in concepts}:
+                concepts.append((name, about))
         points = [" ".join(str(p).split())[:300] for p in (plan.get("points") or []) if str(p).strip()][:8]
         diagram = clean_diagram(plan.get("diagram", ""))
         summary = " ".join(str(plan.get("summary") or "").split())[:800]
         today = self._now().strftime("%Y-%m-%d")
+        if v.same_as is not None and v.same_as.path.is_file():
+            return self._merge(v, chk, plan, asked, concepts, points, diagram, today, new, stats)
+        path = self._unique("Topics", title)
+        title = path.stem
         lines = ["---", f"asked: {json.dumps(' '.join(asked.split())[:200])}", f"date: {today}",
                  "tags: [jarvis]", "---", f"# {title}", ""]
         if summary:
@@ -315,23 +347,99 @@ class Vault:
             lines += ["## Key points"] + [f"- {p}" for p in points] + [""]
         if concepts:
             lines += ["## Ideas", " · ".join(f"[[{n}]]" for n, _ in concepts), ""]
+        if v.related:
+            lines += ["## Related", " · ".join(f"[[{n.name}]]" for n in v.related), ""]
         lines += [f"Back to [[{MAP}]]", ""]
         path.write_text("\n".join(lines), encoding="utf-8")
+        stats["new"] += 1
         for name, about in concepts:
-            self._idea(name, about, title)
+            stats["new" if self._idea(name, about, title) else "updated"] += 1
+        self._contradictions(v, asked, today, stats)
         hub = self._inside(self.root / f"{MAP}.md")
         with hub.open("a", encoding="utf-8") as f:
             f.write(f"- [[{title}]] ({today})\n")
-        return Drawn(title, path, [n for n, _ in concepts], new)
+        self._log(today, title, asked, stats)
+        return Drawn(title, path, [n for n, _ in concepts], new, None, stats)
 
-    def _idea(self, name: str, about: str, topic: str) -> None:
-        # an idea you've met before (in any folder) is added to, never rewritten
+    def _merge(self, v, chk, plan, asked, concepts, points, diagram, today, new, stats) -> Drawn:
+        """The vault already covers this subject: add what's new to that note instead of a second one."""
+        target = self._inside(v.same_as.path)
+        title = target.stem
+        text = target.read_text(encoding="utf-8")
+        stats["duplicates"] += 1
+        stats["merged"] += 1
+        keep = points if v.new_points is None else [p for i, p in enumerate(points) if i in set(v.new_points)]
+        fresh = [(n, a) for n, a in concepts if f"[[{n}]]" not in text and f"[[{n}|" not in text]
+        part = []
+        if keep:
+            part += [f"- {p}" for p in keep]
+        if fresh:
+            part += ["", "Ideas: " + " · ".join(f"[[{n}]]" for n, _ in fresh)]
+        if diagram and "```mermaid" not in text:
+            part += ["", "```mermaid", diagram, "```"]
+        if v.contradictions:
+            part += ["", f"Something here disagrees with what was written before: see [[{QUEUE_NOTE}]]."]
+        if part:
+            asked_line = " ".join(asked.split())[:200]
+            block = "\n".join([f"## Update {today}", f"*Asked:* {json.dumps(asked_line)}", "", *part, "", ""])
+            for marker in (f"Back to [[{MAP}]]", "## Comes up in"):
+                if marker in text:
+                    i = text.rindex(marker)
+                    text = text[:i] + block + text[i:]
+                    break
+            else:
+                text = text.rstrip("\n") + "\n\n" + block
+            target.write_text(text, encoding="utf-8")
+            stats["updated"] += 1
+        for name, about in concepts:
+            stats["new" if self._idea(name, about, title) else "updated"] += 1
+        self._contradictions(v, asked, today, stats)
+        self._log(today, title, asked, stats)
+        return Drawn(title, target, [n for n, _ in concepts], new, title, stats)
+
+    def _report(self, name: str, head: str) -> Path:
+        p = self._inside(self.root / K.REPORTS / f"{name}.md")
+        if not p.exists():
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(head, encoding="utf-8")
+        return p
+
+    def _contradictions(self, v, asked: str, today: str, stats: dict) -> None:
+        if not v.contradictions:
+            return
+        q = self._report(QUEUE_NOTE, f"# {QUEUE_NOTE}\n\nThings only you can settle. Fix the note it points at, "
+                                     "then tick it here.\n\n")
+        with q.open("a", encoding="utf-8") as f:
+            for c in v.contradictions:
+                was = f'it says "{c["existing"]}"; ' if c["existing"] else ""
+                f.write(f'- [ ] [[{c["note"]}]]: {was}what I said on {today} was "{c["new"]}". '
+                        f'Which is right? (from {json.dumps(" ".join(asked.split())[:120])})\n')
+        stats["contradictions"] += len(v.contradictions)
+        stats["review"] += len(v.contradictions)
+
+    def _log(self, today: str, title: str, asked: str, s: dict) -> None:
+        p = self._report(K.LOG, f"# {K.LOG}\n\nEvery time Jarvis writes here, it checks for duplicates first. "
+                                 "One row per write.\n\n| Date | Note | New | Updated | Duplicates | Merged | "
+                                 "Contradictions | For review |\n|---|---|---|---|---|---|---|---|\n")
+        with p.open("a", encoding="utf-8") as f:
+            f.write(f"| {today} | [[{title}]] | {s['new']} | {s['updated']} | {s['duplicates']} | {s['merged']} | "
+                    f"{s['contradictions']} | {s['review']} |\n")
+
+    def _idea(self, name: str, about: str, topic: str) -> bool:
+        """An idea you've met before (in any folder) is added to, never rewritten. True if it was new."""
         existing = next((p for p in self.root.rglob(f"{name}.md") if ".obsidian" not in p.parts), None)
         p = self._inside(existing or self.root / "Ideas" / f"{name}.md")
-        if not p.exists():
+        made = not p.exists()
+        if made:
             p.write_text(f"# {name}\n\n{about}\n\n## Comes up in\n", encoding="utf-8")
+        text = p.read_text(encoding="utf-8")
+        if f"[[{topic}]]" in text.partition("## Comes up in")[2]:
+            return made  # already listed there
         with p.open("a", encoding="utf-8") as f:
+            if "## Comes up in" not in text:
+                f.write(("" if text.endswith("\n") else "\n") + "\n## Comes up in\n")
             f.write(f"- [[{topic}]]\n")
+        return made
 
     def uri(self, note: Path) -> str:
         rel = note.relative_to(self.root).with_suffix("").as_posix()

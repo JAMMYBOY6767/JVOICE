@@ -1001,21 +1001,39 @@ class Assistant:
                 plan = None
             if plan is None:
                 return ToolResult(False, {}, f"I'm afraid I couldn't draw that up just now, {a}. Do try again.")
+            from jammyvoice.tools import knowledge as K
+
+            vault = self.vault
+            chk, judged = None, None
+            try:  # one note per thing: what does the vault already have that this might duplicate?
+                chk = await self._loop.run_in_executor(None, vault.check, plan)
+                if chk.needs_judging:
+                    judged = K.verdict(parse_json(await self._ask_fast(K.JUDGE_SYSTEM, chk.prompt(plan), 700)), chk)
+            except (OSError, ValueError):
+                log.warning("visualize: couldn't check the vault for duplicates", exc_info=True)
+            except Exception:  # noqa: BLE001 - no judgement: only exact name matches are merged
+                log.warning("visualize: the duplicate check didn't answer", exc_info=True)
             try:
-                vault = self.vault
-                drawn = await self._loop.run_in_executor(None, vault.draw, plan, asked or x.topic)
+                drawn = await self._loop.run_in_executor(None, vault.draw, plan, asked or x.topic, chk, judged)
                 registered = await self._loop.run_in_executor(None, V.register, vault.root, self.obsidian_config)
             except (OSError, ValueError):
                 log.warning("visualize: couldn't write the vault", exc_info=True)
                 return ToolResult(False, {}, f"I couldn't write to the Jarvis vault, {a}.")
-            log.info("visualized", extra={"concepts": len(drawn.concepts), "vault": registered})
+            log.info("visualized", extra={"concepts": len(drawn.concepts), "vault": registered, **(drawn.stats or {})})
             if registered == "no-obsidian":
                 await self._platform_thread(self._platform.launch, str(drawn.path))
                 return ToolResult(True, {"note": str(drawn.path)}, f"I've written it up, {a}, but Obsidian "
                                   "doesn't seem to be installed, so it opens as a plain note.")
             await self._platform_thread(self._platform.launch, vault.uri(drawn.path))
             ideas = ", ".join(drawn.concepts[:3])
-            line = f"Drawn up in Obsidian, {a}: {drawn.title}" + (f", with {ideas} and more." if ideas else ".")
+            if drawn.merged_into:
+                line = f"You already have a note on that, {a}: I've added what's new to {drawn.merged_into}."
+            else:
+                line = f"Drawn up in Obsidian, {a}: {drawn.title}" + (f", with {ideas} and more." if ideas else ".")
+            n = (drawn.stats or {}).get("contradictions", 0)
+            if n:
+                line += (" One thing disagrees" if n == 1 else f" {n} things disagree") + \
+                    " with what's written there; it's in your Review Queue to settle."
             if drawn.new_vault:
                 line += " Press Control G there to see the whole map glow."
             if registered == "added":

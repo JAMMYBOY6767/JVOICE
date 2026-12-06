@@ -108,10 +108,42 @@ GRAPH_3D_SETTINGS = {
     "repelForce": 10, "linkForce": 0.01, "useWasmPhysics": True,
 }
 
+# Constellation 3D (github.com/loopman90/constellation-3d): the "knowledge universe", made to be looked at.
+# Only what differs from its defaults; the plugin fills in the rest.
+UNIVERSE_ID = "constellation-three-d"
+UNIVERSE_SETTINGS = {
+    "colors": "prism-flow",
+    "graph": {"includeFloatingNotes": True},
+    "motion": {"animationEnabled": True, "animationStyle": "orbit", "backgroundStyle": "nebula",
+               "backgroundParticles": 140, "glowEnabled": True, "colorAnimationEnabled": True,
+               "lineAnimationStyle": "flow", "cameraSpeed": 0.25, "colorSpeed": 0.25},
+    "display": {"showClusterHalos": True, "showGraphStats": False, "labelSize": 9},
+}
+
+# Jarvis's own small plugin: lets me open a view by link (obsidian://jarvis?view=universe),
+# since Obsidian has no link that runs a command. It only runs the two commands below.
+BRIDGE_ID = "jarvis-bridge"
+VIEWS = {"universe": f"{UNIVERSE_ID}:open-console", "hologram": f"{GRAPH_3D_ID}:open-3d-graph-view"}
+BRIDGE_MANIFEST = {"id": BRIDGE_ID, "name": "Jarvis Bridge", "version": "1.0.0", "minAppVersion": "1.5.0",
+                   "description": "Lets Jarvis open the 3D views when you ask.", "author": "JammyVoice",
+                   "isDesktopOnly": True}
+BRIDGE_JS = """const { Plugin } = require("obsidian");
+const VIEWS = %s;
+module.exports = class JarvisBridge extends Plugin {
+  onload() {
+    this.registerObsidianProtocolHandler("jarvis", (params) => {
+      const id = Object.prototype.hasOwnProperty.call(VIEWS, params.view) ? VIEWS[params.view] : null;
+      if (!id) return;
+      this.app.workspace.onLayoutReady(() => this.app.commands.executeCommandById(id));
+    });
+  }
+};
+""" % json.dumps(VIEWS)
+
 MAP_NOTE = f"""# {MAP}
 
 Everything Jarvis has drawn up for you. Open the graph view (Ctrl+G) to see how it all connects,
-or Ctrl+P, "Open 3d graph" for the hologram.
+or Ctrl+P, "Open 3d graph" for the hologram, or "Open network dashboard" for the knowledge universe.
 
 ## Topics
 """
@@ -191,7 +223,9 @@ class Vault:
             if not p.exists():
                 p.write_text(text, encoding="utf-8")
         self._snippet("jarvis-hologram-3d", HOLOGRAM_3D_CSS)
-        self._install_3d()
+        self._install(GRAPH_3D_ID, GRAPH_3D_SETTINGS)
+        self._install(UNIVERSE_ID, UNIVERSE_SETTINGS)
+        self._bridge()
         return new
 
     def _json(self, p: Path, default):
@@ -212,25 +246,40 @@ class Vault:
             on.append(name)  # add ours; whatever else you set stays
             (ob / "appearance.json").write_text(json.dumps(app, indent=2), encoding="utf-8")
 
-    def _install_3d(self) -> None:
-        """Give the vault the 3D graph plugin, styled as a hologram. Its code is refreshed when a
+    def _install(self, pid: str, settings: dict) -> None:
+        """Give the vault a plugin shipped in models/obsidian/<pid>. Its code is refreshed when a
         newer copy ships; its settings are only written once, so your changes stay."""
-        src = self.plugins / GRAPH_3D_ID if self.plugins else None
+        src = self.plugins / pid if self.plugins else None
         if src is None or not (src / "main.js").is_file() or not (src / "manifest.json").is_file():
             return
-        dst = self.root / ".obsidian" / "plugins" / GRAPH_3D_ID
+        files = {f: (src / f).read_bytes() for f in ("main.js", "manifest.json", "styles.css") if (src / f).is_file()}
+        self._put(pid, files, settings)
+
+    def _bridge(self) -> None:
+        if self.plugins is None:  # no plugins shipped, nothing for it to open
+            return
+        self._put(BRIDGE_ID, {"main.js": BRIDGE_JS.encode(),
+                              "manifest.json": json.dumps(BRIDGE_MANIFEST, indent=2).encode()}, None)
+
+    def _put(self, pid: str, files: dict[str, bytes], settings: dict | None) -> None:
+        dst = self.root / ".obsidian" / "plugins" / pid
         dst.mkdir(parents=True, exist_ok=True)
         have = self._json(dst / "manifest.json", {}).get("version")
-        if have != self._json(src / "manifest.json", {}).get("version"):
-            for f in ("main.js", "manifest.json", "styles.css"):
-                if (src / f).is_file():
-                    (dst / f).write_bytes((src / f).read_bytes())
-        if not (dst / "data.json").exists():
-            (dst / "data.json").write_text(json.dumps(GRAPH_3D_SETTINGS, indent=2), encoding="utf-8")
+        if have != json.loads(files["manifest.json"]).get("version"):
+            for f, data in files.items():
+                (dst / f).write_bytes(data)
+        if settings is not None and not (dst / "data.json").exists():
+            (dst / "data.json").write_text(json.dumps(settings, indent=2), encoding="utf-8")
         listed = self.root / ".obsidian" / "community-plugins.json"
         on = self._json(listed, [])
-        if isinstance(on, list) and GRAPH_3D_ID not in on:
-            listed.write_text(json.dumps(on + [GRAPH_3D_ID], indent=2), encoding="utf-8")
+        if isinstance(on, list) and pid not in on:
+            listed.write_text(json.dumps(on + [pid], indent=2), encoding="utf-8")
+
+    def has(self, pid: str) -> bool:
+        return (self.root / ".obsidian" / "plugins" / pid / "main.js").is_file()
+
+    def view_uri(self, view: str) -> str:
+        return f"obsidian://jarvis?vault={quote(self.name)}&view={quote(view)}"
 
     def _unique(self, folder: str, name: str) -> Path:
         p = self._inside(self.root / folder / f"{name}.md")

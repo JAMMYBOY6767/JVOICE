@@ -154,6 +154,7 @@ safety:
     game_stop: SAFE
     game_again: SAFE
     visualize: SAFE          # writes notes only inside its own Obsidian vault, never overwrites
+    knowledge_view: SAFE     # opens the knowledge universe or the hologram graph in that vault
     find_files: SAFE
     open_file: SAFE
     open_folder: SAFE

@@ -189,6 +189,11 @@ class GameStart(_A):
     genre: str = Field("", max_length=40, description="For music games: a genre to stick to")
 
 
+class KnowledgeView(_A):
+    view: Literal["universe", "hologram"] = Field("universe", description="universe = the knowledge "
+                                                  "universe art piece; hologram = the cyan 3D graph")
+
+
 class Visualize(_A):
     topic: str = Field("", max_length=200, description="What to draw up. Empty = what was just explained")
 
@@ -312,6 +317,7 @@ ARG_MODELS: dict[str, type[BaseModel]] = {
     "game_stop": NoArgs,
     "game_again": NoArgs,
     "visualize": Visualize,
+    "knowledge_view": KnowledgeView,
     "spotify_now_playing": NoArgs,
     "spotify_like": SpotifyLike,
     "spotify_queue": SpotifyQueue,

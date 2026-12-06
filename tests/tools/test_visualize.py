@@ -135,7 +135,7 @@ def test_the_3d_graph_plugin_is_given_and_styled_once(tmp_path):
     dst = ob / "plugins" / "new-3d-graph"
     data = json.loads((dst / "data.json").read_text())
     assert data["backgroundColor"] == "#02090f" and data["useThemeColors"] is False and data["idleRotate"]
-    assert json.loads((ob / "community-plugins.json").read_text()) == ["dataview", "new-3d-graph"]
+    assert json.loads((ob / "community-plugins.json").read_text()) == ["dataview", "new-3d-graph", "jarvis-bridge"]
     app = json.loads((ob / "appearance.json").read_text())
     assert app["theme"] == "moonstone" and app["enabledCssSnippets"] == ["jarvis-hologram", "mine", "jarvis-hologram-3d"]
     (dst / "data.json").write_text('{"backgroundColor": "#ff0000"}')  # you changed it
@@ -144,10 +144,38 @@ def test_the_3d_graph_plugin_is_given_and_styled_once(tmp_path):
     v.draw(PLAN, "q2")
     assert (dst / "main.js").read_text() == "// v2"  # newer code ships
     assert json.loads((dst / "data.json").read_text()) == {"backgroundColor": "#ff0000"}  # your settings stay
-    assert json.loads((ob / "community-plugins.json").read_text()) == ["dataview", "new-3d-graph"]
+    assert json.loads((ob / "community-plugins.json").read_text()) == ["dataview", "new-3d-graph", "jarvis-bridge"]
 
 
 def test_no_plugin_copy_means_no_plugin(tmp_path):
     v = Vault(tmp_path / "Jarvis")
     v.draw(PLAN, "q")
     assert not (v.root / ".obsidian" / "plugins").exists()
+
+
+def test_the_universe_and_the_bridge_come_too(tmp_path):
+    for pid in ("new-3d-graph", "constellation-three-d"):
+        src = tmp_path / "models" / pid
+        src.mkdir(parents=True)
+        (src / "main.js").write_text("//")
+        (src / "manifest.json").write_text(json.dumps({"id": pid, "version": "1"}))
+    v = Vault(tmp_path / "Jarvis", plugins=tmp_path / "models")
+    v.ensure()
+    ob = v.root / ".obsidian"
+    assert json.loads((ob / "community-plugins.json").read_text()) == [
+        "new-3d-graph", "constellation-three-d", "jarvis-bridge"]
+    uni = json.loads((ob / "plugins" / "constellation-three-d" / "data.json").read_text())
+    assert uni["motion"]["animationEnabled"] is True
+    bridge = (ob / "plugins" / "jarvis-bridge" / "main.js").read_text()
+    assert "constellation-three-d:open-console" in bridge and "new-3d-graph:open-3d-graph-view" in bridge
+    assert not (ob / "plugins" / "jarvis-bridge" / "data.json").exists()
+    assert v.has("constellation-three-d") and v.view_uri("universe") == "obsidian://jarvis?vault=Jarvis&view=universe"
+
+
+def test_asking_for_the_universe_is_understood():
+    from jammyvoice.brain.fastpath import match
+    for said, view in [("bring up the knowledge universe", "universe"), ("show me my knowledge universe", "universe"),
+                       ("open the hologram", "hologram"), ("bring up the 3d graph", "hologram")]:
+        got = match(said, set())
+        assert got is not None and got.tool == "knowledge_view" and got.args == {"view": view}, said
+    assert match("visualize black holes", set()).tool == "visualize"

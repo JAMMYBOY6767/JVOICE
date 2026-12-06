@@ -1028,6 +1028,31 @@ class Assistant:
             "'Jarvis' and open it ('visualize', 'visualize that', 'visualise photosynthesis'). Empty topic = "
             "what you just explained.", A.Visualize, visualize))
 
+        async def knowledge_view(x: A.KnowledgeView) -> ToolResult:
+            pid = V.UNIVERSE_ID if x.view == "universe" else V.GRAPH_3D_ID
+            name = "the knowledge universe" if x.view == "universe" else "the hologram"
+            try:
+                await self._loop.run_in_executor(None, vault.ensure)
+                registered = await self._loop.run_in_executor(None, V.register, vault.root)
+            except OSError:
+                log.warning("knowledge_view: couldn't set up the vault", exc_info=True)
+                return ToolResult(False, {}, f"I couldn't get the Jarvis vault ready, {a}.")
+            if registered == "no-obsidian":
+                return ToolResult(False, {}, f"Obsidian doesn't seem to be installed, {a}.")
+            if not vault.has(pid):
+                return ToolResult(False, {}, f"I don't have {name} to hand, {a}. Its plugin isn't in models.")
+            await self._platform_thread(self._platform.launch, vault.view_uri(x.view))
+            line = f"Bringing up {name}, {a}." if x.view == "hologram" else \
+                f"Bringing up the knowledge universe, {a}. Every star is something we've talked through."
+            if registered == "added":
+                line += " If Obsidian says it can't find the vault, close it and ask me again."
+            return ToolResult(True, {"view": x.view}, line)
+
+        self.registry.register(Tool(
+            "knowledge_view", "Open a 3D view of everything in the Jarvis vault: 'universe' (the animated "
+            "knowledge universe, an abstract art piece; 'bring up the knowledge universe') or 'hologram' "
+            "(the cyan 3D graph).", A.KnowledgeView, knowledge_view))
+
     async def _ask_fast(self, system: str, user: str, max_tokens: int = 400) -> str:
         """One quick answer from the fast model, for the DJ and the games. Never sees tools."""
         from jammyvoice.brain.client import TextDelta

@@ -338,6 +338,9 @@ _FUN = [
     (re.compile(rf"(?:let'?s |can we |shall we |i want to |start |play |begin )?(?:play )?(?:a )?(?:game of |round of )?"
                 rf"(?P<g>{_GAME_RX})(?: game| round)?(?:,? (?:on )?(?P<d>easy|medium|hard)(?: mode| difficulty)?)?"
                 rf"(?: (?:with |of )?(?P<genre>[a-z &'-]{{2,30}}?)(?: music| songs| tracks)?)?(?: please)?"), "game"),
+    (re.compile(r"(?:can you |please |could you )?(?:bring up|show me|open|pull up|take me to|launch)?(?: up)? ?"
+                r"(?:the |my )?(?:(?P<u>knowledge universe|universe of (?:my )?(?:knowledge|notes)|knowledge galaxy|"
+                r"constellations?(?: view)?)|(?P<h>hologram(?: graph| view| map)?|3d graph))(?: please)?"), "kview"),
     (re.compile(r"(?:can you |please |could you )?(?:visuali[sz]e|draw (?:me )?(?:a diagram|a map|it up|that up)|"
                 r"show me (?:that|it|this) visually|map (?:that|it|this) out)(?: (?:that|it|this)(?: for me)?|"
                 r" (?:for me))?(?: (?P<topic>(?!that\b|it\b|this\b).{2,120}?))?(?: for me)?(?: please)?"), "visualize"),
@@ -386,6 +389,8 @@ def _fun(t: str) -> FastIntent | None:
             return FastIntent("music_rate", {"stars": n})
         if kind == "taste":
             return FastIntent("taste_show", {})
+        if kind == "kview":
+            return FastIntent("knowledge_view", {"view": "hologram" if g.get("h") else "universe"})
         if kind == "visualize":
             return FastIntent("visualize", {"topic": (g.get("topic") or "").strip()})
     return None

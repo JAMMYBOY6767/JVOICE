@@ -118,3 +118,11 @@ def test_sign_in_does_not_collide_with_the_local_api():
     from jammyvoice.tools.spotify import REDIRECT_PORT
 
     assert REDIRECT_PORT != load_config(Path(__file__).parents[2] / "config.yaml").api.port
+
+
+def test_an_owner_without_premium_is_told_so_not_that_search_broke(tmp_path):
+    said = "Active premium subscription required for the owner of the app."
+    s, _, _ = make(tmp_path, {SEARCH: (403, {"text": said})})
+    with pytest.raises(SpotifyError, match="Premium") as e:
+        s.play("blinding lights")
+    assert "search" not in e.value.message

@@ -82,8 +82,8 @@ def _http(method: str, url: str, *, data: dict | None = None, body: dict | None 
         text = e.read().decode("utf-8", "replace")
         try:
             return e.code, json.loads(text) if text.strip() else {}
-        except ValueError:
-            return e.code, {}
+        except ValueError:  # Spotify sometimes explains a refusal in plain text: keep it
+            return e.code, {"text": text.strip()[:300]}
     except (urllib.error.URLError, TimeoutError, OSError):
         raise SpotifyError("I couldn't reach Spotify") from None
 
@@ -203,8 +203,12 @@ class Spotify:
             {"q": query, "type": kind, "limit": 1}), token=self._token())
         if status == 401:
             raise SpotifyError("Spotify signed me out. Connect it again in Settings")
+        if status == 403 and "premium" in str(d.get("text", "")).lower():
+            raise SpotifyError("Spotify says the account that made the Jammy app on developer.spotify.com "
+                               "needs Premium, and that it can take a few hours to start working after "
+                               "subscribing")
         if status != 200:
-            raise SpotifyError("Spotify's search didn't work")
+            raise SpotifyError(f"Spotify's search didn't work ({status})")
         items = (d.get(kind + "s") or {}).get("items") or []
         items = [i for i in items if i]
         if not items:

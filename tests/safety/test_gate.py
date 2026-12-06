@@ -52,8 +52,22 @@ def test_confirm_readback_names_the_app():
 
 def test_tainted_turn_raises_safe_to_confirm():
     r = gate("open_url", OpenUrl(url="https://example.com"), TurnContext("voice", tainted=True))
-    assert isinstance(r, NeedConfirm)
+    assert isinstance(r, NeedConfirm) and r.tainted_only
     assert "example.com" in r.readback
+
+
+def test_confirm_tools_are_never_taint_only():
+    r = gate("close_app", CloseApp(alias="notepad"), TurnContext("voice", tainted=True))
+    assert isinstance(r, NeedConfirm) and not r.tainted_only  # a yes never carries over for these
+
+
+def test_reading_this_pc_needs_no_yes_after_outside_text():
+    from jammyvoice.tools.args import FindFiles
+
+    pol = Policy({"find_files": SafetyClass.SAFE, "clipboard_read": SafetyClass.SAFE})
+    tainted = TurnContext("voice", tainted=True)
+    assert isinstance(check("find_files", FindFiles(query="x"), tainted, pol, ALLOW), Allow)
+    assert isinstance(check("clipboard_read", NoArgs(), tainted, pol, ALLOW), Allow)
 
 
 @pytest.mark.parametrize("argv", [["ipconfig"], ["systeminfo"], ["ping", "-n", "4", "example.com"], ["IPCONFIG"]])

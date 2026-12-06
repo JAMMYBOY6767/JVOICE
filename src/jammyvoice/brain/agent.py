@@ -121,6 +121,7 @@ class Agent:
         self._on_first_text = on_first_text
         self._tid, self._text = turn_id, text
         self._tainted = ctx.tainted
+        self._approved: set[str] = set()  # said yes to after outside text: not asked again this turn
         self._origin = ctx.origin
         tier = 2 if route.tier == 2 else 1
         reasoning = route.reasoning
@@ -361,11 +362,13 @@ class Agent:
         if isinstance(decision, Deny):
             self._log_action(c.name, args, "denied", decision.reason)
             return f"error: not allowed ({decision.reason}). Tell the user you can't do that.", None
-        if isinstance(decision, NeedConfirm):
+        if isinstance(decision, NeedConfirm) and not (decision.tainted_only and c.name in self._approved):
             self.emit(Event("tool", self._tid, {"name": c.name, "status": "confirm"}))
             if not await self.confirm(decision.readback):
                 self._log_action(c.name, args, "declined", "")
                 return "error: the user declined. Do not retry; acknowledge briefly.", None
+            if decision.tainted_only:  # one yes per tool per turn; CONFIRM tools still ask every time
+                self._approved.add(c.name)
         assert isinstance(decision, (Allow, NeedConfirm))
         tool = self.registry.get(c.name)
         self.emit(Event("tool", self._tid, {"name": c.name, "status": "running"}))

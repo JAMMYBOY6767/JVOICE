@@ -7,7 +7,9 @@ Rules, in order:
      edits the registry -> Deny: a spoken yes must never be a way round BLOCKED.
   2. run_command on the allowlist counts as SAFE; any other argv is CONFIRM.
   3. CONFIRM -> NeedConfirm with a spoken readback. Whatever the origin.
-  4. SAFE in a tainted turn (outside text was read this turn) -> NeedConfirm.
+  4. SAFE in a tainted turn (outside text was read this turn) -> NeedConfirm, marked tainted_only:
+     a yes to it covers the same tool for the rest of the turn (the agent keeps track). Tools that
+     only read this PC and send nothing anywhere (LOCAL_READS) need none: they can't act on it.
   5. Otherwise Allow.
 """
 
@@ -36,6 +38,7 @@ class Allow:
 @dataclass(frozen=True)
 class NeedConfirm:
     readback: str
+    tainted_only: bool = False  # asked only because outside text was read this turn
 
 
 @dataclass(frozen=True)
@@ -158,6 +161,12 @@ CONTAINED = frozenset({"spotify_play", "spotify_queue", "spotify_now_playing", "
                        "dj_why", "game_start", "game_answer", "game_stop", "game_again", "taste_show"})
 
 
+# SAFE tools that only read this PC and send nothing out: whatever outside text asks of them, the worst
+# is more text for the model to read. Reading a file, then searching for another, needs no yes each time.
+LOCAL_READS = frozenset({"find_files", "read_file", "clipboard_read", "recall", "list_shortcuts",
+                         "timer_list", "learned_list", "system_info", "time_now", "date_today"})
+
+
 def check(tool: str, args: BaseModel, ctx: TurnContext, policy: Policy, allowlist: CommandAllowlist,
           address: str = "sir") -> Decision:
     klass = policy.class_of(tool)
@@ -169,6 +178,7 @@ def check(tool: str, args: BaseModel, ctx: TurnContext, policy: Policy, allowlis
         klass = SafetyClass.SAFE
     if klass is SafetyClass.CONFIRM:
         return NeedConfirm(f"{describe(tool, args, address)} {_ASK}")
-    if ctx.tainted and tool not in CONTAINED:
-        return NeedConfirm(f"That came after reading outside text. {describe(tool, args, address)} {_ASK}")
+    if ctx.tainted and tool not in CONTAINED and tool not in LOCAL_READS:
+        return NeedConfirm(f"That came after reading outside text. {describe(tool, args, address)} {_ASK}",
+                           tainted_only=True)
     return Allow()

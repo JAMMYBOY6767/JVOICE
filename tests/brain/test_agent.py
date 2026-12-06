@@ -187,6 +187,23 @@ async def test_agent_taints_after_untrusted():
     assert tool_msg.startswith('<untrusted_data source="clipboard_read">')
 
 
+async def test_after_outside_text_one_yes_per_tool_per_turn():
+    script = Script(call("clipboard_read"),
+                    call("clipboard_read", id_="c2"),  # only reads this PC: no yes needed
+                    call("open_url", '{"url": "https://a.com"}', id_="c3"),
+                    call("open_url", '{"url": "https://b.com"}', id_="c4"),  # yes already given for open_url
+                    call("volume_set", '{"level": 10}', id_="c5"),  # a different tool: asked again
+                    say("Done."))
+    agent, w, asked, *_ = make(script, max_tool_rounds=8)
+    await run(agent, "read my clipboard")
+    assert len(asked) == 2 and "a.com" in asked[0] and "Volume" not in asked[0] and "volume" in asked[1].lower()
+    assert [n for n, _ in w.ran] == ["clipboard_read", "clipboard_read", "open_url", "open_url", "volume_set"]
+    # the next turn starts over: a yes never carries to another request
+    script.steps = [call("clipboard_read", id_="d1"), call("open_url", '{"url": "https://c.com"}', id_="d2"), say("Ok.")]
+    await run(agent, "again")
+    assert len(asked) == 3 and "c.com" in asked[2]
+
+
 async def test_declined_confirm_does_not_run():
     script = Script(call("clipboard_read"), call("open_url", '{"url": "https://evil.com"}', id_="c2"), say("Ok."))
     agent, w, asked, *_ = make(script, confirm_answer=False)

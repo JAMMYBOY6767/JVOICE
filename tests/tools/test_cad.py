@@ -182,6 +182,16 @@ async def test_a_render_error_goes_back_for_one_fix(tmp_path):
     assert sorted(p.name for p in (tmp_path / "Jarvis 3D").iterdir()) == ["Hook.scad", "Hook.stl"]
 
 
+async def test_a_reply_cut_off_mid_file_is_asked_again_shorter(tmp_path):
+    fake = FakeOpenSCAD()
+    a, asked = _assistant(tmp_path, fake, ["```openscad\n// title: Glasses\nmodule frame() {\n  cube([",
+                                           "```openscad\n// title: Glasses\ncube([140, 45, 6]);\n```"])
+    res = await _call(a, "model_3d", {"description": "smart glasses"})
+    assert res.ok and len(fake.runs) == 1  # half a file never reaches OpenSCAD
+    assert "cut off" in asked[1][1] and "cube([\n" not in asked[1][1]
+    assert C.cut_off("```openscad\ncube(1);") and not C.cut_off("```openscad\ncube(1);\n```")
+
+
 async def test_reading_other_files_is_never_rendered(tmp_path):
     fake = FakeOpenSCAD()
     a, asked = _assistant(tmp_path, fake, ['```openscad\nimport("C:/Users/me/secret.stl");\n```',

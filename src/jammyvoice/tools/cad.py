@@ -22,7 +22,10 @@ from pathlib import Path
 from jammyvoice.tools.visualize import safe_name
 
 RENDER_TIMEOUT_S = 150  # CGAL on a laptop: simple parts take seconds, fillets a minute
-MAX_CODE = 20_000
+MAX_CODE = 40_000
+MAX_TOKENS = 8000  # a glasses frame with pockets runs to ~270 lines; 3000 tokens cut it off mid-file
+CUT_OFF = ("your reply was cut off before the end of the file. Write it again, shorter: reuse modules and loops, "
+           "drop long comments, keep every size the user gave")
 ERRORS_MAX = 1200  # of OpenSCAD's complaints, fed back to the model for its one retry
 
 # reads another file: refused (in comments too: simpler, and the model has no reason to write them)
@@ -101,6 +104,11 @@ def extract_code(reply: str) -> str:
     m = _FENCE.search(reply or "")
     code = m.group(1) if m else re.sub(r"^```\w*|```$", "", (reply or "").strip())
     return code.strip()[:MAX_CODE]
+
+
+def cut_off(reply: str) -> bool:
+    """The reply opened a code block and never closed it: the model ran out of room mid-file."""
+    return (reply or "").count("```") % 2 == 1
 
 
 def title_of(code: str, fallback: str) -> str:

@@ -1219,11 +1219,16 @@ class Assistant:
             ask, path, done = request, None, None
             for attempt in range(2):  # one more go with OpenSCAD's errors when the first doesn't render
                 try:
-                    reply = await self._ask_senior(system, ask, 3000)
+                    reply = await self._ask_senior(system, ask, C.MAX_TOKENS)
                 except Exception:  # noqa: BLE001
                     log.warning("model_3d: the model didn't answer", exc_info=True)
                     break
                 code = C.extract_code(reply)
+                if C.cut_off(reply):  # half a file only ever fails to parse: ask for a shorter one
+                    log.info("model_3d: try failed", extra={"attempt": attempt + 1, "problem": "cut off",
+                                                            "chars": len(reply)})
+                    ask = f"{request}\n\nYour last reply failed: {C.CUT_OFF}."
+                    continue
                 problem = C.problem_with(code)
                 if problem is None:
                     try:
@@ -1295,7 +1300,7 @@ class Assistant:
         from jammyvoice.brain.client import TextDelta
         from jammyvoice.brain.prompts import request_options
 
-        msgs = [{"role": "system", "content": system}, {"role": "user", "content": user[:24000]}]
+        msgs = [{"role": "system", "content": system}, {"role": "user", "content": user[:60000]}]
         for tier in (2, 1):
             slot = self.agent.models[tier]
             extra = request_options(slot.cfg, False).get("extra_body")

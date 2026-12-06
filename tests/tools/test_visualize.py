@@ -23,7 +23,7 @@ def test_draws_a_linked_topic_note_and_idea_notes(tmp_path):
     assert "A star exploding." in idea and "- [[How Black Holes Form]]" in idea
     assert "[[How Black Holes Form]]" in (v.root / f"{MAP}.md").read_text(encoding="utf-8")
     appearance = json.loads((v.root / ".obsidian" / "appearance.json").read_text())
-    assert appearance["enabledCssSnippets"] == ["jarvis-hologram"]
+    assert appearance["enabledCssSnippets"] == ["jarvis-hologram", "jarvis-hologram-3d"]
     assert (v.root / ".obsidian" / "snippets" / "jarvis-hologram.css").exists()
 
 
@@ -118,3 +118,36 @@ def test_visualize_is_safe_and_phrases_route():
     assert pol.class_of("visualize") is SafetyClass.SAFE
     assert match("Jarvis, visualize that", set()).args == {"topic": ""}
     assert match("visualise black holes", set()).args == {"topic": "black holes"}
+
+
+def test_the_3d_graph_plugin_is_given_and_styled_once(tmp_path):
+    src = tmp_path / "models" / "new-3d-graph"
+    src.mkdir(parents=True)
+    (src / "main.js").write_text("// v1")
+    (src / "manifest.json").write_text(json.dumps({"id": "new-3d-graph", "version": "1"}))
+    (src / "styles.css").write_text(".x{}")
+    v = Vault(tmp_path / "Jarvis", plugins=tmp_path / "models")
+    ob = v.root / ".obsidian"
+    ob.mkdir(parents=True)
+    (ob / "community-plugins.json").write_text('["dataview"]')
+    (ob / "appearance.json").write_text('{"theme": "moonstone", "enabledCssSnippets": ["jarvis-hologram", "mine"]}')
+    v.draw(PLAN, "q")
+    dst = ob / "plugins" / "new-3d-graph"
+    data = json.loads((dst / "data.json").read_text())
+    assert data["backgroundColor"] == "#02090f" and data["useThemeColors"] is False and data["idleRotate"]
+    assert json.loads((ob / "community-plugins.json").read_text()) == ["dataview", "new-3d-graph"]
+    app = json.loads((ob / "appearance.json").read_text())
+    assert app["theme"] == "moonstone" and app["enabledCssSnippets"] == ["jarvis-hologram", "mine", "jarvis-hologram-3d"]
+    (dst / "data.json").write_text('{"backgroundColor": "#ff0000"}')  # you changed it
+    (src / "main.js").write_text("// v2")
+    (src / "manifest.json").write_text(json.dumps({"id": "new-3d-graph", "version": "2"}))
+    v.draw(PLAN, "q2")
+    assert (dst / "main.js").read_text() == "// v2"  # newer code ships
+    assert json.loads((dst / "data.json").read_text()) == {"backgroundColor": "#ff0000"}  # your settings stay
+    assert json.loads((ob / "community-plugins.json").read_text()) == ["dataview", "new-3d-graph"]
+
+
+def test_no_plugin_copy_means_no_plugin(tmp_path):
+    v = Vault(tmp_path / "Jarvis")
+    v.draw(PLAN, "q")
+    assert not (v.root / ".obsidian" / "plugins").exists()

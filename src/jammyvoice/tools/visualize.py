@@ -69,9 +69,49 @@ HOLOGRAM_CSS = """/* Jarvis hologram: dark glass, cyan glow. Made by JammyVoice;
 }
 """
 
+HOLOGRAM_3D_CSS = """/* Jarvis hologram for the 3D graph: scanlines and a vignette over the glowing nodes. */
+.graph-3d-container::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(0deg, rgba(56, 217, 255, 0.035) 0px, rgba(56, 217, 255, 0.035) 1px,
+                              transparent 1px, transparent 3px),
+    radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, 0.55) 100%);
+}
+.graph-3d-container canvas {
+  filter: saturate(1.25) brightness(1.08) contrast(1.05);
+}
+.graph-3d-settings-panel, .graph-3d-controls-container {
+  border: 1px solid rgba(56, 217, 255, 0.35);
+  box-shadow: 0 0 12px rgba(56, 217, 255, 0.25);
+}
+"""
+
+# New 3D Graph (github.com/Apoo711/obsidian-3d-graph): dark glass, cyan nodes, slow spin
+GRAPH_3D_ID = "new-3d-graph"
+GRAPH_3D_SETTINGS = {
+    "searchQuery": "", "showNeighboringNodes": True, "performanceMode": False, "filters": [],
+    "showAttachments": False, "hideOrphans": False, "showTags": False,
+    "groups": [{"query": f"path:{MAP}", "color": "#ffffff"}, {"query": "path:Topics", "color": "#38d9ff"},
+               {"query": "path:Ideas", "color": "#9be7ff"}],
+    "useThemeColors": False, "colorNode": "#38d9ff", "colorTag": "#9be7ff", "colorAttachment": "#5fb8d6",
+    "colorLink": "#1d7a96", "colorHighlight": "#ffffff", "backgroundColor": "#02090f",
+    "nodeSize": 1.8, "tagNodeSize": 1.0, "attachmentNodeSize": 1.2, "linkThickness": 0.6,
+    "nodeShape": "Sphere", "tagShape": "Tetrahedron", "attachmentShape": "Cube",
+    "showNodeLabels": True, "showLabelsOnHoverOnly": False, "labelDistance": 180, "labelFadeThreshold": 0.8,
+    "labelTextSize": 2.5, "labelTextColorLight": "#000000", "labelTextColorDark": "#cfefff",
+    "labelBackgroundColor": "#02090f", "labelBackgroundOpacity": 0.45, "labelOcclusion": False,
+    "useKeyboardControls": True, "keyboardMoveSpeed": 2.0, "zoomOnClick": True, "rotateSpeed": 1.0,
+    "panSpeed": 1.0, "zoomSpeed": 1.0, "idleRotate": True, "idleRotateSpeed": 4, "centerForce": 0.1,
+    "repelForce": 10, "linkForce": 0.01, "useWasmPhysics": True,
+}
+
 MAP_NOTE = f"""# {MAP}
 
-Everything Jarvis has drawn up for you. Open the graph view (Ctrl+G) to see how it all connects.
+Everything Jarvis has drawn up for you. Open the graph view (Ctrl+G) to see how it all connects,
+or Ctrl+P, "Open 3d graph" for the hologram.
 
 ## Topics
 """
@@ -111,8 +151,9 @@ class Drawn:
 
 
 class Vault:
-    def __init__(self, root: Path, now=datetime.now):
-        self.root, self._now = Path(root), now
+    def __init__(self, root: Path, now=datetime.now, plugins: Path | None = None):
+        """plugins: a folder of Obsidian plugins to give the vault (models/obsidian/<id>/)."""
+        self.root, self._now, self.plugins = Path(root), now, plugins
 
     @property
     def name(self) -> str:
@@ -149,7 +190,47 @@ class Vault:
         for p, text in defaults.items():
             if not p.exists():
                 p.write_text(text, encoding="utf-8")
+        self._snippet("jarvis-hologram-3d", HOLOGRAM_3D_CSS)
+        self._install_3d()
         return new
+
+    def _json(self, p: Path, default):
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return default
+
+    def _snippet(self, name: str, css: str) -> None:
+        ob = self.root / ".obsidian"
+        p = ob / "snippets" / f"{name}.css"
+        if not p.exists():
+            p.write_text(css, encoding="utf-8")
+        app = self._json(ob / "appearance.json", {})
+        on = app.get("enabledCssSnippets") if isinstance(app, dict) else None
+        # only where the hologram look is already on: an appearance you set up yourself is left alone
+        if isinstance(on, list) and "jarvis-hologram" in on and name not in on:
+            on.append(name)  # add ours; whatever else you set stays
+            (ob / "appearance.json").write_text(json.dumps(app, indent=2), encoding="utf-8")
+
+    def _install_3d(self) -> None:
+        """Give the vault the 3D graph plugin, styled as a hologram. Its code is refreshed when a
+        newer copy ships; its settings are only written once, so your changes stay."""
+        src = self.plugins / GRAPH_3D_ID if self.plugins else None
+        if src is None or not (src / "main.js").is_file() or not (src / "manifest.json").is_file():
+            return
+        dst = self.root / ".obsidian" / "plugins" / GRAPH_3D_ID
+        dst.mkdir(parents=True, exist_ok=True)
+        have = self._json(dst / "manifest.json", {}).get("version")
+        if have != self._json(src / "manifest.json", {}).get("version"):
+            for f in ("main.js", "manifest.json", "styles.css"):
+                if (src / f).is_file():
+                    (dst / f).write_bytes((src / f).read_bytes())
+        if not (dst / "data.json").exists():
+            (dst / "data.json").write_text(json.dumps(GRAPH_3D_SETTINGS, indent=2), encoding="utf-8")
+        listed = self.root / ".obsidian" / "community-plugins.json"
+        on = self._json(listed, [])
+        if isinstance(on, list) and GRAPH_3D_ID not in on:
+            listed.write_text(json.dumps(on + [GRAPH_3D_ID], indent=2), encoding="utf-8")
 
     def _unique(self, folder: str, name: str) -> Path:
         p = self._inside(self.root / folder / f"{name}.md")

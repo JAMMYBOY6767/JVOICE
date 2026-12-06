@@ -964,7 +964,7 @@ class Assistant:
         a = self.cfg.brain.address
         root = _P(self.cfg.visualize.vault).expanduser() if self.cfg.visualize.vault else \
             _P.home() / "Documents" / "Jarvis"
-        self.vault = V.Vault(root)
+        self.vault = V.Vault(root, plugins=self.root / "models" / "obsidian" if self.root is not None else None)
         self.obsidian_config = None  # None = Obsidian's own list (tests point it elsewhere)
 
         def last_exchange() -> tuple[str, str]:

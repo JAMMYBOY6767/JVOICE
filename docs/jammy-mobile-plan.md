@@ -1,7 +1,7 @@
 # Jammy Mobile: architecture report and integration plan
 
-Status: **plan, not started.** Written 6 December 2026 after inspecting this repo and researching
-the current Expo, SideStore, Spotify, Tailscale and iOS audio rules. Nothing here has been built or
+Status: **backend built (a1eae70); app next.** Written 6 December 2026 after inspecting this repo and researching
+the current Expo, SideStore, music-app, Tailscale and iOS audio rules. Nothing here has been built or
 tested yet.
 
 ---
@@ -46,8 +46,9 @@ tested yet.
    - **Frame size.** Today's 64 KB cap and JSON-only frames can't carry audio. Push-to-talk audio
      goes up, and Kokoro audio comes down, as **binary frames of 32 KB or less**, each with a small
      header (turn ID and sequence number). The cap stays 64 KB, so no frame is ever large.
-2. **Phone pairing.** A separate, revocable token for each phone, shown once on the PC as a QR
-   code. The desktop token is never put on the phone.
+2. **Phone pairing.** Say "pair my phone" on the PC (it asks first): a 6-digit code shows for 5
+   minutes. Typed into the app once, it gets the phone its own revocable token (only a hash is kept
+   on the PC). "Forget my phones" revokes them all. The desktop token is never put on the phone.
 3. **Audio in.** A push-to-talk recording sent as chunks followed by an "end" message, about
    30 s at most. The phone records **16 kHz mono 16-bit linear PCM (WAV)** with expo-audio's
    LINEARPCM settings, so the PC needs no decoder. It goes through the same STT and turn as the
@@ -79,7 +80,7 @@ orb UI · push-to-talk                      api/server.py  (127.0.0.1:8767)
 AVAudioSession (native module)                  ▲
 records 16 kHz mono ──── WSS over ────►  tailscale serve (HTTPS, tailnet only)
 plays Kokoro PCM    ◄─── Tailscale ────      │
-opens Spotify via spotify: links        ▼
+opens YT Music / Amazon Music links   ▼
   ▲  runs phone_* actions              orchestrator: Whisper → lexicon → router →
   └─────────────── asks ───────────────  Lightning/Ultra → gate → tools → Kokoro
 ```
@@ -149,11 +150,11 @@ paid entitlements.
   - **"Phone mic":** records with the iPhone's microphone, so the music stays in full quality.
   - It will be a setting. Which one sounds better with your Sony CH520 can only be decided by
     trying it.
-- **Keeping Spotify playing.** Without a mixing option, activating Jammy's audio session would
-  **pause** Spotify. The recording session is `playAndRecord` with `mixWithOthers` (or
+- **Keeping your music playing.** Without a mixing option, activating Jammy's audio session would
+  **pause** your music. The recording session is `playAndRecord` with `mixWithOthers` (or
   `duckOthers`), so pressing the button doesn't stop the music.
 - **Ducking.** While JARVIS speaks, the app uses the `playback` category with `duckOthers`, so
-  Spotify gets quieter. When it finishes, the app deactivates its audio session with
+  the music gets quieter. When it finishes, the app deactivates its audio session with
   `notifyOthersOnDeactivation`, which restores the volume.
 - **Interrupting.** Pressing the button while JARVIS talks stops the audio on the phone, sends
   `stop` (the same as the kill switch) and starts listening.
@@ -163,28 +164,36 @@ paid entitlements.
 - **Native module.** expo-audio doesn't expose all of these options, so a small Swift module
   (Expo Modules API) owns the audio session. Recording and playback still use expo-audio.
 
-### Spotify on the iPhone
+### Music on the iPhone: YouTube Music and Amazon Music
 
-**Decided 6 Dec 2026: no Spotify Premium.** Since March 2026, Spotify's developer mode (needed for
-both its Web API and its iOS SDK) requires the app owner to have Premium, and its playback
-endpoints need Premium anyway. So Jammy **can't control** Spotify on the phone: no pause, skip,
-volume or "what's playing" from the app. iOS doesn't let one app control another's playback either.
+**Decided 6 Dec 2026:** you don't use Spotify on the phone; you use **YouTube Music** or **Amazon
+Music**. Neither offers a public API or SDK that lets another app play, pause, skip or read what's
+playing, and iOS doesn't let one app control another's playback. So Jammy **opens** music; it
+doesn't **control** it.
 
-What it **will** do, using only official, supported means:
-- **Open Spotify where you asked.** "Play CHON" or "play instrumental math rock" opens the
-  Spotify app on that artist, song or search through Spotify's official `spotify:` links. You tap
-  play. JARVIS says that's what it did; it never claims the music started.
+What it does, using only ordinary web links:
+- **Open the music app where you asked.** "Play CHON" sends the phone an `open_music` action
+  (query, and whether it's an artist, song, album, playlist or a search). The phone builds a link
+  for your chosen app:
+  - YouTube Music: `https://music.youtube.com/search?q=<query>`
+  - Amazon Music: `https://music.amazon.co.uk/search/<query>` (your region's site)
+- **Honest about what happened.** Neither service documents that these links open its app, so the
+  phone opens them with iOS's `universalLinksOnly` option, which says **yes only if the app itself
+  took the link**. If it didn't, the phone opens the same page in Safari and reports that instead,
+  and JARVIS says "I've opened that on the YouTube Music website", not that the app opened. If
+  nothing opens, JARVIS says it couldn't. It never says the music started: you tap play.
+  **Untested until tried on your iPhone.**
+- **Choosing the app:** a setting in Jammy Mobile (YouTube Music or Amazon Music). "Play it on
+  Amazon Music" could be added later.
 - **Find music.** "Find more music like this" and "find me some good CHON songs" go to JARVIS,
   which answers with the model and web search, the same way the DJ picks now. Each suggestion is a
-  link that opens in Spotify.
+  link that opens in your music app.
 - **Pause, skip and volume** stay on your headphone buttons and the lock-screen controls, which
-  already work with Spotify.
-- **Coexisting with music still applies:** Spotify keeps playing while you talk, and gets quieter
-  while JARVIS answers.
-- **Phone-only.** Music asked for from the phone only ever opens Spotify on the phone (a
-  `phone_open_music` tool). It never starts Spotify on the laptop.
-- **If you get Premium later,** full control through the Web API can be added without changing
-  anything else.
+  already work with both apps. Asked from the phone, JARVIS says so instead of pretending.
+- **Coexisting with music still applies:** your music keeps playing while you talk, and gets
+  quieter while JARVIS answers.
+- **Phone-only.** Music asked for from the phone only ever opens on the phone (the
+  `phone_open_music` tool, built). It never starts Spotify on the laptop; laptop music is unchanged.
 
 ### Research and PC control
 
@@ -201,7 +210,6 @@ What it **will** do, using only official, supported means:
 - **Stack:**
   - Expo SDK (current), a development build, TypeScript and Expo Router.
   - `expo-audio` (recording and playback) and `expo-secure-store` (Keychain).
-  - `expo-camera` (scanning the pairing QR code).
   - The one native module described above. No other dependencies unless one is needed.
 - **Screens:**
   - **Orb (home):** the same small 2D orb as the desktop, expanding to show text. Its states are
@@ -227,7 +235,7 @@ What it **will** do, using only official, supported means:
    build**, then **SideStore install**. This is the first time it's on your phone.
 4. **Push-to-talk, the spoken reply, the Bluetooth mic and output**, with interrupting. These need
    **you to test on the iPhone**, because I can't run a physical iPhone from here.
-5. Music: Spotify links, the phone music tool and ducking.
+5. Music: YouTube Music / Amazon Music links, the phone music tool (backend done) and ducking.
 6. Research links, then PC-control confirms on the phone.
 7. The installation guide (`jammy-mobile/INSTALL.md`), every step from zero.
 
@@ -246,4 +254,4 @@ What it **will** do, using only official, supported means:
 | GitHub account | Cloud macOS builds (no Mac) | Free |
 | Apple ID (secondary recommended) | SideStore signing | Free (7-day refresh) |
 | Tailscale | Secure access away from home | Free personal plan |
-| Spotify | Opened by link only (no Premium) | Free |
+| YouTube Music or Amazon Music | Opened by link only (your existing app and plan) | No change |

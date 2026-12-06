@@ -134,6 +134,16 @@ async def test_play_from_the_phone_opens_the_phones_music_app_and_reports_what_h
     assert not a.fake_platform.calls or all("spotify" not in str(c) for c in a.fake_platform.calls)
 
 
+async def test_when_the_phone_says_it_is_playing_jarvis_says_so():
+    a = make()
+    q = a.bus.subscribe()
+    link = phone(results=[{"ok": True, "detail": "Amazon Music", "playing": True}])
+    a.submit_text("play radiohead", origin="phone", link=link)
+    await until(lambda: a.state in (S.IDLE, S.FOLLOWUP), timeout=4)
+    line = said(a, q)
+    assert "Playing radiohead on Amazon Music" in line and "Tap play" not in line
+
+
 async def test_a_failed_open_is_reported_as_a_failure():
     a = make()
     q = a.bus.subscribe()

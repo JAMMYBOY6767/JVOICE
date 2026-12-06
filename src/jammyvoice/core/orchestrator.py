@@ -1182,11 +1182,15 @@ class Assistant:
             link = self._phone_turn()
             if link is None:
                 return ToolResult(False, {}, f"That opens music on your phone, {a}. Ask me from Jammy Mobile.")
-            res = await link.ask({"action": "open_music", "query": x.query, "kind": x.kind})
+            # long enough for an iOS Shortcut to run and hand back to Jammy (Amazon Music auto-play)
+            res = await link.ask({"action": "open_music", "query": x.query, "kind": x.kind}, timeout=30)
             if not res.get("ok"):
                 why = res.get("detail") or "it didn't work"
-                return ToolResult(False, {"why": why}, f"I couldn't open that on your phone, {a}: {why}")
+                return ToolResult(False, {"why": why}, f"I couldn't play that on your phone, {a}: {why}")
             app = res.get("detail") or "your music app"
+            if res.get("playing"):  # the phone's shortcut reported that the music app played it
+                return ToolResult(True, {"app": app, "query": x.query, "playing": True},
+                                  f"Playing {x.query} on {app}, {a}.")
             return ToolResult(True, {"app": app, "query": x.query},
                               f"I've opened {x.query} in {app}, {a}. Tap play when you're ready.")
 

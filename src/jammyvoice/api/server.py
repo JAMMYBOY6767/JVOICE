@@ -221,7 +221,8 @@ class LocalApi:
                     await link.send({"type": "stopped"})
                 elif kind == "action_result":
                     link.resolve(msg.get("id"), {"ok": bool(msg.get("ok")),
-                                                 "detail": str(msg.get("detail") or "")[:300]})
+                                                 "detail": str(msg.get("detail") or "")[:300],
+                                                 "playing": msg.get("playing") is True})
                 elif kind == "ping":
                     await link.send({"type": "pong", "status": self._status()})
                 else:

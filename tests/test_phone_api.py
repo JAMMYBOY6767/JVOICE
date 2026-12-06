@@ -180,7 +180,12 @@ async def test_an_action_reports_what_the_phone_said(api):
     msg = json.loads(await ws.recv())
     assert msg["type"] == "action" and msg["action"] == "open_music"
     await ws.send(json.dumps({"type": "action_result", "id": msg["id"], "ok": False, "detail": "no app"}))
-    assert await ask == {"ok": False, "detail": "no app"}
+    assert await ask == {"ok": False, "detail": "no app", "playing": False}
+    ask = asyncio.ensure_future(link.ask({"action": "open_music", "query": "Muse"}, timeout=2))
+    msg = json.loads(await ws.recv())
+    await ws.send(json.dumps({"type": "action_result", "id": msg["id"], "ok": True, "detail": "Amazon Music",
+                              "playing": True}))
+    assert (await ask)["playing"] is True
     # no answer is a failure, never a success
     assert (await link.ask({"action": "open_music"}, timeout=0.2))["ok"] is False
     await ws.close()

@@ -77,6 +77,7 @@ async def test_only_the_phone_answers_its_own_confirm():
     link = phone()
     a.submit_audio(PCM, link)
     await until(lambda: a.state is S.CONFIRMING, timeout=4)
+    assert a.phone_owns(a._turn_id, link) and not a.phone_owns(a._turn_id, phone())
     a.resolve_confirm(True)                       # the PC's button
     assert "phone" in a.submit_text("yes")        # typed on the PC
     assert a.submit_audio(PCM, phone()) is not None  # a different phone
@@ -111,7 +112,8 @@ async def test_a_phone_cannot_answer_the_pcs_confirm():
     a.submit_text("restart the computer")
     await until(lambda: a.state is S.CONFIRMING)
     link = phone()
-    a.phone_answer(True, link)
+    assert "PC" in a.phone_answer(True, link)  # refused, and the phone is told so
+    assert a.phone_owns(a._turn_id, link) is False
     assert "PC" in a.submit_text("yes", origin="phone", link=link)
     assert "PC" in a.submit_audio(PCM, link)
     await asyncio.sleep(0.1)
@@ -176,6 +178,9 @@ async def test_pairing_is_asked_for_on_the_pc_and_refused_from_a_phone():
             shown.append(ev.data.get("text", ""))
     code = a.phones._code
     assert code and any(code in s for s in shown)
+    # the code is shown on the PC only: not spoken, not in the action log, not in the model's memory
+    assert code not in said(a, q)
+    assert all(code not in str(m) for m in a.memory.window())
     assert a.phones.redeem(code, "phone")
     link = phone()
     a.submit_text("pair my phone", origin="phone", link=link)
@@ -183,6 +188,15 @@ async def test_pairing_is_asked_for_on_the_pc_and_refused_from_a_phone():
     a.phone_answer(True, link)
     await until(lambda: a.state in (S.IDLE, S.FOLLOWUP), timeout=4)
     assert a.phones._code is None  # no new code from a phone
+
+
+async def test_the_model_cannot_play_laptop_music_from_the_phone_even_if_it_tries():
+    a = make(client=ToolThenText("spotify_play", '{"query": "muse", "kind": "artist"}', reply="Done."))
+    link = phone()
+    a.submit_text("put on something by muse please, whatever you like", origin="phone", link=link)
+    await until(lambda: a.state in (S.IDLE, S.FOLLOWUP), timeout=4)
+    assert not [c for c in a.fake_platform.calls if "spotify" in str(c)]
+    assert not [m for m in link.out if isinstance(m, dict) and m.get("type") == "action"]
 
 
 async def test_the_model_offers_phone_music_only_to_phone_turns():

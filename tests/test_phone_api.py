@@ -31,6 +31,7 @@ async def api(tmp_path):
 
     def answer(yes, link):
         seen["answers"].append(yes)
+        return None if yes else "That question is waiting for an answer on the PC."
 
     def gone(link):
         seen["gone"] += 1
@@ -38,7 +39,8 @@ async def api(tmp_path):
     phones = Phones(tmp_path / "phones.json")
     srv = LocalApi(bus, TOKEN, status=lambda: {"state": "idle"}, command=lambda t: None, stop=lambda: None,
                    port=free_port(), remote_host=REMOTE, phones=phones,
-                   phone_hooks=PhoneHooks(command=command, audio=audio, answer=answer, gone=gone))
+                   phone_hooks=PhoneHooks(command=command, audio=audio, answer=answer, gone=gone,
+                                          owns=lambda tid, link: tid == "mine"))
     await srv.start()
     srv.seen, srv.bus_ = seen, bus
     yield srv
@@ -199,6 +201,19 @@ async def test_forgetting_phones_closes_them_and_their_tokens_stop_working(api):
         await ws2.send(json.dumps({"type": "hello", "phone_token": token}))
         with pytest.raises(Exception):
             await ws2.recv()
+
+
+async def test_a_confirm_says_whose_it_is_and_an_ignored_answer_is_refused(api):
+    ws = await phone(api)
+    api.bus_.publish(Event("confirm", "mine", {"readback": "Restart?"}))
+    api.bus_.publish(Event("confirm", "pcs", {"readback": "Restart?"}))
+    first, second = json.loads(await ws.recv()), json.loads(await ws.recv())
+    assert first["data"]["mine"] is True and second["data"]["mine"] is False
+    await ws.send(json.dumps({"type": "answer", "yes": True}))
+    assert json.loads(await ws.recv()) == {"type": "accepted"}
+    await ws.send(json.dumps({"type": "answer", "yes": False}))
+    assert json.loads(await ws.recv())["type"] == "refused"
+    await ws.close()
 
 
 async def test_events_reach_the_phone(api):

@@ -844,11 +844,19 @@ class Assistant:
         self._turn = asyncio.ensure_future(self._run_turn(tid, pcm, "phone", time.perf_counter()))
         return None
 
-    def phone_answer(self, yes: bool, link) -> None:
-        """The phone's Yes / Cancel, for a confirm its own turn asked."""
+    def phone_answer(self, yes: bool, link) -> str | None:
+        """The phone's Yes / Cancel, for a confirm its own turn asked. Returns why not, or None."""
         if self.state is S.CONFIRMING and self._phone_turn() is link and self._confirm_waiter is not None \
                 and not self._confirm_waiter.done():
             self._confirm_waiter.set_result(("button", yes))
+            return None
+        if self.state is S.CONFIRMING:
+            return "That question is waiting for an answer on the PC."
+        return "There's no question waiting for an answer."
+
+    def phone_owns(self, turn_id, link) -> bool:
+        """Whether this phone started that turn (so its confirm is the phone's to answer)."""
+        return turn_id is not None and self._phone_turns.get(turn_id) is link
 
     def phone_gone(self, link) -> None:
         """A phone disconnected: its turn's speech has nowhere to go, and its confirm is a no."""
@@ -1188,9 +1196,10 @@ class Assistant:
             if self.phones is None:
                 return ToolResult(False, {}, f"Phone pairing isn't available right now, {a}.")
             code = self.phones.new_code()
+            # on the PC's screen only: never in the spoken reply, the log, or the conversation sent to the model
             self.emit("show", self._turn_id, text=f"Jammy Mobile pairing code: {code}  (for 5 minutes)")
-            return ToolResult(True, {"minutes": 5}, f"Your pairing code is {' '.join(code)}, {a}. "
-                              "It's on screen as well, for the next five minutes.")
+            return ToolResult(True, {"minutes": 5}, f"The pairing code is on the PC's screen, {a}. "
+                              "Type it into Jammy within five minutes.")
 
         async def phones_forget(_: A.NoArgs) -> ToolResult:
             if self.phones is None:

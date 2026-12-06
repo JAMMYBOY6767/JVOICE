@@ -336,6 +336,10 @@ class Agent:
         except ToolArgError as e:
             self._log_action(c.name, None, "rejected", e.message)
             return f"error: {e.message}", None
+        if c.name in (DESK_MUSIC if self._origin == "phone" else PHONE_ONLY):
+            self._log_action(c.name, args, "rejected", "not available from this device")
+            return ("error: that tool isn't available here. From the phone, use phone_open_music for music; "
+                    "you can't control the phone's playback."), None
         if c.name in _APP_TOOLS and not self._asked_for(args.alias):
             self._log_action(c.name, args, "rejected", "not what the user asked for")
             return (f"error: the user did not ask for {args.alias}. Never open or close a different app than the "

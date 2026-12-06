@@ -50,8 +50,8 @@ tested yet.
    minutes. Typed into the app once, it gets the phone its own revocable token (only a hash is kept
    on the PC). "Forget my phones" revokes them all. The desktop token is never put on the phone.
 3. **Audio in.** A push-to-talk recording sent as chunks followed by an "end" message, about
-   30 s at most. The phone records **16 kHz mono 16-bit linear PCM (WAV)** with expo-audio's
-   LINEARPCM settings, so the PC needs no decoder. It goes through the same STT and turn as the
+   30 s at most. The phone records **16 kHz mono 16-bit linear PCM** (raw, no file) in its
+   native audio module, so the PC needs no decoder. It goes through the same STT and turn as the
    desktop microphone, with origin `phone`.
 4. **Audio out.** For a phone turn, each Kokoro sentence is sent to the phone as audio frames
    instead of playing on the laptop's speakers.
@@ -161,8 +161,9 @@ paid entitlements.
 - **Route changes.** If the headphones disconnect, playback stops and the orb shows it. Bluetooth,
   the speaker and wired headphones are each followed through AVAudioSession route-change
   notifications.
-- **Native module.** expo-audio doesn't expose all of these options, so a small Swift module
-  (Expo Modules API) owns the audio session. Recording and playback still use expo-audio.
+- **Native module.** A small Swift module (Expo Modules API, `modules/jammy-audio`) owns the audio
+  session, records push-to-talk with AVAudioEngine and plays the reply with AVAudioPlayerNode.
+  expo-audio isn't used.
 
 ### Music on the iPhone: YouTube Music and Amazon Music
 
@@ -209,7 +210,7 @@ What it does, using only ordinary web links:
 
 - **Stack:**
   - Expo SDK (current), a development build, TypeScript and Expo Router.
-  - `expo-audio` (recording and playback) and `expo-secure-store` (Keychain).
+  - `expo-secure-store` (Keychain) and `react-native-safe-area-context`.
   - The one native module described above. No other dependencies unless one is needed.
 - **Screens:**
   - **Orb (home):** the same small 2D orb as the desktop, expanding to show text. Its states are

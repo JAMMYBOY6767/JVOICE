@@ -45,8 +45,9 @@ PHONE_MAX_S = 35  # one push-to-talk recording, at most
 class PhoneHooks:
     """What a phone may do. The orchestrator provides these (loop thread)."""
 
-    def __init__(self, command, audio, answer, gone):
+    def __init__(self, command, audio, answer, gone, owns=lambda turn_id, link: False):
         self.command, self.audio, self.answer, self.gone = command, audio, answer, gone
+        self.owns = owns
 
 
 class LocalApi:
@@ -213,7 +214,8 @@ class LocalApi:
                         why = self._hooks.command(text[:500], link)
                         await link.send({"type": "accepted"} if why is None else {"type": "refused", "why": why})
                 elif kind == "answer":
-                    self._hooks.answer(bool(msg.get("yes")), link)
+                    why = self._hooks.answer(bool(msg.get("yes")), link)
+                    await link.send({"type": "accepted"} if why is None else {"type": "refused", "why": why})
                 elif kind == "stop":
                     self._stop()
                     await link.send({"type": "stopped"})
@@ -248,7 +250,10 @@ class LocalApi:
             ev = await q.get()
             msg = json.dumps({"type": "event", **_jsonable(ev)})
             if link is not None:  # through the link's lock: never between an audio header and its frames
-                await link.send(json.loads(msg))
+                obj = json.loads(msg)
+                if ev.type == "confirm":  # only the phone whose turn asked may answer it
+                    obj["data"]["mine"] = bool(self._hooks.owns(ev.turn_id, link))
+                await link.send(obj)
             else:
                 await conn.send(msg)
 

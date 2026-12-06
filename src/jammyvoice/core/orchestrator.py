@@ -62,7 +62,7 @@ from jammyvoice.tools.scheduler import Scheduler
 from jammyvoice.tools import args as A
 from jammyvoice.tools.registry import Registry, Tool, ToolArgError, ToolResult
 from jammyvoice.tts.eleven import make_tts
-from jammyvoice.tts.split import clean_for_speech, first_clause
+from jammyvoice.tts.split import clean_for_speech
 from jammyvoice.vad.silero import SileroVAD
 from jammyvoice.wake.oww import OwwWake
 
@@ -107,6 +107,9 @@ class _AppNames:
 
     def __contains__(self, name: object) -> bool:
         return isinstance(name, str) and (name in self._aliases or name in self._index)
+
+
+KILL_MAX_S = 2.5  # longest sound the kill listener transcribes while I'm talking
 
 
 class Assistant:
@@ -633,6 +636,10 @@ class Assistant:
         if ev in ("end", "max"):
             seg = np.concatenate(self._kill_frames)
             self._reset_kill_listener()
+            # "stand down" and "Jarvis, stop" are short: longer sound (my own echo, a video, the room)
+            # isn't worth a Whisper pass, which on a slow CPU starves my voice and leaves long pauses
+            if ev == "max" or seg.size > KILL_MAX_S * 16000:
+                return
             if not self._kill_busy:  # one check at a time; STT must never block wake
                 self._kill_busy = True
                 asyncio.ensure_future(self._check_kill(seg))
@@ -1545,7 +1552,6 @@ class Assistant:
         self._saying = ""
 
         async def synth() -> None:
-            first = True
             try:
                 while (item := await sentences.get()) is not None:
                     s, played = item if isinstance(item, tuple) else (item, None)
@@ -1556,11 +1562,6 @@ class Assistant:
                         spoken.append(s)
                         self._saying = " ".join(spoken)
                         self.emit("say", tid, text=s)
-                        head, rest = first_clause(s) if first else (s, "")
-                        first = False
-                        if rest:  # start talking on the first few words while the rest renders
-                            pcm_q.put_nowait((await self._loop.run_in_executor(None, self.tts.synthesize, head), None))
-                            s = rest
                         pcm_q.put_nowait((await self._loop.run_in_executor(None, self.tts.synthesize, s), played))
                     elif played is not None:
                         played.set_result(None)

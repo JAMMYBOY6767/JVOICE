@@ -237,6 +237,17 @@ async def test_stand_down_while_speaking_kills():
     assert a.player.stops >= 1
 
 
+async def test_long_sound_while_speaking_is_not_transcribed():
+    a = make(stt=FakeSTT(["tell me a story"], quick=["Stand down."]),
+             client=FakeClient("Once upon a time. " * 30, delay=0.005), player=FakePlayer(chunk_s=0.2))
+    wake(a)
+    await speak(a)
+    await until(lambda: a.state is S.SPEAKING)
+    await speak(a, voiced=90, silent=10)  # ~3 s of talk: not a kill phrase, not worth the CPU
+    await until(lambda: a.state in (S.FOLLOWUP, S.IDLE), timeout=10)
+    assert a.stt.quick == ["Stand down."] and a.player.stops == 0
+
+
 async def test_own_echo_saying_stop_does_not_kill():
     a = make(stt=FakeSTT(["how do I stop it"], quick=["Stop."]),
              client=FakeClient("Just say stop, sir. " * 30, delay=0.005), player=FakePlayer(chunk_s=0.2))

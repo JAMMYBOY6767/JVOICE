@@ -51,14 +51,3 @@ def test_clean_strips_markdown_and_urls():
     assert clean_for_speech("# Heading") == "Heading"
     assert clean_for_speech("- item one") == "item one"
 
-
-def test_a_long_first_sentence_starts_on_its_first_clause():
-    from jammyvoice.tts.split import first_clause
-
-    assert first_clause("Well, sir, the answer is rather long and involved here today.") == \
-        ("Well, sir,", "the answer is rather long and involved here today.")
-    assert first_clause("The CPU is at a modest 23 percent, memory at 45 percent, and the disk is fine.")[0] == \
-        "The CPU is at a modest 23 percent,"
-    for short in ["Very good, sir.", "Your machine is faring rather well, sir.", "Opening Claude, sir."]:
-        assert first_clause(short) == (short, "")   # nothing worth splitting off
-    assert first_clause("Right away sir I shall open the browser and find you the weather.")[1] == ""

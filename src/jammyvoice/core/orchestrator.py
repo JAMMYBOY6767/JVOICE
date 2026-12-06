@@ -1741,8 +1741,9 @@ class Assistant:
                     elif s:
                         spoken.append(s)
                         self._saying = " ".join(spoken)
-                        self.emit("say", tid, text=s)
-                        pcm_q.put_nowait((await self._loop.run_in_executor(None, self.tts.synthesize, s), played))
+                        # the text goes on screen when this sentence starts playing (see chunks), so it
+                        # keeps pace with the voice instead of running a synthesis ahead of it
+                        pcm_q.put_nowait((await self._loop.run_in_executor(None, self.tts.synthesize, s), played, s))
                     elif played is not None:
                         played.set_result(None)
             finally:
@@ -1750,9 +1751,10 @@ class Assistant:
 
         async def chunks() -> AsyncIterator[np.ndarray]:
             while (item := await pcm_q.get()) is not None:
-                pcm, played = item
+                pcm, played, text = item
                 if self._turn_id == tid and self.state is S.THINKING:
                     self.dispatch(T.REPLY_START)  # speaking again after a confirm
+                self.emit("say", tid, text=text)
                 yield pcm
                 if played is not None and not played.done():
                     played.set_result(None)  # the player asked for more: that line is out

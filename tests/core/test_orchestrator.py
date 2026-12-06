@@ -1048,3 +1048,42 @@ async def test_ptt_cancel_from_a_shortcut_is_silent():
     a.ptt_cancel()
     await asyncio.sleep(0.05)
     assert a.state is S.IDLE and stt.answers == ["should not be used"] and a.client.calls == []
+
+
+async def test_reply_text_shows_when_its_sentence_is_heard():
+    """The on-screen reply keeps pace with the voice: each sentence appears as it starts playing,
+    not when synthesis begins (that ran seconds ahead of the speech on a slow CPU)."""
+    log = []
+
+    class LoggingTTS(FakeTTS):
+        def synthesize(self, text):
+            log.append(("synth", text))
+            return np.zeros(160, np.int16)
+
+    class LoggingPlayer(FakePlayer):
+        async def play(self, chunks, rate, on_first_audio=None):
+            async def logged():
+                async for c in chunks:
+                    log.append(("play", None))
+                    yield c
+            return await super().play(logged(), rate, on_first_audio)
+
+    a = make(client=FakeClient(reply="Thirteen, sir. Anything else?"), player=LoggingPlayer())
+    a.tts = LoggingTTS()
+    emit = a.emit
+
+    def logging_emit(type_, turn_id=None, **data):
+        if type_ == "say":
+            log.append(("say", data["text"]))
+        emit(type_, turn_id, **data)
+
+    a.emit = logging_emit
+    a.submit_text("what is 6 plus 7")
+    await until(lambda: a.state in (S.IDLE, S.FOLLOWUP))
+    says = [i for i, (k, _) in enumerate(log) if k == "say"]
+    plays = [i for i, (k, _) in enumerate(log) if k == "play"]
+    synths = [i for i, (k, _) in enumerate(log) if k == "synth"]
+    assert len(says) == len(plays) == len(synths) >= 2, log
+    for n, i in enumerate(says):
+        assert synths[n] < i, log  # its audio exists before its text shows
+        assert n == 0 or plays[n - 1] < i, log  # and the sentence before it is already playing

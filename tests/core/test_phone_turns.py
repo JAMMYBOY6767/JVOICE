@@ -255,3 +255,57 @@ async def test_the_model_offers_phone_music_only_to_phone_turns():
     from_pc = ag._offered(1)
     assert "phone_open_music" in from_phone and "spotify_play" not in from_phone and "media" not in from_phone
     assert "phone_open_music" not in from_pc and "spotify_play" in from_pc
+
+
+class FakeSpotify:
+    def __init__(self, connected=True, wake_first=False, fail=None):
+        self.connected, self.wake_first, self.fail, self.calls = connected, wake_first, fail, []
+
+    def play(self, query, kind="track", wake=None, pick=None, wait_s=8, nowhere=""):
+        self.calls.append((query, kind, pick([{"id": "ph", "type": "Smartphone", "name": "James's iPhone"},
+                                              {"id": "pc", "type": "Computer", "is_active": True}])))
+        if self.wake_first:
+            wake()
+        if self.fail:
+            from jammyvoice.tools.spotify import SpotifyError
+
+            raise SpotifyError(self.fail)
+        return f"{query.title()} by Chon"
+
+
+async def test_a_phone_set_to_spotify_plays_it_there_through_the_pc():
+    a = make()
+    a.spotify = FakeSpotify()
+    q = a.bus.subscribe()
+    link = phone(results=[])
+    link.music = "spotify"
+    a.submit_text("play chon on my phone", origin="phone", link=link)
+    await until(lambda: a.state in (S.IDLE, S.FOLLOWUP), timeout=4)
+    assert a.spotify.calls == [("chon", "track", "ph")]  # the iPhone, though the PC was the active device
+    assert "playing chon by chon on spotify" in said(a, q).lower()
+    assert not [m for m in link.out if isinstance(m, dict) and m.get("type") == "action"]  # nothing to open
+
+
+async def test_spotify_not_running_on_the_phone_is_opened_first():
+    a = make()
+    a.spotify = FakeSpotify(wake_first=True)
+    link = phone(results=[{"ok": True, "detail": "Spotify"}])
+    link.music = "spotify"
+    a.submit_text("play chon", origin="phone", link=link)
+    await until(lambda: a.state in (S.IDLE, S.FOLLOWUP), timeout=4)
+    acts = [m for m in link.out if isinstance(m, dict) and m.get("type") == "action"]
+    assert len(acts) == 1 and acts[0]["kind"] == "app"
+
+
+async def test_spotify_problems_are_said_and_never_called_playing():
+    for sp, expect in ((FakeSpotify(connected=False), "Settings"), (None, "Settings"),
+                       (FakeSpotify(fail="Spotify won't take orders from apps without Premium"), "Premium")):
+        a = make()
+        a.spotify = sp
+        q = a.bus.subscribe()
+        link = phone(results=[])
+        link.music = "spotify"
+        a.submit_text("play chon", origin="phone", link=link)
+        await until(lambda: a.state in (S.IDLE, S.FOLLOWUP), timeout=4)
+        line = said(a, q)
+        assert expect in line and "Playing" not in line, line

@@ -237,3 +237,18 @@ async def test_two_host_headers_are_refused_not_crashed(api):
     line = await asyncio.wait_for(reader.readline(), 3)
     writer.close()
     assert b" 421 " in line
+
+
+async def test_the_phone_says_which_music_app_it_uses(api):
+    token = (await pair(api, api.phones.new_code()))["token"]
+    ws = await connect(f"ws://127.0.0.1:{api.port}/events")
+    await ws.send(json.dumps({"type": "hello", "phone_token": token, "app": "1.2.0", "music": "spotify"}))
+    await ws.recv()
+    link = next(iter(api.links))
+    assert link.music == "spotify"
+    await ws.send(json.dumps({"type": "prefs", "music": "amazon"}))
+    await ws.send(json.dumps({"type": "prefs", "music": "rm -rf"}))  # not a music app: ignored
+    await ws.send(json.dumps({"type": "ping"}))
+    assert json.loads(await ws.recv())["type"] == "pong"
+    assert link.music == "amazon"
+    await ws.close()

@@ -111,6 +111,7 @@ class PhoneLink:
         self._pending: dict[str, asyncio.Future] = {}
         self.alive = True
         self.conn = None  # the server's connection, so it can be closed
+        self.music = ""  # the phone's music app, as its Settings say: "spotify", "amazon" or "youtube"
 
     async def send(self, obj: dict) -> None:
         if not self.alive:

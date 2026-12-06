@@ -24,7 +24,7 @@ AUTH_URL = "https://accounts.spotify.com/authorize"
 TOKEN_URL = "https://accounts.spotify.com/api/token"
 API = "https://api.spotify.com/v1"
 SCOPES = "user-modify-playback-state user-read-playback-state"
-REDIRECT_PORT = 8767
+REDIRECT_PORT = 8768  # not 8767: the local API (and so Jammy Mobile) is there
 REDIRECT_URI = f"http://127.0.0.1:{REDIRECT_PORT}/callback"  # Spotify refuses "localhost"
 KINDS = ("track", "album", "artist", "playlist")
 
@@ -38,6 +38,19 @@ class SpotifyError(Exception):
 def search_uri(query: str) -> str:
     """No account connected: open the desktop app's search."""
     return "spotify:search:" + urllib.parse.quote(query)
+
+
+def phone_device(name: str) -> Callable[[list[dict]], str | None]:
+    """Picks the iPhone's Spotify among the devices: the smartphone with this name, else an active
+    smartphone, else any smartphone. Never the computer."""
+    def pick(devs: list[dict]) -> str | None:
+        phones = [x for x in devs if (x.get("type") or "").lower() == "smartphone"]
+        named = [x for x in phones if (x.get("name") or "").strip().lower() == name.strip().lower()]
+        for group in (named, [x for x in phones if x.get("is_active")], phones):
+            if group:
+                return group[0]["id"]
+        return None
+    return pick
 
 
 def _pkce() -> tuple[str, str]:
@@ -202,9 +215,11 @@ class Spotify:
         label = it.get("name", query) + (f" by {by}" if by else f" by {owner}" if owner and kind == "playlist" else "")
         return it["uri"], label
 
-    def _device(self, token: str) -> str | None:
+    def _device(self, token: str, pick: Callable[[list[dict]], str | None] | None = None) -> str | None:
         status, d = self._http("GET", f"{API}/me/player/devices", token=token)
         devs = [x for x in (d.get("devices") or []) if x.get("id") and not x.get("is_restricted")]
+        if pick is not None:
+            return pick(devs)
         if not devs:
             return None
         for x in devs:
@@ -213,20 +228,24 @@ class Spotify:
         comp = [x for x in devs if (x.get("type") or "").lower() == "computer"]
         return (comp or devs)[0]["id"]
 
-    def play(self, query: str, kind: str = "track", wake: Callable[[], None] | None = None) -> str:
-        """Start playing. Returns what is playing. Raises SpotifyError with something sayable."""
+    def play(self, query: str, kind: str = "track", wake: Callable[[], None] | None = None,
+             pick: Callable[[list[dict]], str | None] | None = None, wait_s: int = 8,
+             nowhere: str = "Spotify isn't open on any device") -> str:
+        """Start playing. Returns what is playing. Raises SpotifyError with something sayable.
+        pick chooses the device (default: the active one, else the computer); wake opens Spotify
+        where it should play when that device isn't there yet."""
         uri, label = self.find(query, kind)
         token = self._token()
-        device = self._device(token)
+        device = self._device(token, pick)
         if device is None and wake is not None:
             wake()  # open the Spotify app, so there is something to play on
-            for _ in range(8):
+            for _ in range(wait_s):
                 time.sleep(1)
-                device = self._device(token)
+                device = self._device(token, pick)
                 if device:
                     break
         if device is None:
-            raise SpotifyError("Spotify isn't open on any device")
+            raise SpotifyError(nowhere)
         body = {"uris": [uri]} if kind == "track" else {"context_uri": uri}
         status, d = self._http("PUT", f"{API}/me/player/play?device_id={device}", body=body, token=token)
         if status in (200, 202, 204):

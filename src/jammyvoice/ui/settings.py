@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from jammyvoice.tools.spotify import REDIRECT_URI
 from jammyvoice.ui.icon import BRASS, NIGHT, RULE, dial_icon
 
 PAPER, MIST, SIGNAL = "#F1EEE6", "#8D9BB0", "#F0544F"
@@ -293,7 +294,8 @@ class SettingsWindow(QWidget):
         self.spotify_btn = QPushButton("Reconnect" if spotify_connected else "Connect")
         self.spotify_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.spotify_hint = QLabel("Connected. Say \u201cplay\u201d and a song name." if spotify_connected else
-                                   "Sign in once. Playing needs Spotify Premium.")
+                                   "Sign in once. Playing needs Spotify Premium. In your app on "
+                                   f"developer.spotify.com, add the Redirect URI {REDIRECT_URI}")
         self.spotify_hint.setProperty("role", "hint")
         self.spotify_hint.setWordWrap(True)
 

@@ -1189,11 +1189,42 @@ class Assistant:
     def _register_phone(self) -> None:
         a = self.cfg.brain.address
 
+        async def phone_spotify(link, query: str, kind: str) -> ToolResult:
+            """Spotify will take orders from the PC: find the song with your account and start it on the
+            iPhone's Spotify. If Spotify isn't running there, the phone opens it first."""
+            from jammyvoice.tools.spotify import SpotifyError, phone_device
+
+            sp = self.spotify
+            if sp is None or not sp.connected:
+                return ToolResult(False, {"why": "Spotify isn't connected"},
+                                  f"Spotify isn't connected on the PC yet, {a}. In my Settings, under Spotify, "
+                                  "paste the client ID and press Connect.")
+            loop = asyncio.get_running_loop()
+
+            def wake() -> None:  # on the executor thread: ask the phone to open Spotify, and wait
+                ask = link.ask({"action": "open_music", "query": "Spotify", "kind": "app"}, timeout=10)
+                try:
+                    asyncio.run_coroutine_threadsafe(ask, loop).result(12)
+                except Exception:  # noqa: BLE001 -- then there's still no device, and that is said
+                    pass
+
+            what = {"artist": "artist", "album": "album", "playlist": "playlist"}.get(kind, "track")
+            try:
+                label = await loop.run_in_executor(None, lambda: sp.play(
+                    query, what, wake=wake, pick=phone_device(link.name), wait_s=12,
+                    nowhere="Spotify didn't show up on your phone"))
+            except SpotifyError as e:
+                return ToolResult(False, {"why": e.message}, f"I couldn't play that on your phone, {a}: {e.message}.")
+            return ToolResult(True, {"app": "Spotify", "query": label, "playing": True},
+                              f"Playing {label} on Spotify, {a}.")
+
         async def phone_open_music(x: A.PhoneOpenMusic) -> ToolResult:
             link = self._phone_turn()
             if link is None:
                 return ToolResult(False, {}, f"That opens music on your phone, {a}. Ask me from Jammy Mobile.")
             query = _phone_query(x.query) if x.kind != "app" else x.query
+            if link.music == "spotify" and x.kind != "app":
+                return await phone_spotify(link, query, x.kind)
             # long enough for an iOS Shortcut to run and hand back to Jammy (Amazon Music auto-play)
             res = await link.ask({"action": "open_music", "query": query, "kind": x.kind}, timeout=30)
             if not res.get("ok"):
@@ -1235,7 +1266,7 @@ class Assistant:
 
         self.registry.register(Tool(
             "phone_open_music", "On the user's phone (only when they're talking to you from Jammy Mobile): play or open "
-            "an artist, song, album or search in their music app (Amazon Music or YouTube Music), or with kind "
+            "an artist, song, album or search in their music app (Spotify, Amazon Music or YouTube Music), or with kind "
             "\"app\" just open the music app. You can't pause, skip or see what's playing on the phone.", A.PhoneOpenMusic, phone_open_music))
         self.registry.register(Tool(
             "pair_phone", "Show a 6-digit code to pair the user's phone with Jammy Mobile ('pair my phone').",

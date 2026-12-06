@@ -81,3 +81,40 @@ def test_not_connected(tmp_path):
 
 def test_search_uri():
     assert search_uri("AC/DC back in black") == "spotify:search:AC/DC%20back%20in%20black"
+
+
+def test_the_phone_plays_on_the_iphone_never_the_computer(tmp_path):
+    from jammyvoice.tools.spotify import phone_device
+
+    devs = {"devices": [{"id": "pc", "type": "Computer", "is_active": True},
+                        {"id": "other", "type": "Smartphone", "name": "Mum's phone", "is_active": False},
+                        {"id": "mine", "type": "Smartphone", "name": "iPhone", "is_active": False}]}
+    s, http, _ = make(tmp_path, {SEARCH: (200, TRACK), DEVICES: (200, devs), PLAY: (204, {})})
+    assert s.play("blinding lights", pick=phone_device("iPhone")) == "Blinding Lights by The Weeknd"
+    assert [c for c in http.calls if c[0] == "PUT"][0][5].endswith("device_id=mine")
+
+
+def test_spotify_is_woken_on_the_phone_when_it_is_not_there(tmp_path, monkeypatch):
+    from jammyvoice.tools import spotify as sp_mod
+    from jammyvoice.tools.spotify import phone_device
+
+    monkeypatch.setattr(sp_mod.time, "sleep", lambda s: None)
+    woke = []
+    answers = [(200, {"devices": [{"id": "pc", "type": "Computer"}]}),
+               (200, {"devices": [{"id": "pc", "type": "Computer"}]}),
+               (200, {"devices": [{"id": "ph", "type": "Smartphone", "name": "iPhone"}]})]
+    s, http, _ = make(tmp_path, {SEARCH: (200, TRACK), DEVICES: lambda *a: answers.pop(0), PLAY: (204, {})})
+    s.play("blinding lights", pick=phone_device("iPhone"), wake=lambda: woke.append(1))
+    assert woke == [1] and [c for c in http.calls if c[0] == "PUT"][0][5].endswith("device_id=ph")
+    s2, _, _ = make(tmp_path, {SEARCH: (200, TRACK), DEVICES: (200, {"devices": []}), PLAY: (204, {})})
+    with pytest.raises(SpotifyError, match="not on the phone"):
+        s2.play("x", pick=phone_device("iPhone"), wake=lambda: None, wait_s=2, nowhere="not on the phone")
+
+
+def test_sign_in_does_not_collide_with_the_local_api():
+    from pathlib import Path
+
+    from jammyvoice.config.loader import load_config
+    from jammyvoice.tools.spotify import REDIRECT_PORT
+
+    assert REDIRECT_PORT != load_config(Path(__file__).parents[2] / "config.yaml").api.port

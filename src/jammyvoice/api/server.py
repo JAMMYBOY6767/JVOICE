@@ -43,6 +43,8 @@ PHONE_RATE = 16000
 PHONE_MAX_S = 35  # one push-to-talk recording, at most
 
 
+MUSIC_APPS = ("spotify", "amazon", "youtube")  # what a phone may say it plays music with
+
 class PhoneHooks:
     """What a phone may do. The orchestrator provides these (loop thread)."""
 
@@ -147,7 +149,7 @@ class LocalApi:
                 await conn.close(4003, "not paired")
                 return
             app = re.sub(r"[^0-9A-Za-z.\-]", "", str(hello.get("app") or ""))[:16] or "before 1.1.2"
-            await self._phone(conn, name, app)
+            await self._phone(conn, name, app, hello.get("music"))
             return
         if not (kind == "hello" and self._token_ok(hello.get("token"))):
             log.warning("local api: bad token")
@@ -166,9 +168,10 @@ class LocalApi:
             self.bus.unsubscribe(q)
 
     # ---------- a paired phone ----------
-    async def _phone(self, conn, name: str, app: str = "") -> None:
+    async def _phone(self, conn, name: str, app: str = "", music=None) -> None:
         link = PhoneLink(name, conn.send)
         link.conn = conn
+        link.music = music if music in MUSIC_APPS else ""
         self.links.add(link)
         q = self.bus.subscribe()
         log.info("phone connected", extra={"phone": name, "app": app})
@@ -230,6 +233,9 @@ class LocalApi:
                                                  # an app too old to say
                                                  "autoplay": msg.get("autoplay")
                                                  if msg.get("autoplay") in ("off", "unsupported") else None})
+                elif kind == "prefs":  # the phone's Settings changed
+                    if msg.get("music") in MUSIC_APPS:
+                        link.music = msg["music"]
                 elif kind == "ping":
                     await link.send({"type": "pong", "status": self._status()})
                 else:

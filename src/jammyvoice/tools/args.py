@@ -194,6 +194,11 @@ class KnowledgeView(_A):
                                                   "universe art piece; hologram = the cyan 3D graph")
 
 
+class PhoneOpenMusic(_A):
+    query: _s(1, 120)
+    kind: Literal["search", "artist", "song", "album", "playlist"] = "search"
+
+
 class Visualize(_A):
     topic: str = Field("", max_length=200, description="What to draw up. Empty = what was just explained")
     material: str = Field("", max_length=4000, description="Text the user dictated to be drawn up as it is")
@@ -318,6 +323,9 @@ ARG_MODELS: dict[str, type[BaseModel]] = {
     "game_stop": NoArgs,
     "game_again": NoArgs,
     "visualize": Visualize,
+    "phone_open_music": PhoneOpenMusic,
+    "pair_phone": NoArgs,
+    "phones_forget": NoArgs,
     "knowledge_view": KnowledgeView,
     "spotify_now_playing": NoArgs,
     "spotify_like": SpotifyLike,

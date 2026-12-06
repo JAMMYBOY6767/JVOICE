@@ -24,7 +24,7 @@ from jammyvoice.tools.commands import CommandAllowlist
 
 @dataclass(frozen=True)
 class TurnContext:
-    origin: Literal["voice", "typed", "fast", "api", "followup"]
+    origin: Literal["voice", "typed", "fast", "api", "followup", "phone"]
     tainted: bool = False
 
 

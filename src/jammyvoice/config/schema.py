@@ -1,5 +1,6 @@
 """Typed config. Every section forbids unknown keys so typos fail loudly."""
 
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -137,6 +138,17 @@ class UiConfig(_S):
 class ApiConfig(_S):
     host: str = "127.0.0.1"
     port: int = Field(8765, ge=1024, le=65535)
+    # Jammy Mobile through Tailscale Serve: this PC's tailnet name, e.g. "laptop.tail1234.ts.net".
+    # The API still listens on 127.0.0.1 only; this is just the one other name it answers to.
+    remote_host: str = ""
+
+    @field_validator("remote_host")
+    @classmethod
+    def _tailnet_name(cls, v: str) -> str:
+        v = v.strip().lower()
+        if v and not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net", v):
+            raise ValueError("remote_host must be this PC's Tailscale name, ending in .ts.net")
+        return v
 
     @field_validator("host")
     @classmethod

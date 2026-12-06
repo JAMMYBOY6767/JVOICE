@@ -89,9 +89,18 @@ async def _run_core(cfg, secrets, on_ready=None, on_event=None, on_toggle=None, 
         try:  # the local API for JammyHub: 127.0.0.1 only, token from .env
             from jammyvoice.api.server import LocalApi
 
+            from jammyvoice.api.phones import Phones
+            from jammyvoice.api.server import PhoneHooks
+
+            asst.phones = Phones(ROOT / "data" / "phones.json")
             api = LocalApi(bus, secrets.api_token.get_secret_value(), status=asst.status,
                            command=lambda t: asst.submit_text(t, origin="api"), stop=lambda: asst.kill("api"),
-                           host=cfg.api.host, port=cfg.api.port)
+                           host=cfg.api.host, port=cfg.api.port, remote_host=cfg.api.remote_host,
+                           phones=asst.phones,
+                           phone_hooks=PhoneHooks(command=lambda t, link: asst.submit_text(t, origin="phone", link=link),
+                                                  audio=asst.submit_audio, answer=asst.phone_answer,
+                                                  gone=asst.phone_gone))
+            asst.on_forget_phones = lambda: asyncio.ensure_future(api.drop_phones())
             await api.start()
         except OSError:
             log.warning("couldn't open the local API port; the API is off", exc_info=True)

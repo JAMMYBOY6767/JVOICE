@@ -164,6 +164,11 @@ class Assistant:
         self._power_pending: str | None = None  # a power tool ran this turn; scheduled at countdown start
         self._countdown: asyncio.Task | None = None
         self._confirm_waiter: asyncio.Future | None = None
+        # Jammy Mobile: turns a phone started (turn id -> its link), and their speakers
+        self._phone_turns: dict = {}
+        self._remote_players: dict = {}
+        self.phones = None            # api.phones.Phones, set by __main__
+        self.on_forget_phones = None  # closes phone connections after "forget my phones"
         self._say_line = None  # the current turn's "speak this and wait" (set by _respond)
         self._platform = platform
         self.app_index = AppIndex()  # Start menu apps, read while the models load
@@ -221,6 +226,7 @@ class Assistant:
         self._register_learning()
         self._register_fun()
         self._register_visualize()
+        self._register_phone()
         self.tutor = Tutor(cfg.tutorial, cfg.brain.address, self._tutor_fingerprint, self._tutor_look,
                            self._tutor_say, self._tutor_free,
                            lambda goal: self.emit("tutorial", None, goal=goal or ""))
@@ -368,6 +374,8 @@ class Assistant:
     def _apply(self, eff: E, trigger: T, new: S) -> None:
         if eff is E.STOP_AUDIO:
             self.player.stop()
+            for p in list(self._remote_players.values()):
+                p.stop()
         elif eff is E.CANCEL_TURN:
             self._cancel_turn()
         elif eff is E.ABORT_POWER:
@@ -512,6 +520,8 @@ class Assistant:
             self._finish_recording(speech_end_at=time.perf_counter() - lag)
         elif ev == "no_speech":
             self._recording = False
+            if st is S.CONFIRMING and self._phone_turn() is not None:
+                return  # the phone answers this one, not the room
             if st is S.CONFIRMING and self._confirm_waiter is not None:
                 if not self._confirm_waiter.done():
                     self._confirm_waiter.set_result(("silence", None))
@@ -522,6 +532,8 @@ class Assistant:
         audio = np.concatenate(self._frames) if self._frames else np.zeros(0, np.int16)
         self._frames, self._recording, self._ptt_tail = [], False, None
         if self.state is S.CONFIRMING:  # the answer belongs to the turn that asked
+            if self._phone_turn() is not None:
+                return  # a phone turn's "yes" comes from the phone, never the laptop mic
             if self._confirm_waiter is not None and not self._confirm_waiter.done():
                 self._confirm_waiter.set_result(("audio", audio))
             return
@@ -668,10 +680,12 @@ class Assistant:
             else:
                 outcome = await self.handle_utterance(audio, origin, speech_end_at, tid, by_ptt=by_ptt)
         except asyncio.CancelledError:
+            self._forget_phone_turn(tid)
             raise
         except Exception:  # never let a turn crash the assistant
             log.exception("turn failed", extra={"turn_id": tid})
             outcome = "done"
+        self._forget_phone_turn(tid)
         if self._turn_id != tid:
             return  # superseded (barge-in / kill): the new owner drives state
         self._turn_id = None
@@ -685,7 +699,7 @@ class Assistant:
             self.dispatch(T.NO_SPEECH, source=f"{origin}_dropped")
         else:
             self.dispatch(T.REPLY_DONE)
-            if origin in ("typed", "api") and self.state is S.FOLLOWUP:
+            if origin in ("typed", "api", "phone") and self.state is S.FOLLOWUP:
                 self.dispatch(T.FOLLOWUP_TIMEOUT)
                 self._recording, self._frames = False, []  # typing isn't talking: don't take the room as the next request
 
@@ -698,7 +712,7 @@ class Assistant:
         timer.mark(SPEECH_END, at=speech_end_at)
         # follow-up windows mostly catch noise: skip the slow fallback engine there
         # (live run: a stray "it." took 6.6 s in Whisper while the browser was starting)
-        stt = self.stt.transcribe if origin == "voice" else self.stt.transcribe_quick
+        stt = self.stt.transcribe if origin in ("voice", "phone") else self.stt.transcribe_quick
         raw = await self._loop.run_in_executor(None, stt, audio)
         timer.mark(STT_DONE)
         text = strip_wake(raw)
@@ -708,7 +722,7 @@ class Assistant:
         if by_ptt and r.tier is None:
             log.debug("push-to-talk heard nothing", extra={"turn_id": tid})
             return "drop"
-        quiet = origin != "voice"  # follow-up etc: noise and echo end the window silently
+        quiet = origin not in ("voice", "phone")  # follow-up etc: noise and echo end the window silently
         if isinstance(r.intent, KillIntent):
             self._log_turn(tid, origin, text, "", "kill", timer, raw=raw)
             return "kill"
@@ -746,13 +760,16 @@ class Assistant:
                 "game": g.kind if g is not None else None,
                 "tutorial": self.tutor.goal if self.tutor.active else None}
 
-    def submit_text(self, text: str, origin: str = "typed") -> str | None:
+    def submit_text(self, text: str, origin: str = "typed", link=None) -> str | None:
         """Loop thread. The overlay's text box. Returns a line to show if it can't be done now."""
         text = " ".join(text.split())[:500]
         if not text:
             return None
         st = self.state
         if st is S.CONFIRMING:  # typed answer to "yes, or cancel?"
+            if (self._phone_turn() is not None) != (link is not None) or \
+                    (link is not None and self._phone_turn() is not link):
+                return "That question is waiting for an answer " + ("on your phone." if link is None else "on the PC.")
             ans = "no" if is_kill(text) else classify_confirm(text)
             if ans != "unclear" and self._confirm_waiter is not None and not self._confirm_waiter.done():
                 self._confirm_waiter.set_result(("button", ans == "yes"))
@@ -776,8 +793,73 @@ class Assistant:
         self.emit("transcript", None, text=text)
         tid = uuid.uuid4().hex[:8]
         self._turn_id = tid
+        if link is not None:
+            self._phone_turns[tid] = link
         self._turn = asyncio.ensure_future(self._run_turn(tid, None, origin, time.perf_counter(), text=text))
         return None
+
+    # ---------- Jammy Mobile (loop thread) ----------
+    def _phone_turn(self):
+        """The phone that started the current turn, if a phone did."""
+        return self._phone_turns.get(self._turn_id) if self._turn_id else None
+
+    def _forget_phone_turn(self, tid: str) -> None:
+        self._phone_turns.pop(tid, None)
+        self._remote_players.pop(tid, None)
+
+    def _player_for(self, tid: str):
+        """A phone turn speaks on the phone; everything else on the PC speakers."""
+        link = self._phone_turns.get(tid)
+        if link is None:
+            return self.player
+        from jammyvoice.api.phones import RemotePlayer
+
+        p = self._remote_players.get(tid)
+        if p is None:
+            p = self._remote_players[tid] = RemotePlayer(link, tid)
+        return p
+
+    def submit_audio(self, pcm: np.ndarray, link) -> str | None:
+        """A push-to-talk recording from a phone (16 kHz mono int16). Returns why not, or None."""
+        st = self.state
+        if st is S.CONFIRMING:
+            if self._phone_turn() is link and self._confirm_waiter is not None and not self._confirm_waiter.done():
+                self._confirm_waiter.set_result(("phone_audio", pcm))
+                return None
+            return "Jarvis is waiting for an answer on the PC."
+        if st is S.COUNTDOWN:
+            return "Something is counting down on the PC. Press stop to cancel it."
+        if st is S.MUTED:
+            return "Jarvis is muted on the PC."
+        if st not in (S.IDLE, S.LISTENING, S.FOLLOWUP, S.THINKING, S.SPEAKING):
+            return "Jarvis is still starting up."
+        if pcm.size < 16000 * 0.25:
+            return "That was too short to hear anything."
+        self._recording, self._frames, self._ptt_held = False, [], False
+        self._power_pending = None
+        self.dispatch(T.TYPED, source="phone")  # like a typed request: whatever was going on stops
+        tid = uuid.uuid4().hex[:8]
+        self._turn_id = tid
+        self._phone_turns[tid] = link
+        self._turn = asyncio.ensure_future(self._run_turn(tid, pcm, "phone", time.perf_counter()))
+        return None
+
+    def phone_answer(self, yes: bool, link) -> None:
+        """The phone's Yes / Cancel, for a confirm its own turn asked."""
+        if self.state is S.CONFIRMING and self._phone_turn() is link and self._confirm_waiter is not None \
+                and not self._confirm_waiter.done():
+            self._confirm_waiter.set_result(("button", yes))
+
+    def phone_gone(self, link) -> None:
+        """A phone disconnected: its turn's speech has nowhere to go, and its confirm is a no."""
+        for tid, l in list(self._phone_turns.items()):
+            if l is link:
+                p = self._remote_players.get(tid)
+                if p is not None:
+                    p.stop()
+                if tid == self._turn_id and self.state is S.CONFIRMING and self._confirm_waiter is not None \
+                        and not self._confirm_waiter.done():
+                    self._confirm_waiter.set_result(("button", False))
 
     def _log_turn(self, tid, origin, text, reply, status, timer, **extra) -> None:
         log.info("turn", extra={"turn_id": tid, "origin": origin, "transcript": text,
@@ -794,6 +876,10 @@ class Assistant:
     async def _run_fast(self, tid: str, text: str, intent: FastIntent, origin: str) -> str:
         """A grammar hit: validate, gate, run. No LLM. Returns the line to speak."""
         a = self.cfg.brain.address
+        if origin == "phone":
+            intent = self._phone_intent(intent)
+            if isinstance(intent, str):
+                return intent
         try:
             args = self.registry.validate(intent.tool, intent.args)
         except ToolArgError as e:
@@ -1081,6 +1167,69 @@ class Assistant:
             "knowledge universe, an abstract art piece; 'bring up the knowledge universe') or 'hologram' "
             "(the cyan 3D graph).", A.KnowledgeView, knowledge_view))
 
+    def _register_phone(self) -> None:
+        a = self.cfg.brain.address
+
+        async def phone_open_music(x: A.PhoneOpenMusic) -> ToolResult:
+            link = self._phone_turn()
+            if link is None:
+                return ToolResult(False, {}, f"That opens music on your phone, {a}. Ask me from Jammy Mobile.")
+            res = await link.ask({"action": "open_music", "query": x.query, "kind": x.kind})
+            if not res.get("ok"):
+                why = res.get("detail") or "it didn't work"
+                return ToolResult(False, {"why": why}, f"I couldn't open that on your phone, {a}: {why}")
+            app = res.get("detail") or "your music app"
+            return ToolResult(True, {"app": app, "query": x.query},
+                              f"I've opened {x.query} in {app}, {a}. Tap play when you're ready.")
+
+        async def pair_phone(_: A.NoArgs) -> ToolResult:
+            if self._phone_turn() is not None:
+                return ToolResult(False, {}, f"A phone can only be paired from the PC itself, {a}.")
+            if self.phones is None:
+                return ToolResult(False, {}, f"Phone pairing isn't available right now, {a}.")
+            code = self.phones.new_code()
+            self.emit("show", self._turn_id, text=f"Jammy Mobile pairing code: {code}  (for 5 minutes)")
+            return ToolResult(True, {"minutes": 5}, f"Your pairing code is {' '.join(code)}, {a}. "
+                              "It's on screen as well, for the next five minutes.")
+
+        async def phones_forget(_: A.NoArgs) -> ToolResult:
+            if self.phones is None:
+                return ToolResult(False, {}, f"There are no phones to forget, {a}.")
+            n = self.phones.forget_all()
+            if self.on_forget_phones is not None:
+                self.on_forget_phones()
+            return ToolResult(True, {"forgotten": n}, f"Done, {a}. " + (
+                f"I've forgotten {n} phone{'s' if n != 1 else ''}; they'll need pairing again." if n
+                else "There weren't any paired phones."))
+
+        self.registry.register(Tool(
+            "phone_open_music", "On the user's phone (only when they're talking to you from Jammy Mobile): open "
+            "their music app (YouTube Music or Amazon Music) on an artist, song, album or search, ready to play. "
+            "You can't pause, skip or see what's playing on the phone.", A.PhoneOpenMusic, phone_open_music))
+        self.registry.register(Tool(
+            "pair_phone", "Show a 6-digit code to pair the user's phone with Jammy Mobile ('pair my phone').",
+            A.NoArgs, pair_phone))
+        self.registry.register(Tool(
+            "phones_forget", "Unpair every phone from Jammy Mobile ('forget my phones').", A.NoArgs, phones_forget))
+
+    def _phone_intent(self, intent):
+        """A fast-path hit from the phone: music means the phone's music app, never the laptop's Spotify.
+        Returns the intent to run, or a line to say instead."""
+        a = self.cfg.brain.address
+        t, args = intent.tool, intent.args
+        if t in ("spotify_play", "spotify_queue"):
+            kind = {"artist": "artist", "album": "album", "playlist": "playlist", "track": "song"}.get(
+                args.get("kind"), "search")
+            return FastIntent("phone_open_music", {"query": args.get("query", ""), "kind": kind})
+        if t == "dj_play":
+            mood = (args.get("mood") or "").strip()
+            return FastIntent("phone_open_music", {"query": f"{mood} music" if mood else "music for you",
+                                                   "kind": "search"})
+        if t in ("media", "spotify_now_playing", "spotify_like", "spotify_shuffle", "dj_why"):
+            return (f"I can't control or see the music on your phone, {a}. Your headphone buttons and the "
+                    "lock screen can pause and skip it.")
+        return intent
+
     async def _ask_fast(self, system: str, user: str, max_tokens: int = 400) -> str:
         """One quick answer from the fast model, for the DJ and the games. Never sees tools."""
         from jammyvoice.brain.client import TextDelta
@@ -1305,6 +1454,9 @@ class Assistant:
     # ---------- confirm (spec 7) ----------
     def resolve_confirm(self, yes: bool) -> None:
         """The overlay's Yes / Cancel buttons. Loop thread."""
+        if self._phone_turn() is not None:
+            self.emit("show", self._turn_id, text="That question is waiting for an answer on your phone.")
+            return
         if self.state is S.CONFIRMING and self._confirm_waiter is not None and not self._confirm_waiter.done():
             self._confirm_waiter.set_result(("button", yes))
 
@@ -1330,7 +1482,8 @@ class Assistant:
             self.emit("confirm", tid, readback=readback)
             self.dispatch(T.CONFIRM_NEEDED, source="confirm")
             try:
-                kind, val = await asyncio.wait_for(self._confirm_waiter, CONFIRM_WAIT_S + 1)
+                wait = 30 if self._phone_turns.get(tid) is not None else CONFIRM_WAIT_S + 1
+                kind, val = await asyncio.wait_for(self._confirm_waiter, wait)
             except TimeoutError:
                 kind, val = "silence", None
             finally:
@@ -1343,7 +1496,7 @@ class Assistant:
                 answer = "no"
             else:
                 heard = await self._loop.run_in_executor(None, self.stt.transcribe_quick, val)
-                if is_echo(heard, line):  # our own "...or cancel" off the speakers: not an answer
+                if kind == "audio" and is_echo(heard, line):  # our own "...or cancel" off the speakers: not an answer
                     log.info("confirm echo ignored", extra={"heard": heard})
                     echo = True
                     self._start_recording(S.CONFIRMING)
@@ -1501,7 +1654,7 @@ class Assistant:
                     else:
                         put(await self._run_fast(tid, text, r.intent, origin))
                 else:
-                    ctx = TurnContext(origin if origin in ("voice", "typed", "api") else "followup")
+                    ctx = TurnContext(origin if origin in ("voice", "typed", "api", "phone") else "followup")
                     # alongside the answer: did they mention something worth remembering?
                     noticing = (asyncio.ensure_future(self._notice_fact(text))
                                 if self.cfg.brain.auto_remember and self.long_memory is not None
@@ -1584,7 +1737,7 @@ class Assistant:
 
         producer = asyncio.ensure_future(synth())
         try:
-            await self.player.play(chunks(), self.tts.rate, on_first_audio=first_audio)
+            await self._player_for(tid).play(chunks(), self.tts.rate, on_first_audio=first_audio)
         finally:
             producer.cancel()
             self._last_reply = " ".join(spoken)  # for the follow-up echo check

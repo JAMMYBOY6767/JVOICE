@@ -155,6 +155,9 @@ safety:
     game_again: SAFE
     visualize: SAFE          # writes notes only inside its own Obsidian vault, never overwrites
     knowledge_view: SAFE     # opens the knowledge universe or the hologram graph in that vault
+    phone_open_music: SAFE   # Jammy Mobile: opens YouTube Music / Amazon Music on the phone at a search
+    pair_phone: CONFIRM      # shows a 6-digit code that lets a phone connect
+    phones_forget: CONFIRM   # unpairs every phone
     find_files: SAFE
     open_file: SAFE
     open_folder: SAFE
@@ -228,3 +231,4 @@ ui:
 api:                        # local API for JammyHub (token in .env)
   host: 127.0.0.1
   port: 8767                # 8765 is taken on this PC by another app
+  remote_host: ""           # Jammy Mobile: this PC's Tailscale name (laptop.tailXXXX.ts.net); empty = phones off

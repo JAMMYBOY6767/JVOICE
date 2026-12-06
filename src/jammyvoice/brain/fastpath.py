@@ -120,6 +120,11 @@ _MORE: list[tuple[re.Pattern, str, Callable[[dict], dict]]] = [
     (re.compile(r"what do you (?:know|remember)(?: about me)?|what have i (?:told|asked) you(?: to remember)?"
                 r"|what's in your memory|list (?:your|my) memories"),
      "recall", lambda g: {}),
+    # Jammy Mobile (both ask first)
+    (re.compile(r"(?:pair|connect|link) (?:my |a |the |an )?(?:i ?phone|phone)(?: (?:to|with) (?:you|jarvis|the pc|this pc))?"),
+     "pair_phone", lambda g: {}),
+    (re.compile(r"(?:forget|unpair|disconnect) (?:all )?(?:my |the )?(?:i ?phones?|phones?)"),
+     "phones_forget", lambda g: {}),
     (re.compile(r"forget (?P<all>everything|all of it|everything about me|everything i told you)"
                 r"|forget (?:that |about |what i said about )?(?P<t>.{2,120})"),
      "forget", lambda g: {"what": "everything" if g.get("all") else g["t"]}),

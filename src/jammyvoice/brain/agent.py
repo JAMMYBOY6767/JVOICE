@@ -60,6 +60,11 @@ NUDGE = ("You did not call any tool, so nothing happened. If the user asked for 
 _SECRET_TEXT_TOOLS = {"type_text", "clipboard_write", "create_file"}  # log length + hash, never the text
 
 
+PHONE_ONLY = frozenset({"phone_open_music"})
+DESK_MUSIC = frozenset({"spotify_play", "spotify_queue", "spotify_shuffle", "spotify_like", "spotify_now_playing",
+                        "dj_play", "dj_why", "media"})
+
+
 @dataclass(frozen=True)
 class ModelSlot:
     id: str
@@ -256,7 +261,10 @@ class Agent:
 
     def _offered(self, tier: int) -> list[str]:
         names = [n for n in self.policy.allowed_names() if n in self.registry.names()]
-        return [n for n in names if not (n == "escalate" and tier == 2)]
+        phone = getattr(self, "_origin", None) == "phone"
+        # from the phone, music means the phone's own music app; from the PC, the PC's Spotify
+        hide = DESK_MUSIC if phone else PHONE_ONLY
+        return [n for n in names if not (n == "escalate" and tier == 2) and n not in hide]
 
     async def _native_round(self, slot: ModelSlot, tier: int, reasoning: bool):
         messages, extra = self._prepare(slot, tier, reasoning, json_mode=False)

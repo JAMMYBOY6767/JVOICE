@@ -7,10 +7,19 @@
                            typed request: same router, same gate, CONFIRM still needs your voice
                            or a click) or {"type": "stop"} (the kill switch).
 
+Jammy Mobile (a paired phone) reaches this through Tailscale Serve, which forwards
+https://<laptop>.<tailnet>.ts.net to 127.0.0.1: the server still listens on 127.0.0.1 only. A phone
+connects to /events and sends {"type": "pair", "code", "name"} once (the 6-digit code Jarvis shows
+on the PC) to get its own token, then {"type": "hello", "phone_token": "..."} each time. A phone may
+send command, stop, answer (yes/no to a confirm its own turn asked), audio_start + binary PCM
+frames + audio_end (push-to-talk), and action_result. Its turns' speech comes back as "audio"
+headers each followed by binary 16-bit PCM frames. See api/phones.py.
+
 HTTP needs "Authorization: Bearer <JAMMYVOICE_API_TOKEN>" (from .env). Web pages can't use it:
 a browser can't add that header without a preflight this server never answers, WebSockets
-with an Origin header (every browser sends one) are refused, and the Host header must be
-this machine, so a rebound DNS name gets nowhere.
+with an Origin header (every browser sends one) are refused, except the one tailnet address the
+phone's WebSocket names itself by, and the Host header must be this machine (or that address), so
+a rebound DNS name gets nowhere.
 """
 
 import asyncio
@@ -21,16 +30,29 @@ from collections import deque
 from collections.abc import Callable
 from urllib.parse import parse_qs, urlsplit
 
+import numpy as np
+
+from jammyvoice.api.phones import PhoneLink, Phones
 from jammyvoice.core.events import Event, EventBus
 
 log = logging.getLogger(__name__)
 _KEEP = 200
 _SHOWN = {"state", "transcript", "say", "show", "action", "turn_done", "tutorial", "confirm", "error"}
+PHONE_RATE = 16000
+PHONE_MAX_S = 35  # one push-to-talk recording, at most
+
+
+class PhoneHooks:
+    """What a phone may do. The orchestrator provides these (loop thread)."""
+
+    def __init__(self, command, audio, answer, gone):
+        self.command, self.audio, self.answer, self.gone = command, audio, answer, gone
 
 
 class LocalApi:
     def __init__(self, bus: EventBus, token: str, *, status: Callable[[], dict], command: Callable[[str], str | None],
-                 stop: Callable[[], None], host: str = "127.0.0.1", port: int = 8765):
+                 stop: Callable[[], None], host: str = "127.0.0.1", port: int = 8765, remote_host: str = "",
+                 phones: Phones | None = None, phone_hooks: PhoneHooks | None = None):
         if host != "127.0.0.1":
             raise ValueError("the local API only listens on 127.0.0.1")
         if len(token) < 16:
@@ -41,6 +63,13 @@ class LocalApi:
         self._server = None
         self._tasks: list[asyncio.Task] = []
         self._hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        self._origins: list[str | None] = [None]
+        self.remote_host = remote_host.strip().lower()
+        if self.remote_host:  # Tailscale Serve's name for this PC: Host as the phone sends it
+            self._hosts |= {self.remote_host, f"{self.remote_host}:443"}
+            self._origins.append(f"https://{self.remote_host}")
+        self.phones, self._hooks = phones, phone_hooks
+        self.links: set[PhoneLink] = set()
 
     # ---------- life ----------
     async def start(self) -> None:
@@ -48,7 +77,7 @@ class LocalApi:
 
         self._q = self.bus.subscribe()
         self._tasks.append(asyncio.ensure_future(self._record()))
-        self._server = await serve(self._ws, self.host, self.port, process_request=self._http, origins=[None],
+        self._server = await serve(self._ws, self.host, self.port, process_request=self._http, origins=self._origins,
                                    max_size=64 * 1024, ping_interval=20, server_header=None)
         log.info("local api listening", extra={"port": self.port})
 
@@ -72,7 +101,8 @@ class LocalApi:
 
     def _http(self, conn, request):
         """Plain HTTP GETs (and the WebSocket handshake, which passes through)."""
-        if request.headers.get("Host", "") not in self._hosts:
+        hosts = request.headers.get_all("Host")
+        if len(hosts) != 1 or hosts[0] not in self._hosts:  # two Host headers is a trick, not a request
             return conn.respond(421, "wrong host\n")
         path = urlsplit(request.path)
         if path.path == "/events":
@@ -96,7 +126,27 @@ class LocalApi:
         except (TimeoutError, ValueError, TypeError):
             await conn.close(4001, "hello first")
             return
-        if not (isinstance(hello, dict) and hello.get("type") == "hello" and self._token_ok(hello.get("token"))):
+        kind = hello.get("type") if isinstance(hello, dict) else None
+        if kind == "pair" and self.phones is not None:
+            token = self.phones.redeem(hello.get("code"), hello.get("name"))
+            if token is None:
+                log.warning("local api: wrong or expired pairing code")
+                await conn.send(json.dumps({"type": "pair_failed", "why": "That code is wrong or has expired. "
+                                            "Ask Jarvis on the PC to pair a phone for a new one."}))
+                await conn.close(4003, "bad code")
+            else:
+                await conn.send(json.dumps({"type": "paired", "token": token}))
+                await conn.close(1000, "paired")
+            return
+        if kind == "hello" and self.phones is not None and self._hooks is not None and "phone_token" in hello:
+            name = self.phones.check(hello.get("phone_token"))
+            if name is None:
+                log.warning("local api: unknown phone")
+                await conn.close(4003, "not paired")
+                return
+            await self._phone(conn, name)
+            return
+        if not (kind == "hello" and self._token_ok(hello.get("token"))):
             log.warning("local api: bad token")
             await conn.close(4003, "bad token")
             return
@@ -112,10 +162,95 @@ class LocalApi:
             sender.cancel()
             self.bus.unsubscribe(q)
 
-    async def _send_events(self, conn, q) -> None:
+    # ---------- a paired phone ----------
+    async def _phone(self, conn, name: str) -> None:
+        link = PhoneLink(name, conn.send)
+        link.conn = conn
+        self.links.add(link)
+        q = self.bus.subscribe()
+        log.info("phone connected", extra={"phone": name})
+        await link.send({"type": "ready", "status": self._status(), "phone": name})
+        sender = asyncio.ensure_future(self._send_events(conn, q, link))
+        rec: list[bytes] | None = None
+        size = 0
+        try:
+            async for raw in conn:
+                if isinstance(raw, bytes):
+                    if rec is not None:
+                        size += len(raw)
+                        if size > PHONE_RATE * 2 * PHONE_MAX_S:
+                            rec = None
+                            await link.send({"type": "error", "error": "That recording was too long."})
+                        else:
+                            rec.append(raw)
+                    continue
+                try:
+                    msg = json.loads(raw)
+                except ValueError:
+                    await link.send({"type": "error", "error": "not JSON"})
+                    continue
+                kind = msg.get("type") if isinstance(msg, dict) else None
+                if kind == "audio_start":
+                    if msg.get("rate", PHONE_RATE) != PHONE_RATE:
+                        await link.send({"type": "error", "error": f"Audio must be {PHONE_RATE} Hz mono 16-bit."})
+                    else:
+                        rec, size = [], 0
+                elif kind == "audio_cancel":
+                    rec = None
+                elif kind == "audio_end":
+                    if rec is None:
+                        continue
+                    data = b"".join(rec)
+                    rec = None
+                    pcm = np.frombuffer(data[: len(data) // 2 * 2], dtype="<i2").astype(np.int16)
+                    why = self._hooks.audio(pcm, link)
+                    await link.send({"type": "accepted"} if why is None else {"type": "refused", "why": why})
+                elif kind == "command":
+                    text = msg.get("text")
+                    if not isinstance(text, str) or not text.strip():
+                        await link.send({"type": "error", "error": "text required"})
+                    else:
+                        why = self._hooks.command(text[:500], link)
+                        await link.send({"type": "accepted"} if why is None else {"type": "refused", "why": why})
+                elif kind == "answer":
+                    self._hooks.answer(bool(msg.get("yes")), link)
+                elif kind == "stop":
+                    self._stop()
+                    await link.send({"type": "stopped"})
+                elif kind == "action_result":
+                    link.resolve(msg.get("id"), {"ok": bool(msg.get("ok")),
+                                                 "detail": str(msg.get("detail") or "")[:300]})
+                elif kind == "ping":
+                    await link.send({"type": "pong", "status": self._status()})
+                else:
+                    await link.send({"type": "error", "error": "unknown message type"})
+        except Exception:  # noqa: BLE001 -- a phone dropping must not touch the assistant
+            pass
+        finally:
+            sender.cancel()
+            self.bus.unsubscribe(q)
+            link.close()
+            self.links.discard(link)
+            self._hooks.gone(link)
+            log.info("phone disconnected", extra={"phone": name})
+
+    async def drop_phones(self) -> None:
+        """After "forget my phones": close every phone connection now."""
+        for link in list(self.links):
+            link.close()
+            try:
+                await link.conn.close(4003, "unpaired")
+            except Exception:  # noqa: BLE001
+                pass
+
+    async def _send_events(self, conn, q, link: PhoneLink | None = None) -> None:
         while True:
             ev = await q.get()
-            await conn.send(json.dumps({"type": "event", **_jsonable(ev)}))
+            msg = json.dumps({"type": "event", **_jsonable(ev)})
+            if link is not None:  # through the link's lock: never between an audio header and its frames
+                await link.send(json.loads(msg))
+            else:
+                await conn.send(msg)
 
     def _handle(self, raw) -> dict:
         try:

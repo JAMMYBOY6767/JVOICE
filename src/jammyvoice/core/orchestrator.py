@@ -237,6 +237,7 @@ class Assistant:
         self._register_learning()
         self._register_fun()
         self._register_visualize()
+        self._register_cad()
         self._register_phone()
         self.tutor = Tutor(cfg.tutorial, cfg.brain.address, self._tutor_fingerprint, self._tutor_look,
                            self._tutor_say, self._tutor_free,
@@ -1185,6 +1186,130 @@ class Assistant:
             "knowledge_view", "Open a 3D view of everything in the Jarvis vault: 'universe' (the animated "
             "knowledge universe, an abstract art piece; 'bring up the knowledge universe') or 'hologram' "
             "(the cyan 3D graph).", A.KnowledgeView, knowledge_view))
+
+    def _register_cad(self) -> None:
+        """3D models: the senior model writes OpenSCAD, the user's OpenSCAD renders it to STL and shows it."""
+        from jammyvoice.tools import cad as C
+
+        a = self.cfg.brain.address
+        folder = Path(self.cfg.cad.folder).expanduser() if self.cfg.cad.folder else \
+            Path.home() / "Documents" / "Jarvis 3D"
+        self.cad = C.Cad(folder, self.cfg.cad.openscad)
+
+        def blocking(fn, *args):
+            return self._loop.run_in_executor(None, fn, *args)
+
+        def heard_too(text: str) -> str:
+            """The user's own words as well: the tool's argument is the model's paraphrase, which can lose a size."""
+            heard = " ".join((self._last_heard or "").split())
+            if heard and heard.lower() not in text.lower():
+                return f"{text}\nThe user's words: {heard}"
+            return text
+
+        def early(line: str) -> None:
+            if self._say_line is not None:  # spoken while the model works; not waited for
+                asyncio.ensure_future(self._say_line(line))
+
+        async def design(system: str, request: str, fallback_title: str, old: Path | None) -> ToolResult:
+            cad = self.cad
+            if cad.exes() is None:
+                return ToolResult(False, {"error": "no OpenSCAD"},
+                                  f"I can't find OpenSCAD on this PC, {a}. Once it's installed I can make models.")
+            early(f"Designing it now, {a}. It takes a moment.")
+            ask, path, done = request, None, None
+            for attempt in range(2):  # one more go with OpenSCAD's errors when the first doesn't render
+                try:
+                    reply = await self._ask_senior(system, ask, 3000)
+                except Exception:  # noqa: BLE001
+                    log.warning("model_3d: the model didn't answer", exc_info=True)
+                    break
+                code = C.extract_code(reply)
+                problem = C.problem_with(code)
+                if problem is None:
+                    try:
+                        if path is None:
+                            path = await blocking(cad.save, C.title_of(code, fallback_title), code)
+                        else:
+                            await blocking(cad.rewrite, path, code)
+                    except (OSError, ValueError):
+                        log.warning("model_3d: couldn't write the file", exc_info=True)
+                        return ToolResult(False, {}, f"I couldn't save the model in {cad.folder.name}, {a}.")
+                    done = await blocking(cad.render, path)
+                    if done.ok:
+                        break
+                    problem = done.errors
+                log.info("model_3d: try failed", extra={"attempt": attempt + 1, "problem": problem[:300]})
+                ask = (f"{request}\n\nYour last code failed: {problem}\nThe code was:\n```openscad\n{code}\n```\n"
+                       "Fix it and reply with the whole file again.")
+            if done is None or not done.ok:
+                if path is not None:
+                    await blocking(cad.discard, path)  # a broken file would be "the last model" next time
+                return ToolResult(False, {"error": (done.errors if done else "no answer")[:300]},
+                                  f"I'm afraid that one wouldn't come out, {a}. Try describing it a little "
+                                  "differently.")
+            try:
+                await blocking(cad.open, path)
+                opened = " It's open in OpenSCAD."
+            except OSError:
+                log.warning("model_3d: couldn't open OpenSCAD", exc_info=True)
+                opened = f" It's in {cad.folder.name}."
+            size = C.say_size(done.size)
+            title = path.stem
+            log.info("model_3d", extra={"scad": path.name, "size_mm": [round(v, 2) for v in done.size],
+                                        "edit": old is not None})
+            said = re.sub(r"\s*\(\d+\)$", "", title).lower()  # "Cable Clip (2)" is still the cable clip
+            line = (f"Done, {a}: the {said} is now {size}.{opened}" if old is not None
+                    else f"Here's your {said}, {a}: {size}.{opened}")
+            return ToolResult(True, {"title": title, "scad": str(path), "stl": str(done.stl),
+                                     "size_mm": [round(v, 2) for v in done.size]}, line, show=str(done.stl))
+
+        async def model_3d(x: A.Model3D) -> ToolResult:
+            return await design(C.SCAD_SYSTEM, f"Make this part: {heard_too(x.description)}",
+                                " ".join(x.description.split()[:5]), None)
+
+        async def model_3d_edit(x: A.Model3DEdit) -> ToolResult:
+            old = await blocking(self.cad.last)
+            if old is None:
+                return ToolResult(False, {}, f"There's no 3D model to change yet, {a}. Ask me to make one first.")
+            try:
+                current = (await blocking(old.read_text, "utf-8"))[:C.MAX_CODE]
+            except (OSError, UnicodeDecodeError):
+                return ToolResult(False, {}, f"I couldn't read {old.stem}, {a}.")
+            request = (f"The current file, {old.name}:\n```openscad\n{current}\n```\n\n"
+                       f"The change: {heard_too(x.change)}")
+            return await design(C.EDIT_SYSTEM, request, old.stem, old)
+
+        self.registry.register(Tool(
+            "model_3d", "Design a 3D-printable part and show it: writes an OpenSCAD model, renders it to STL and "
+            "opens it in OpenSCAD ('make this: a 40 mm cable clip for a 6 mm cable', 'make me a 3D model of a "
+            "phone stand'). Put every size the user said in the description.", A.Model3D, model_3d))
+        self.registry.register(Tool(
+            "model_3d_edit", "Change the last 3D model made with model_3d ('make it 10 mm taller', 'make the hole "
+            "bigger'); saves it as a new version and shows it.", A.Model3DEdit, model_3d_edit))
+
+    async def _ask_senior(self, system: str, user: str, max_tokens: int = 3000) -> str:
+        """One long answer from the senior model (the fast one if it fails), for work like 3D models.
+        Never sees tools."""
+        from jammyvoice.brain.client import TextDelta
+        from jammyvoice.brain.prompts import request_options
+
+        msgs = [{"role": "system", "content": system}, {"role": "user", "content": user[:24000]}]
+        for tier in (2, 1):
+            slot = self.agent.models[tier]
+            extra = request_options(slot.cfg, False).get("extra_body")
+            out = ""
+            try:
+                async for d in self.client.stream_chat(slot.id, msgs, extra_body=extra, max_tokens=max_tokens):
+                    if isinstance(d, TextDelta):
+                        out += d.text
+            except Exception:  # noqa: BLE001
+                if tier == 1:
+                    raise
+                log.warning("senior model failed; asking the fast one", exc_info=True)
+                continue
+            if out.strip() or tier == 1:
+                return out
+        return ""
 
     def _register_phone(self) -> None:
         a = self.cfg.brain.address

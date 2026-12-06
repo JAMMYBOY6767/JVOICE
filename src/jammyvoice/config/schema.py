@@ -202,6 +202,12 @@ class VisualizeConfig(_S):
     vault: str = ""  # empty = Documents/Jarvis
 
 
+class CadConfig(_S):
+    """3D models: OpenSCAD files written for you, rendered to STL for printing."""
+    folder: str = ""  # empty = Documents/Jarvis 3D
+    openscad: str = ""  # empty = found in Program Files; or the path to openscad.exe
+
+
 class LearningConfig(_S):
     """What you mean by what I hear ("Sean" -> Chon). Things you teach outright are always kept."""
     auto: bool = True  # learn from "I meant ..." corrections too
@@ -226,4 +232,5 @@ class AppConfig(_S):
     tutorial: TutorialConfig = TutorialConfig()
     learning: LearningConfig = LearningConfig()
     visualize: VisualizeConfig = VisualizeConfig()
+    cad: CadConfig = CadConfig()
     routines: dict[str, Routine] = {}

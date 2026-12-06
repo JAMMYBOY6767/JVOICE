@@ -205,6 +205,15 @@ class Visualize(_A):
     material: str = Field("", max_length=4000, description="Text the user dictated to be drawn up as it is")
 
 
+class Model3D(_A):
+    description: _s(3, 600) = Field(description="The part to make, with every size the user said, e.g. "
+                                    "'a 40 mm cable clip for a 6 mm cable'")
+
+
+class Model3DEdit(_A):
+    change: _s(2, 600) = Field(description="What to change on the last 3D model, e.g. 'make it 10 mm taller'")
+
+
 class GameAnswer(_A):
     text: _s(1, 200)
 
@@ -324,6 +333,8 @@ ARG_MODELS: dict[str, type[BaseModel]] = {
     "game_stop": NoArgs,
     "game_again": NoArgs,
     "visualize": Visualize,
+    "model_3d": Model3D,
+    "model_3d_edit": Model3DEdit,
     "phone_open_music": PhoneOpenMusic,
     "pair_phone": NoArgs,
     "phones_forget": NoArgs,

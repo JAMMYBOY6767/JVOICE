@@ -155,6 +155,9 @@ safety:
     game_again: SAFE
     visualize: SAFE          # writes notes only inside its own Obsidian vault, never overwrites
     knowledge_view: SAFE     # opens the knowledge universe or the hologram graph in that vault
+    model_3d: SAFE           # writes an OpenSCAD file in its own folder (Documents/Jarvis 3D), renders it to
+                             # STL with your OpenSCAD and opens it; never overwrites, never reads other files
+    model_3d_edit: SAFE      # changes the last 3D model as a new file beside it
     phone_open_music: SAFE   # Jammy Mobile: opens YouTube Music / Amazon Music on the phone at a search
     pair_phone: CONFIRM      # shows a 6-digit code that lets a phone connect
     phones_forget: CONFIRM   # unpairs every phone

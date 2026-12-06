@@ -1,0 +1,241 @@
+import struct
+from pathlib import Path
+
+import pytest
+
+from jammyvoice.tools import cad as C
+from jammyvoice.tools.cad import Cad, extract_code, find_openscad, problem_with, say_size, stl_size, title_of
+
+CLIP = """// title: Cable Clip
+length = 40; // mm
+cable = 6;   // cable diameter
+difference() { cube([length, 12, 10]); translate([length/2, 6, -1]) cylinder(d=cable, h=12, $fn=48); }
+"""
+
+
+def box_stl(x: float, y: float, z: float) -> str:
+    """An ASCII STL whose bounding box is x by y by z (two facets are enough for the box)."""
+    return (f"solid t\n facet normal 0 0 1\n  outer loop\n   vertex 0 0 0\n   vertex {x} 0 0\n   vertex {x} {y} 0\n"
+            f"  endloop\n endfacet\n facet normal 0 0 1\n  outer loop\n   vertex 0 0 {z}\n   vertex {x} {y} {z}\n"
+            f"   vertex 0 {y} {z}\n  endloop\n endfacet\nendsolid t\n")
+
+
+class FakeOpenSCAD:
+    """Stands in for openscad.com: 'renders' each file to a box, or fails the first few times."""
+
+    def __init__(self, size=(40, 12, 10), fail=0, output="ERROR: Parser error in line 3: syntax error"):
+        self.size, self.fail, self.output = size, fail, output
+        self.runs: list[list[str]] = []
+        self.opened: list[list[str]] = []
+
+    def run(self, argv, timeout):
+        self.runs.append(argv)
+        if self.fail:
+            self.fail -= 1
+            return 1, self.output
+        Path(argv[argv.index("-o") + 1]).write_text(box_stl(*self.size))
+        return 0, "Total rendering time: 0:00:01"
+
+    def open(self, argv):
+        self.opened.append(argv)
+
+
+def fake_cad(folder: Path, fake: FakeOpenSCAD, found=True) -> Cad:
+    exes = (Path("C:/OpenSCAD/openscad.com"), Path("C:/OpenSCAD/openscad.exe"))
+    return Cad(folder, runner=fake.run, opener=fake.open, finder=lambda _o: exes if found else None)
+
+
+# ---------- the pieces ----------
+def test_code_comes_out_of_the_fence_with_its_title():
+    reply = f"Here you go:\n```openscad\n{CLIP}```\nEnjoy."
+    code = extract_code(reply)
+    assert code.startswith("// title: Cable Clip") and "Enjoy" not in code and "```" not in code
+    assert title_of(code, "x") == "Cable Clip"
+    assert extract_code("cube(10);") == "cube(10);"  # unfenced: the whole reply
+    assert title_of("cube(10);", "a 40 mm clip") == "a 40 mm clip"
+    assert title_of("// title: ../../evil:name", "x") == "evil name"
+
+
+@pytest.mark.parametrize("code", ["include <C:/Users/x/secret.scad>\ncube(1);", "use <MCAD/boxes.scad>",
+                                  'import("C:/Users/x/a.stl");', 'surface(file = "C:/x.dat");', "   ", ""])
+def test_code_that_reads_other_files_is_refused(code):
+    assert problem_with(code)
+
+
+def test_plain_code_is_fine():
+    assert problem_with(CLIP) is None
+
+
+def test_size_from_ascii_and_binary_stl(tmp_path):
+    a = tmp_path / "a.stl"
+    a.write_text(box_stl(40, 12, 10))
+    assert stl_size(a) == (40, 12, 10)
+    b = tmp_path / "b.stl"
+    tri = struct.pack("<12fH", 0, 0, 1, 0, 0, 0, 20, 0, 0, 20, 5, 7.5, 0)
+    b.write_bytes(b"solid but really binary".ljust(80, b" ") + struct.pack("<I", 1) + tri)
+    assert stl_size(b) == (20, 5, 7.5)
+    assert say_size((40, 12, 10)) == "40 by 12 by 10 millimetres"
+    assert say_size((40.04, 6.5, 9.999)) == "40 by 6.5 by 10 millimetres"
+
+
+def test_saving_never_overwrites_and_last_is_the_newest(tmp_path):
+    import os
+
+    cad = fake_cad(tmp_path / "3D", FakeOpenSCAD())
+    assert cad.last() is None
+    p1 = cad.save("Cable Clip", CLIP)
+    p1.write_text("my own edit")
+    p2 = cad.save("Cable Clip", CLIP)
+    assert p1.name == "Cable Clip.scad" and p2.name == "Cable Clip (2).scad"
+    assert p1.read_text() == "my own edit"
+    os.utime(p1, (p2.stat().st_mtime + 5,) * 2)  # you edited the first one in OpenSCAD since
+    assert cad.last() == p1
+    evil = cad.save("../../evil", "cube(1);")
+    assert evil.parent == (tmp_path / "3D").resolve()
+
+
+def test_render_reports_size_or_errors(tmp_path):
+    fake = FakeOpenSCAD(fail=1)
+    cad = fake_cad(tmp_path, fake)
+    p = cad.save("Clip", CLIP)
+    bad = cad.render(p)
+    assert not bad.ok and "Parser error" in bad.errors
+    good = cad.render(p)
+    assert good.ok and good.size == (40, 12, 10) and good.stl == p.with_suffix(".stl").resolve()
+    argv = fake.runs[-1]
+    assert argv[0].endswith("openscad.com") and argv[1] == "-o" and argv[-1].endswith("Clip.scad")
+    cad.open(p)
+    assert fake.opened == [[str(Path("C:/OpenSCAD/openscad.exe")), str(p.resolve())]]
+
+
+def test_flat_or_slow_renders_fail(tmp_path):
+    flat = fake_cad(tmp_path, FakeOpenSCAD(size=(10, 10, 0)))
+    assert "flat" in flat.render(flat.save("Flat", "square(10);")).errors
+
+    def slow(argv, timeout):
+        raise TimeoutError
+
+    cad = Cad(tmp_path, runner=slow, finder=lambda _o: (Path("x.com"), Path("x.exe")))
+    assert "took over" in cad.render(cad.save("Slow", "cube(1);")).errors
+
+
+def test_finds_openscad_from_the_config_path(tmp_path, monkeypatch):
+    for env in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "LOCALAPPDATA", "PATH"):
+        monkeypatch.setenv(env, str(tmp_path / "nowhere"))
+    assert find_openscad("") is None
+    d = tmp_path / "My OpenSCAD"
+    d.mkdir()
+    (d / "openscad.exe").write_text("")
+    (d / "openscad.com").write_text("")
+    assert find_openscad(str(d / "openscad.exe")) == (d / "openscad.com", d / "openscad.exe")
+
+
+# ---------- the real OpenSCAD, when it's installed ----------
+@pytest.mark.skipif(find_openscad() is None, reason="OpenSCAD isn't installed")
+def test_real_openscad_renders_a_cube(tmp_path):
+    cad = Cad(tmp_path, opener=lambda argv: pytest.fail("tests never open the OpenSCAD window"))
+    r = cad.render(cad.save("Test Cube", "// title: Test Cube\nsize = 10; // mm\ncube([size, size, size]);\n"))
+    assert r.ok, r.errors
+    assert all(abs(v - 10) < 1e-3 for v in r.size)
+
+
+# ---------- in the assistant ----------
+def _assistant(tmp_path, fake: FakeOpenSCAD, replies: list[str], found=True):
+    from tests.core.test_orchestrator import make
+
+    a = make()
+    a.cad = fake_cad(tmp_path / "Jarvis 3D", fake, found)
+    asked = []
+
+    async def senior(system, user, n=3000):
+        asked.append((system, user))
+        return replies.pop(0)
+
+    a._ask_senior = senior
+    return a, asked
+
+
+async def _call(a, tool, args):
+    return await a.registry.get(tool).run(a.registry.validate(tool, args))
+
+
+async def test_make_writes_renders_and_opens_the_model(tmp_path):
+    fake = FakeOpenSCAD()
+    a, asked = _assistant(tmp_path, fake, [f"```openscad\n{CLIP}```"])
+    a._last_heard = "make this: a 40 mm cable clip for a 6.5 mm cable"
+    res = await _call(a, "model_3d", {"description": "a cable clip"})
+    assert res.ok and res.say == "Here's your cable clip, sir: 40 by 12 by 10 millimetres. It's open in OpenSCAD."
+    scad = tmp_path / "Jarvis 3D" / "Cable Clip.scad"
+    assert scad.read_text() == CLIP and scad.with_suffix(".stl").is_file()
+    assert res.data["size_mm"] == [40, 12, 10] and "length = 40" not in str(res.data)  # no code to the model
+    assert asked[0][0] == C.SCAD_SYSTEM and "6.5 mm" in asked[0][1]  # the user's own words, sizes intact
+    assert len(fake.opened) == 1 and fake.opened[0][-1].endswith("Cable Clip.scad")
+
+
+async def test_a_render_error_goes_back_for_one_fix(tmp_path):
+    fake = FakeOpenSCAD(fail=1)
+    a, asked = _assistant(tmp_path, fake, ["```openscad\n// title: Hook\ncube(10\n```",
+                                           "```openscad\n// title: Hook\ncube(10);\n```"])
+    res = await _call(a, "model_3d", {"description": "a wall hook"})
+    assert res.ok and len(asked) == 2
+    assert "Parser error" in asked[1][1] and "cube(10\n" in asked[1][1]
+    assert sorted(p.name for p in (tmp_path / "Jarvis 3D").iterdir()) == ["Hook.scad", "Hook.stl"]
+
+
+async def test_reading_other_files_is_never_rendered(tmp_path):
+    fake = FakeOpenSCAD()
+    a, asked = _assistant(tmp_path, fake, ['```openscad\nimport("C:/Users/me/secret.stl");\n```',
+                                           '```openscad\nsurface(file="C:/x.dat");\n```'])
+    res = await _call(a, "model_3d", {"description": "a copy of my file"})
+    assert not res.ok and "wouldn't come out" in res.say
+    assert fake.runs == [] and fake.opened == [] and "include, use, import or surface" in asked[1][1]
+    assert not (tmp_path / "Jarvis 3D").exists() or not any((tmp_path / "Jarvis 3D").iterdir())
+
+
+async def test_two_failures_leave_nothing_behind(tmp_path):
+    fake = FakeOpenSCAD(fail=2)
+    a, _ = _assistant(tmp_path, fake, ["```\ncube(\n```", "```\ncube(\n```"])
+    res = await _call(a, "model_3d", {"description": "a box"})
+    assert not res.ok and fake.opened == [] and not any((tmp_path / "Jarvis 3D").iterdir())
+
+
+async def test_edit_changes_the_last_model_as_a_new_file(tmp_path):
+    fake = FakeOpenSCAD(size=(40, 12, 20))
+    taller = CLIP.replace("[length, 12, 10]", "[length, 12, 20]")
+    a, asked = _assistant(tmp_path, fake, [f"```openscad\n{taller}```"])
+    first = a.cad.save("Cable Clip", CLIP)
+    res = await _call(a, "model_3d_edit", {"change": "make it 10 mm taller"})
+    assert res.ok and res.say == "Done, sir: the cable clip is now 40 by 12 by 20 millimetres. It's open in OpenSCAD."
+    assert first.read_text() == CLIP  # the old one is kept
+    assert (tmp_path / "Jarvis 3D" / "Cable Clip (2).scad").read_text() == taller
+    system, user = asked[0]
+    assert system == C.EDIT_SYSTEM and CLIP.strip() in user and "make it 10 mm taller" in user
+
+
+async def test_nothing_to_edit_or_no_openscad(tmp_path):
+    a, asked = _assistant(tmp_path, FakeOpenSCAD(), [])
+    res = await _call(a, "model_3d_edit", {"change": "make it taller"})
+    assert not res.ok and "no 3D model to change" in res.say
+    a, asked = _assistant(tmp_path, FakeOpenSCAD(), [], found=False)
+    res = await _call(a, "model_3d", {"description": "a cube"})
+    assert not res.ok and "can't find OpenSCAD" in res.say and asked == []
+
+
+def test_tools_are_safe_and_phrases_route():
+    from jammyvoice.brain.fastpath import match
+    from jammyvoice.config.loader import load_config
+    from jammyvoice.safety.policy import Policy, SafetyClass
+
+    pol = Policy.from_config(load_config(Path(__file__).parents[2] / "config.yaml").safety)
+    assert pol.class_of("model_3d") is SafetyClass.SAFE and pol.class_of("model_3d_edit") is SafetyClass.SAFE
+    hit = match("Hey Jarvis, make this: a 40 mm cable clip for a 6.5 mm cable", set())
+    assert hit.tool == "model_3d" and hit.args == {"description": "make this: a 40 mm cable clip for a 6.5 mm cable"}
+    assert match("make me a 3D model of a phone stand", set()).tool == "model_3d"
+    assert match("3d print a hook", set()).tool == "model_3d"
+    assert match("make it 10 mm taller", set()).tool == "model_3d_edit"
+    assert match("make the model wider", set()).tool == "model_3d_edit"
+    for other in ("make it louder", "make this window bigger", "make me a cup of tea", "create a folder called 3d prints",
+                  "build the project", "change it to 50 percent", "make the volume 40"):
+        hit = match(other, set())
+        assert hit is None or not hit.tool.startswith("model_3d"), other
+    assert match("make a note that the shelf is 30 cm", set()).tool == "take_note"

@@ -448,6 +448,9 @@ def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
     mo = _NEWS.fullmatch(t)
     if mo:
         return FastIntent("news", {"topic": mo.group("q")})
+    made = _cad(text, t)
+    if made is not None:
+        return made
     hit = _more(t)
     if hit is not None and hit.tool == "remember":
         # keep the user's own capitals ("Sam", "PS5"), which normalising dropped
@@ -455,6 +458,37 @@ def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
         if mo and mo.group(1).lower().strip(" .!?") == hit.args["text"]:
             hit = FastIntent("remember", {"text": mo.group(1).strip(" .!?")})
     return hit
+
+
+# 3D models. Only with a size ("40 mm") or a 3D word, so "make it louder" or "make a note" never land here.
+_CAD_UNIT = re.compile(r"\d ?(?:mm|cm)\b|\b(?:mm|cm|millimet(?:er|re)s?|centimet(?:er|re)s?|inch(?:es)?)\b")
+_CAD_3D = re.compile(r"\b(?:3d|three d|openscad|open scad|printable|stl)\b")
+_CAD_SHAPE = re.compile(r"\b(?:taller|shorter|wider|narrower|thicker|thinner|longer|bigger|smaller|deeper|"
+                        r"shallower|rounder|hole|holes|slot|wall|walls|edges?|long|tall|wide|thick|high|deep|"
+                        r"across|diameter|radius)\b")
+_CAD_NEW = re.compile(r"(?:a|an) (?!bit|little|touch|tad|few|couple|lot)")  # "make this a cable clip": a new part
+_CAD_NOT = re.compile(r"(?:a |an |the |my |some )?(?:shortcut|note|reminder|timer|list|folder|file|playlist|"
+                      r"call|copy|backup|cup|screenshot|document|song|mix|set)\b")
+_CAD_MAKE = re.compile(r"(?:make|design|model|create|build|3d print)(?: me| us)?(?: this| these)? (?P<d>.{3,300})")
+_CAD_EDIT = re.compile(r"(?:make|change|edit|adjust|modify|update|resize) (?P<s>it|that|this|the (?:last )?(?:3d )?"
+                       r"(?:model|part|design|print))(?: so(?: that)?| to be)? (?P<c>.{2,300})")
+
+
+def _cad(text: str, t: str) -> FastIntent | None:
+    """'make this: a 40 mm cable clip' -> model_3d; 'make it 10 mm taller' -> model_3d_edit. The user's own
+    words go to the tool (normalising would turn 6.5 mm into 6 5 mm)."""
+    raw = " ".join(strip_wake(text).split()).strip(" .!?")
+    mo = _CAD_EDIT.fullmatch(t)
+    if mo and not _CAD_NEW.match(mo.group("c")):
+        c, pronoun = mo.group("c"), mo.group("s") in ("it", "that", "this")
+        sized, shaped = _CAD_UNIT.search(c), _CAD_SHAPE.search(c)
+        if (sized and shaped) if pronoun else (sized or shaped):
+            return FastIntent("model_3d_edit", {"change": raw[:600]})
+    mo = _CAD_MAKE.fullmatch(t)
+    if mo and not _CAD_NOT.match(mo.group("d")) and not mo.group("d").startswith(("it ", "that ")):
+        if _CAD_UNIT.search(mo.group("d")) or _CAD_3D.search(t):
+            return FastIntent("model_3d", {"description": raw[:600]})
+    return None
 
 
 _YES = {"yes", "yeah", "yep", "yup", "sure", "ok", "okay", "confirm", "confirmed", "proceed", "affirmative",

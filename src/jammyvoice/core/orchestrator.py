@@ -123,6 +123,16 @@ def _phone_query(q: str) -> str:
     return out or q.strip()
 
 
+def mcp_problem(e) -> str:
+    """A pydantic error about Settings > Connections, said plainly ("files: command must start ...")."""
+    from jammyvoice.config.loader import _first_error
+
+    err = _first_error(e)
+    where = err.key.removeprefix("servers.").split(".")[0]
+    reason = err.reason.removeprefix("Value error, ")
+    return f"{where}: {reason}" if where and where != "servers" else reason
+
+
 class Assistant:
     def __init__(
         self,
@@ -1022,6 +1032,7 @@ class Assistant:
                                           "corrections": [[m.entry.heard, m.entry.meant, m.confidence] for m in made]})
             self._lex_made = [m.entry.heard for m in made]
         self._last_heard = heard
+        self._said = heard  # what was really said: a shortcut's stored text never counts as naming a site
         sc = self.shortcuts.expand(text) if self.shortcuts is not None else None
         if sc is not None:
             log.info("shortcut", extra={"phrase": sc.phrase, "does": sc.does})
@@ -1604,11 +1615,12 @@ class Assistant:
         """From Settings: check, save and reconnect. done(None) or done(what's wrong). Loop thread."""
         from jammyvoice.config.schema import McpConfig
 
+        from pydantic import ValidationError
+
         try:
             new = McpConfig.model_validate({**self.cfg.mcp.model_dump(exclude={"servers"}), "servers": servers})
-        except Exception as e:  # noqa: BLE001 -- pydantic's message, made short
-            msg = str(e).splitlines()
-            done(msg[-1].strip() if msg else "that isn't valid")
+        except ValidationError as e:
+            done(mcp_problem(e))
             return
         if self.root is not None:
             try:
@@ -1923,7 +1935,8 @@ class Assistant:
                                 if self.cfg.brain.auto_remember and self.long_memory is not None
                                 and FACT_CUE.search(text) else None)
                     try:
-                        async for s in self.agent.run(text, r, ctx, tid,
+                        own_words, self._said = getattr(self, "_said", None), None
+                        async for s in self.agent.run(text, r, ctx, tid, said=own_words,
                                                       on_first_text=lambda: timer.mark(FIRST_TOKEN)):
                             put(s)
                         if noticing is not None:

@@ -343,9 +343,10 @@ class McpManager:
 
     # ---- status, for Settings and for "what's connected"
     def status(self) -> list[dict]:
+        # called from the settings window's thread: work on copies, the loop may be changing them
         return [{"name": c.name, "status": c.status, "detail": c.detail,
-                 "tools": [{"name": t.remote, "class": str(t.klass)} for t in c.tools]}
-                for c in self.connections.values()]
+                 "tools": [{"name": t.remote, "class": str(t.klass)} for t in list(c.tools)]}
+                for c in list(self.connections.values())]
 
     # ---- lifecycle
     async def start(self, cfg) -> None:

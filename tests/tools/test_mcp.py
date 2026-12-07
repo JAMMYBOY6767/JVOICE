@@ -215,3 +215,45 @@ async def test_mcp_output_is_untrusted_and_cannot_start_an_install(log_file):
         assert installs == [] and not any("Install" in q for q in asked)
     finally:
         await m.aclose()
+
+
+def test_a_rejected_server_is_explained_plainly():
+    from pydantic import ValidationError
+
+    from jammyvoice.core.orchestrator import mcp_problem
+
+    for servers, want in (({"files": {"command": ["cmd", "/c", "a"]}}, "files: command must start the server program"),
+                          ({"web": {"url": "http://example.com/mcp"}}, "web: url must be https"),
+                          ({"Bad Name": {"command": ["a"]}}, "Bad Name: server names are lower-case")):
+        with pytest.raises(ValidationError) as e:
+            McpConfig.model_validate({"servers": servers})
+        said = mcp_problem(e.value)
+        assert said.startswith(want) and "pydantic" not in said, said
+
+
+def test_works_on_a_loop_in_its_own_thread_like_the_real_core(log_file):
+    """__main__ runs the assistant on asyncio.new_event_loop() in a background thread."""
+    import asyncio
+    import threading
+
+    out = {}
+
+    def core():
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+
+        async def go():
+            m, reg, _ = await connected()
+            res = await reg.get("mcp__fake__add").run(reg.validate("mcp__fake__add", {"a": 1, "b": 2}))
+            out["status"], out["output"] = m.status()[0]["status"], res.data.get("output")
+            await m.aclose()
+
+        try:
+            loop.run_until_complete(go())
+        finally:
+            loop.close()
+
+    t = threading.Thread(target=core)
+    t.start()
+    t.join(60)
+    assert out == {"status": "connected", "output": "3"}

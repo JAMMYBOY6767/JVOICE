@@ -116,10 +116,12 @@ class Agent:
 
     # ---------- public ----------
     async def run(self, text: str, route: Route, ctx: TurnContext, turn_id: str | None = None,
-                  on_first_text: Callable[[], None] | None = None) -> AsyncIterator[str]:
+                  on_first_text: Callable[[], None] | None = None, said: str | None = None) -> AsyncIterator[str]:
+        """said: the user's own words, when text is something else (a shortcut's stored action)."""
         a = self.cfg.address
         self._on_first_text = on_first_text
         self._tid, self._text = turn_id, text
+        self._said = text if said is None else said
         self._tainted = ctx.tainted
         self._approved: set[str] = set()  # said yes to after outside text: not asked again this turn
         self._origin = ctx.origin
@@ -365,7 +367,7 @@ class Agent:
         if c.name == "install_software":
             from jammyvoice.tools.install import install_source_problem
 
-            why = install_source_problem(args, self._text)  # the user's words this turn, nothing else
+            why = install_source_problem(args, self._said)  # the user's own words this turn, nothing else
             if why is not None:
                 self._log_action(c.name, args, "rejected", "source not named by the user")
                 return f"error: {why}", None

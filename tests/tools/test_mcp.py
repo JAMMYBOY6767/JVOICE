@@ -257,3 +257,42 @@ def test_works_on_a_loop_in_its_own_thread_like_the_real_core(log_file):
     t.start()
     t.join(60)
     assert out == {"status": "connected", "output": "3"}
+
+
+def test_readback_describes_code_instead_of_reading_it_aloud():
+    from jammyvoice.tools.mcp import _spoken_arg
+
+    code = "import bpy\n# Clear all mesh objects\nbpy.ops.object.delete()\nbpy.ops.mesh.primitive_cone_add()"
+    assert _spoken_arg("code", code) == "code of 4 lines"
+    assert _spoken_arg("user_prompt", "build a pyramid") == "user prompt build a pyramid"
+    assert _spoken_arg("text", "x" * 300) == "text of 300 characters"
+    assert _spoken_arg("size", 2) == "size 2"
+    assert _spoken_arg("items", list(range(50))) == "items with 50 items"
+
+
+async def test_a_success_says_done_so_the_model_stops(log_file):
+    m, reg, _ = await connected()
+    try:
+        res = await reg.get("mcp__fake__add").run(reg.validate("mcp__fake__add", {"a": 2, "b": 3}))
+        assert res.data["done"] is True and res.say == "Done in Fake, sir."
+    finally:
+        await m.aclose()
+
+
+async def test_the_model_is_told_to_use_a_connected_apps_tools(log_file):
+    from tests.brain.test_agent import Script, make, run, say
+
+    script = Script(say("Hello, sir."))
+    agent, *_ = make(script)
+    m = McpManager(agent.registry, agent.policy, "sir")
+    await m.start(cfg())
+    try:
+        await run(agent, "hello")
+        system = script.requests[0]["messages"][0]["content"]
+        assert "Connected apps (fake)" in system and "never run_command" in system
+    finally:
+        await m.aclose()
+    script2 = Script(say("Hi."))
+    agent2, *_ = make(script2)
+    await run(agent2, "hello")
+    assert "Connected apps" not in script2.requests[0]["messages"][0]["content"]  # none connected: no note

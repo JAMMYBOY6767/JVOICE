@@ -467,8 +467,7 @@ class McpManager:
             if c.status != "connected":
                 raise ToolArgError(mt.name, f"the {c.name} connection isn't working ({c.detail or c.status})")
             d = args.model_dump()
-            shown = ", ".join(f"{k} {_clean(json.dumps(v, ensure_ascii=False, default=str), 60)}"
-                              for k, v in list(d.items())[:4])
+            shown = ", ".join(_spoken_arg(k, v) for k, v in list(d.items())[:4])
             more = ", and more" if len(d) > 4 else ""
             return (f"Use {mt.remote.replace('_', ' ')} on your {c.name} connection"
                     f"{' with ' + shown + more if shown else ''}, {self.a}?")
@@ -495,8 +494,29 @@ class McpManager:
             cut = text[:OUTPUT_MAX] + ("\n..." if len(text) > OUTPUT_MAX else "")
             if res.get("isError"):
                 return ToolResult(False, {"error": cut}, f"The {c.name} connection reported a problem, {a}.")
-            return ToolResult(True, {"output": cut})
+            # "done" tells the model it worked (it mustn't try another way); say is spoken if it says nothing
+            return ToolResult(True, {"done": True, "output": cut}, f"Done in {c.name.capitalize()}, {a}.")
         return run
+
+
+SPOKEN_MAX = 40  # a value read aloud in the readback; longer ones (code, documents) are described instead
+
+
+def _spoken_arg(key: str, value: Any) -> str:
+    """One argument as it should be heard: short values as they are, code by its size, never escapes."""
+    k = key.replace("_", " ")
+    if isinstance(value, str):
+        lines = value.strip().count("\n") + 1
+        if lines > 1:
+            return f"{k} of {lines} lines"
+        if len(value) > SPOKEN_MAX:
+            return f"{k} of {len(value)} characters"
+        return f"{k} {value}"
+    if isinstance(value, (list, dict)):
+        n = len(value)
+        text = json.dumps(value, ensure_ascii=False, default=str)
+        return f"{k} {text}" if len(text) <= SPOKEN_MAX else f"{k} with {n} item{'s' if n != 1 else ''}"
+    return f"{k} {value}"
 
 
 def _content_text(content: Any) -> str:

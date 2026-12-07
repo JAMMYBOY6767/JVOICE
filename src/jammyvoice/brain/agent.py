@@ -69,6 +69,9 @@ PHONE_NOTE = ("\nThis request came from the user's iPhone (Jammy Mobile); your r
               "their phone's music app: use phone_open_music (kind \"app\" just to open the music app). "
               "Spotify, \"Amazon Music\" or \"YouTube Music\" means the phone's app, never a PC app. PC tools still act on "
               "the PC.")
+MCP_NOTE = ("\nConnected apps ({apps}): to do something in one, use its mcp__<app>__ tools, never run_command, "
+            "open_app or a script. When one of those tools returns done, it worked: tell the user in one sentence "
+            "and stop; never try the same thing another way.")
 DESK_MUSIC = frozenset({"spotify_play", "spotify_queue", "spotify_shuffle", "spotify_like", "spotify_now_playing",
                         "dj_play", "dj_why", "media"})
 
@@ -258,6 +261,9 @@ class Agent:
         prompt += f"\nCurrent local time: {datetime.now().astimezone():%A %Y-%m-%d %H:%M (UTC%z)}."
         if self._origin == "phone":
             prompt += PHONE_NOTE
+        apps = sorted({n.split("__")[1] for n in self._offered(tier) if n.startswith("mcp__")})
+        if apps:
+            prompt += MCP_NOTE.format(apps=", ".join(apps))
         if json_mode:
             schemas = self.registry.openai_schemas(self._offered(tier))
             catalogue = "\n".join(

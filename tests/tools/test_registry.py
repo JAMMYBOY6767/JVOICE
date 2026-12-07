@@ -72,9 +72,20 @@ def test_every_policy_tool_has_an_arg_model():
     from jammyvoice.config.loader import load_config
     from jammyvoice.safety.policy import SafetyClass
 
+    from jammyvoice.safety.policy import ALWAYS_CONFIRM
+
     cfg = load_config(Path(__file__).parents[2] / "config.yaml")
     allowed = {n for n, c in cfg.safety.tools.items() if c != SafetyClass.BLOCKED}
-    assert allowed <= set(ARG_MODELS), allowed - set(ARG_MODELS)
+    # installs have their own model (tools/install.py) and are kept out of ARG_MODELS on purpose:
+    # a routine or shortcut must never be able to name one
+    assert allowed - ALWAYS_CONFIRM <= set(ARG_MODELS), allowed - set(ARG_MODELS)
+
+
+def test_a_routine_can_never_install():
+    from jammyvoice.config.schema import RoutineStep
+
+    with pytest.raises(ValueError):
+        RoutineStep(tool="install_software", args={"app": "x", "winget_id": "A.B"})
 
 
 def test_url_must_be_web():

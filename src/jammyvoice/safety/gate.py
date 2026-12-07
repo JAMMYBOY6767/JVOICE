@@ -3,6 +3,8 @@ through check() before anything runs. Pure logic: no I/O, fully tested.
 
 Rules, in order:
   1. BLOCKED (or missing from the policy, or hard-blocked) -> Deny.
+     install_software after outside text was read this turn -> Deny: a page, file, clipboard or
+     MCP result must never be able to start an install, not even with a yes.
      run_command starting a shell, a script, or a program that deletes, installs or
      edits the registry -> Deny: a spoken yes must never be a way round BLOCKED.
   2. run_command on the allowlist counts as SAFE; any other argv is CONFIRM.
@@ -122,6 +124,8 @@ def typing_target_denied(exe: str) -> bool:
 
 
 _ASK = "Say yes to proceed, or cancel."
+ASK = _ASK
+INSTALLS = frozenset({"install_software"})
 
 
 def describe(tool: str, args: BaseModel, a: str) -> str:
@@ -172,6 +176,8 @@ def check(tool: str, args: BaseModel, ctx: TurnContext, policy: Policy, allowlis
     klass = policy.class_of(tool)
     if klass is SafetyClass.BLOCKED:
         return Deny(f"{tool} is not allowed")
+    if tool in INSTALLS and ctx.tainted:
+        return Deny("nothing is installed after reading outside text; the user must ask again in their own words")
     if tool == "run_command" and program_denied(list(args.argv)):
         return Deny(f"{args.argv[0]} is never run")
     if tool == "run_command" and klass is SafetyClass.CONFIRM and allowlist.allows(list(args.argv)):

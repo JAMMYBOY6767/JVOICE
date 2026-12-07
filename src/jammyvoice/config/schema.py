@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from jammyvoice.safety.policy import HARD_BLOCKED, SafetyClass
+from jammyvoice.safety.policy import ALWAYS_CONFIRM, HARD_BLOCKED, SafetyClass
 
 
 class _S(BaseModel):
@@ -127,6 +127,62 @@ class SafetyConfig(_S):
             if name in HARD_BLOCKED and klass != SafetyClass.BLOCKED:
                 # raised as ValueError; loader maps it to safety.tools.<name>
                 raise ValueError(f"__key__:{name}:is hard-blocked and cannot be set to {klass}")
+            if name in ALWAYS_CONFIRM and klass == SafetyClass.SAFE:
+                raise ValueError(f"__key__:{name}:always needs a yes; it can be CONFIRM or BLOCKED, not SAFE")
+        return v
+
+
+_MCP_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,23}")
+_ENV_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
+_SHELLS = {"cmd", "powershell", "pwsh", "bash", "sh", "wsl", "wscript", "cscript", "mshta"}
+
+
+class McpServer(_S):
+    """One MCP server: a program started as an argv list (stdio), or a remote URL. Never a shell."""
+    command: list[str] = []  # e.g. ["npx", "-y", "@modelcontextprotocol/server-memory"]
+    url: str = ""  # e.g. https://example.com/mcp (streamable HTTP); http only for this PC
+    env: list[str] = []  # names of .env keys handed to the server's environment (values stay in .env)
+    headers: dict[str, str] = {}  # HTTP header -> .env key name, e.g. {Authorization: MY_SERVER_TOKEN}
+    enabled: bool = True
+    tools: dict[str, SafetyClass] = {}  # per tool: SAFE / CONFIRM / BLOCKED; unlisted tools are CONFIRM
+
+    @model_validator(mode="after")
+    def _one_way_in(self) -> "McpServer":
+        if bool(self.command) == bool(self.url):
+            raise ValueError("give either command (a program and its arguments) or url, not both")
+        if self.command:
+            first = self.command[0].replace("/", "\\").rsplit("\\", 1)[-1].strip().lower()
+            for ext in (".exe", ".com"):
+                first = first.removesuffix(ext)
+            if first in _SHELLS or first.endswith((".bat", ".cmd", ".ps1", ".vbs")):
+                raise ValueError("command must start the server program itself, not a shell or script")
+            if any(not a or len(a) > 500 for a in self.command) or len(self.command) > 40:
+                raise ValueError("command: up to 40 arguments, none empty")
+        if self.url:
+            from urllib.parse import urlsplit
+
+            u = urlsplit(self.url)
+            local = (u.hostname or "") in ("localhost", "127.0.0.1", "::1")
+            if u.scheme != "https" and not (u.scheme == "http" and local):
+                raise ValueError("url must be https (http only for this PC)")
+        for k in (*self.env, *self.headers.values()):
+            if not _ENV_KEY.fullmatch(k):
+                raise ValueError(f"{k!r} is not a .env key name")
+        return self
+
+
+class McpConfig(_S):
+    """MCP connections: their tools become tools Jarvis can use, each with a safety class."""
+    servers: dict[str, McpServer] = {}
+    connect_timeout_s: float = Field(30.0, ge=2.0, le=300.0)
+    call_timeout_s: float = Field(60.0, ge=2.0, le=600.0)
+
+    @field_validator("servers")
+    @classmethod
+    def _names(cls, v: dict[str, McpServer]) -> dict[str, McpServer]:
+        for name in v:
+            if not _MCP_NAME.fullmatch(name):
+                raise ValueError(f"__key__:{name}:server names are lower-case letters, digits, - and _ (24 max)")
         return v
 
 
@@ -233,4 +289,5 @@ class AppConfig(_S):
     learning: LearningConfig = LearningConfig()
     visualize: VisualizeConfig = VisualizeConfig()
     cad: CadConfig = CadConfig()
+    mcp: McpConfig = McpConfig()
     routines: dict[str, Routine] = {}

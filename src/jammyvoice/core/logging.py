@@ -24,6 +24,14 @@ def redact(text: str, secrets: list[str]) -> str:
     return text
 
 
+def add_secrets(values: list[str]) -> None:
+    """More values to hide from the log from now on (an MCP server's keys, read from .env)."""
+    for h in logging.getLogger().handlers:
+        fmt = h.formatter
+        if getattr(h, "_jammyvoice", False) and isinstance(fmt, _JsonFormatter):
+            fmt._secrets.extend(v for v in values if v and len(v) >= 4 and v not in fmt._secrets)
+
+
 def _redact_any(v: Any, secrets: list[str]) -> Any:
     if isinstance(v, str):
         return redact(v, secrets)

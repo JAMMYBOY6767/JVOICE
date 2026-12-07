@@ -16,6 +16,47 @@ def set_audio(path: Path, input_device: str | None, output_device: str | None) -
     set_values(path, "audio", {"input_device": input_device, "output_device": output_device})
 
 
+def set_mcp(path: Path, mcp: dict) -> None:
+    """Write the whole mcp: section (Settings > Connections). Every other line stays as it is."""
+    text = Path(path).read_bytes().decode("utf-8")
+    nl = "\r\n" if "\r\n" in text else "\n"
+    lines = text.split(nl)
+
+    def j(v) -> str:
+        return json.dumps(v, ensure_ascii=False)  # JSON is valid YAML, quotes and all
+
+    block = ["mcp:                        # MCP connections: their tools become Jarvis's tools (Settings > Connections)"]
+    for k in ("connect_timeout_s", "call_timeout_s"):
+        if k in mcp:
+            block.append(f"  {k}: {j(mcp[k])}")
+    servers = mcp.get("servers") or {}
+    if not servers:
+        block.append("  servers: {}")
+    else:
+        block.append("  servers:")
+        for name, sv in servers.items():
+            block.append(f"    {j(name)}:")
+            for k in ("command", "url", "env", "headers", "enabled", "tools"):
+                if k in sv and sv[k] not in (None, "", [], {}):
+                    block.append(f"      {k}: {j(sv[k])}")
+    try:
+        start = next(i for i, ln in enumerate(lines) if re.match(r"mcp:\s*(#.*)?$", ln))
+    except StopIteration:
+        while lines and not lines[-1].strip():
+            lines.pop()
+        lines += [""] + block + [""]
+    else:
+        end = start + 1
+        while end < len(lines) and (not lines[end].strip() or lines[end].startswith((" ", "\t"))):
+            end += 1
+        while end > start + 1 and not lines[end - 1].strip():
+            end -= 1  # keep the blank line before the next section
+        lines[start:end] = block
+    tmp = Path(str(path) + ".tmp")
+    tmp.write_bytes(nl.join(lines).encode("utf-8"))
+    os.replace(tmp, path)
+
+
 def set_values(path: Path, section: str, values: dict[str, str | None]) -> None:
     """Set top-level-section keys (section.key: value), keeping everything else as it is."""
     text = Path(path).read_bytes().decode("utf-8")

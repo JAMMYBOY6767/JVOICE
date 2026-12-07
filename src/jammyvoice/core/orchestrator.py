@@ -35,7 +35,7 @@ from jammyvoice.brain.fastpath import FastIntent, KillIntent, classify_confirm, 
 from jammyvoice.brain.memory import SessionMemory
 from jammyvoice.brain.router import Route, route
 from jammyvoice.config.loader import Secrets
-from jammyvoice.config.edit import set_values
+from jammyvoice.config.edit import set_mcp, set_values
 from jammyvoice.config.schema import AppConfig
 from jammyvoice.core.events import Event, EventBus
 from jammyvoice.core.latency import FIRST_AUDIO, FIRST_TOKEN, ROUTED, SPEECH_END, STT_DONE, TurnTimer
@@ -239,6 +239,7 @@ class Assistant:
         self._register_visualize()
         self._register_cad()
         self._register_phone()
+        self._register_install()
         self.tutor = Tutor(cfg.tutorial, cfg.brain.address, self._tutor_fingerprint, self._tutor_look,
                            self._tutor_say, self._tutor_free,
                            lambda goal: self.emit("tutorial", None, goal=goal or ""))
@@ -255,6 +256,13 @@ class Assistant:
             self.stt.set_vocabulary(self._vocabulary)
         self._routines = {normalise(p): name for name, r in cfg.routines.items() for p in r.phrases}
         self.policy = Policy.from_config(cfg.safety)
+        from jammyvoice.core.logging import add_secrets
+        from jammyvoice.tools.mcp import McpManager
+
+        self.mcp = McpManager(self.registry, self.policy, cfg.brain.address, env_values=self._env_values,
+                              on_secrets=add_secrets)
+        self.mcp.on_change = lambda: self.emit("mcp", None, servers=self.mcp.status())
+        self._mcp_task: asyncio.Task | None = None
         self.allowlist = CommandAllowlist(cfg.commands.allowlist)
         self.aliases = _AppNames({k.lower() for k in cfg.apps}, self.app_index)
         self.agent = Agent(self.client, self.registry, self.policy, self.allowlist, self.memory, cfg.brain, slots,
@@ -325,6 +333,8 @@ class Assistant:
         self.emit("state", state=self.state.value)
         if self.scheduler is not None:
             self._ticker = asyncio.ensure_future(self._tick_scheduler())
+        if self.cfg.mcp.servers:  # in the background: a slow server never holds up the wake word
+            self._mcp_task = asyncio.ensure_future(self.mcp.start(self.cfg.mcp))
         if self.spotify_link is not None:
             try:
                 await self.spotify_link.start()
@@ -358,6 +368,10 @@ class Assistant:
         self._audio_pool.shutdown(wait=False, cancel_futures=True)
         self._platform_thread.shutdown()
         await self.client.aclose()
+        if getattr(self, "_mcp_task", None) is not None:
+            self._mcp_task.cancel()
+        if getattr(self, "mcp", None) is not None:
+            await self.mcp.aclose()
         if self.vision is not None:
             await self.vision.aclose()
         if self.spotify_link is not None:
@@ -906,6 +920,8 @@ class Assistant:
             log.warning("fast path tool unavailable", extra={"tool": intent.tool, "error": e.message})
             return f"I can't do that yet, {a}."
         decision = check(intent.tool, args, TurnContext(origin), self.policy, self.allowlist, a)
+        if isinstance(decision, NeedConfirm) and self.registry.get(intent.tool).prepare is not None:
+            decision = Deny("needs its own readback; ask in a sentence")  # installs and MCP go through the agent
         if isinstance(decision, Deny):
             self._action(tid, text, intent.tool, args, "denied", decision.reason, False, origin)
             return f"I'm not allowed to do that, {a}."
@@ -1573,6 +1589,51 @@ class Assistant:
         n = len(self.long_memory.forget("everything"))
         log.info("memory cleared", extra={"facts": n})
         return n
+
+    # ---------- MCP connections and installs ----------
+    def _env_values(self, keys: list[str]) -> dict[str, str]:
+        """Only the .env keys a server's config names. Never logged; added to the log's redaction."""
+        if not keys or self.root is None:
+            return {}
+        from dotenv import dotenv_values
+
+        vals = dotenv_values(self.root / ".env") if (self.root / ".env").exists() else {}
+        return {k: vals[k] for k in keys if vals.get(k)}
+
+    def apply_mcp(self, servers: dict, done) -> None:
+        """From Settings: check, save and reconnect. done(None) or done(what's wrong). Loop thread."""
+        from jammyvoice.config.schema import McpConfig
+
+        try:
+            new = McpConfig.model_validate({**self.cfg.mcp.model_dump(exclude={"servers"}), "servers": servers})
+        except Exception as e:  # noqa: BLE001 -- pydantic's message, made short
+            msg = str(e).splitlines()
+            done(msg[-1].strip() if msg else "that isn't valid")
+            return
+        if self.root is not None:
+            try:
+                set_mcp(self.root / "config.yaml", new.model_dump(mode="json", exclude_defaults=False))
+            except Exception:  # noqa: BLE001
+                log.warning("couldn't save the MCP connections", exc_info=True)
+                done("couldn't write config.yaml")
+                return
+        self.cfg = self.cfg.model_copy(update={"mcp": new})
+        if self._mcp_task is not None:
+            self._mcp_task.cancel()
+        self._mcp_task = asyncio.ensure_future(self.mcp.reload(new))
+        log.info("mcp connections changed", extra={"servers": list(servers)})
+        done(None)
+
+    def _register_install(self) -> None:
+        from jammyvoice.tools.install import register_install
+
+        def notify(line: str) -> None:
+            self.emit("show", None, text=line)
+            if self._loop is not None:
+                asyncio.ensure_future(self._announce([line], followup=False))
+
+        folder = Path.home() / "Downloads" / "Jarvis installers"
+        register_install(self.registry, self.cfg.brain.address, self._confirm, notify, folder)
 
     def _save(self, section: str, values: dict) -> None:
         if self.root is None:

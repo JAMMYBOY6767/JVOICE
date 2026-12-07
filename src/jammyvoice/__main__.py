@@ -384,6 +384,13 @@ def _main_overlay() -> int:
             return
         threading.Thread(target=lambda: done(a.set_hearing(mode)), name="jv-hearing", daemon=True).start()
 
+    def save_mcp(servers: dict, done) -> None:
+        """Settings > Connections: check, save to config.yaml and reconnect, on the assistant's loop."""
+        if core.asst is None:
+            done("I'm still starting up")
+            return
+        core.call(core.asst.apply_mcp, servers, done)
+
     def set_home(town: str | None) -> str | None:
         if core.asst is not None:
             core.call(core.asst.set_home, town)
@@ -445,6 +452,9 @@ def _main_overlay() -> int:
             on_forget_all=lambda: core.asst is not None and core.call(core.asst.forget_everything),
             hearing=hearing_of(a.stt_cfg if a is not None else cfg.stt),
             on_hearing=set_hearing,
+            mcp_servers=(a.cfg if a is not None else cfg).mcp.model_dump(mode="json")["servers"],
+            mcp_status=lambda: core.asst.mcp.status() if core.asst is not None else [],
+            on_mcp=save_mcp,
         )
         settings_win.show()
         settings_win.raise_()

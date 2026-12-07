@@ -26,7 +26,7 @@ from jammyvoice.brain.spoken import SpokenReply
 from jammyvoice.brain.toolcalls import ToolCall, assemble
 from jammyvoice.config.schema import BrainConfig, ModelConfig
 from jammyvoice.core.events import Event
-from jammyvoice.safety.gate import Allow, Deny, NeedConfirm, TurnContext, check
+from jammyvoice.safety.gate import ASK, Allow, Deny, NeedConfirm, TurnContext, check
 from jammyvoice.safety.policy import Policy
 from jammyvoice.safety.untrusted import wrap_untrusted
 from jammyvoice.tools.commands import CommandAllowlist
@@ -362,9 +362,26 @@ class Agent:
         if isinstance(decision, Deny):
             self._log_action(c.name, args, "denied", decision.reason)
             return f"error: not allowed ({decision.reason}). Tell the user you can't do that.", None
+        if c.name == "install_software":
+            from jammyvoice.tools.install import install_source_problem
+
+            why = install_source_problem(args, self._text)  # the user's words this turn, nothing else
+            if why is not None:
+                self._log_action(c.name, args, "rejected", "source not named by the user")
+                return f"error: {why}", None
         if isinstance(decision, NeedConfirm) and not (decision.tainted_only and c.name in self._approved):
+            readback = decision.readback
+            prepare = self.registry.get(c.name).prepare
+            if prepare is not None:  # the exact readback: an installer's publisher, an MCP server's name
+                try:
+                    said = await prepare(args)
+                except ToolArgError as e:
+                    self._log_action(c.name, args, "rejected", e.message)
+                    return f"error: {e.message}", None
+                lead = "That came after reading outside text. " if decision.tainted_only else ""
+                readback = f"{lead}{said} {ASK}"
             self.emit(Event("tool", self._tid, {"name": c.name, "status": "confirm"}))
-            if not await self.confirm(decision.readback):
+            if not await self.confirm(readback):
                 self._log_action(c.name, args, "declined", "")
                 return "error: the user declined. Do not retry; acknowledge briefly.", None
             if decision.tainted_only:  # one yes per tool per turn; CONFIRM tools still ask every time

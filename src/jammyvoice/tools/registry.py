@@ -28,6 +28,10 @@ class Tool:
     run: Callable[[BaseModel], Awaitable[ToolResult]]
     readback: Callable[[BaseModel], str] | None = None  # spoken before a CONFIRM action
     untrusted_output: bool = False  # output carries outside text (clipboard, files, web)
+    params: dict | None = None  # the JSON schema the model sees, when it isn't args' own (MCP tools)
+    # Before a CONFIRM: look things up and return the exact spoken readback (an installer's publisher,
+    # an MCP server's name). Raising ToolArgError stops the call with that message; nothing runs.
+    prepare: Callable[[BaseModel], Awaitable[str]] | None = None
 
 
 class ToolArgError(Exception):
@@ -44,6 +48,9 @@ class Registry:
         if tool.name in self._tools:
             raise ValueError(f"tool {tool.name!r} registered twice")
         self._tools[tool.name] = tool
+
+    def unregister(self, name: str) -> None:
+        self._tools.pop(name, None)
 
     def names(self) -> list[str]:
         return list(self._tools)
@@ -77,7 +84,7 @@ class Registry:
             t = self._tools.get(n)
             if t is None:
                 continue  # blocked / unknown names never reach the model
-            params = t.args.model_json_schema()
+            params = dict(t.params) if t.params is not None else t.args.model_json_schema()
             params.pop("title", None)
             out.append({"type": "function", "function": {"name": t.name, "description": t.description, "parameters": params}})
         return out

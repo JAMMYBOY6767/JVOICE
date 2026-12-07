@@ -151,7 +151,9 @@ class SettingsWindow(QWidget):
                  on_install: Callable[[Callable[[str], None]], None] | None = None,
                  memory_count: int | None = None, on_forget_all: Callable[[], None] | None = None,
                  hearing: str = "balanced",
-                 on_hearing: Callable[[str, Callable[[str | None], None]], None] | None = None):
+                 on_hearing: Callable[[str, Callable[[str | None], None]], None] | None = None,
+                 mcp_servers: dict | None = None, mcp_status: Callable[[], list[dict]] | None = None,
+                 on_mcp: Callable[[dict, Callable[[str | None], None]], None] | None = None):
         super().__init__(None, Qt.WindowType.Window)
         self.setObjectName("settings")
         self.setWindowTitle("JammyVoice settings")
@@ -421,6 +423,37 @@ class SettingsWindow(QWidget):
         self.forget_btn.clicked.connect(forget_clicked)
         self.forget_btn.setVisible(bool(memory_count) and on_forget_all is not None)
 
+        # MCP connections: their own window (a list, tools and a form don't fit this column)
+        self._mcp_servers = dict(mcp_servers or {})
+        self._mcp_status = mcp_status or (lambda: [])
+        self.mcp_hint = QLabel(self._mcp_text(self._mcp_servers, self._mcp_status()))
+        self.mcp_hint.setProperty("role", "hint")
+        self.mcp_btn = QPushButton("Manage")
+        self.mcp_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.mcp_btn.setAccessibleName("Manage connections")
+        self.mcp_btn.setEnabled(on_mcp is not None)
+        self._connections = None
+
+        def open_connections() -> None:
+            from jammyvoice.ui.connections import ConnectionsWindow
+
+            if self._connections is not None and self._connections.isVisible():
+                self._connections.raise_()
+                return
+
+            def save(servers: dict, done: Callable[[str | None], None]) -> None:
+                def finished(err) -> None:
+                    if not err:
+                        self._mcp_servers = servers
+                    done(err)
+                on_mcp(servers, finished)
+
+            self._connections = ConnectionsWindow(servers=self._mcp_servers, status=self._mcp_status, on_save=save)
+            self._connections.destroyed.connect(lambda: setattr(self, "_connections", None))
+            self._connections.show()
+
+        self.mcp_btn.clicked.connect(open_connections)
+
         self.status = QLabel(" ")
         self.status.setProperty("role", "hint")
         self.status.setAccessibleName("Status")
@@ -502,6 +535,14 @@ class SettingsWindow(QWidget):
         lay.addSpacing(6)
         lay.addWidget(self.spotify_hint)
         lay.addSpacing(16)
+        lay.addWidget(label("Connections"))
+        lay.addSpacing(8)
+        mcp_row = QHBoxLayout()
+        mcp_row.setSpacing(10)
+        mcp_row.addWidget(self.mcp_hint, 1)
+        mcp_row.addWidget(self.mcp_btn)
+        lay.addLayout(mcp_row)
+        lay.addSpacing(16)
         lay.addWidget(rule())
         lay.addSpacing(16)
         bottom = QHBoxLayout()
@@ -528,6 +569,7 @@ class SettingsWindow(QWidget):
 
     def showEvent(self, event) -> None:  # noqa: N802
         self._timer.start(33)
+        self.mcp_hint.setText(self._mcp_text(self._mcp_servers, self._mcp_status()))
         super().showEvent(event)
 
     def hideEvent(self, event) -> None:  # noqa: N802
@@ -539,6 +581,16 @@ class SettingsWindow(QWidget):
         if not n:
             return "Memory is empty"
         return f"Forget all {n} memories" if n != 1 else "Forget the 1 memory"
+
+    @staticmethod
+    def _mcp_text(servers: dict, status: list[dict]) -> str:
+        if not servers:
+            return "No MCP servers yet. Add one to give Jarvis its tools."
+        up = sum(1 for s in status if s.get("status") == "connected")
+        bad = sum(1 for s in status if s.get("status") == "failed")
+        n = len(servers)
+        text = f"{up} of {n} connected" if n != 1 else ("Connected" if up else "1 server, not connected")
+        return text + (f" · {bad} couldn't connect" if bad else "")
 
     @staticmethod
     def _ext_text(installed: bool, connected: bool) -> str:

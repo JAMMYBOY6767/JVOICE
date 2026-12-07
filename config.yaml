@@ -178,12 +178,24 @@ safety:
     power: CONFIRM
     run_command: CONFIRM     # allowlisted commands above skip the confirm
     escalate: SAFE
+    install_software: CONFIRM  # asks every time (can't be SAFE): reads back app, publisher, source, command.
+                               # Only winget by the publisher's package ID, or a download from a site you named.
+                               # Never after reading a page, file or MCP result. Set BLOCKED to turn installs off.
     # Never allowed, cannot be changed:
     delete_file: BLOCKED
     registry_edit: BLOCKED
-    install_software: BLOCKED
     send_message: BLOCKED
     send_email: BLOCKED
+
+mcp:                        # MCP connections: their tools become Jarvis's tools (Settings > Connections)
+  servers: {}
+  # Example (a program started as an argv list, never a shell; .env key names only, never values):
+  #   memory:
+  #     command: ["npx", "-y", "@modelcontextprotocol/server-memory"]
+  #     tools: {read_graph: SAFE}   # every tool not listed asks first (CONFIRM); BLOCKED hides one
+  #   myremote:
+  #     url: "https://example.com/mcp"
+  #     headers: {Authorization: MY_REMOTE_TOKEN}   # header -> .env key holding "Bearer ..."
 
 spotify:
   client_id: null           # set it in Settings > Spotify

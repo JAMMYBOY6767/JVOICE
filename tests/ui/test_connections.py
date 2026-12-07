@@ -48,6 +48,8 @@ def test_add_classify_remove_and_save(app):
     w.new_target.setText("x")
     w._add()
     assert "already" in w.status.text()
+    w.new_name.clear()
+    w.new_target.clear()
     w._set_class("read_graph", "SAFE")
     w._set_class("delete_all", "BLOCKED")
     w._set_class("read_graph", "CONFIRM")  # back to the default: not written down
@@ -113,3 +115,18 @@ def test_set_mcp_keeps_the_rest_of_the_file_and_its_line_endings(tmp_path):
     set_mcp(p, {"servers": {}})
     assert load_config(p).mcp.servers == {}
     assert load_config(p).model_dump(exclude={"mcp"}) == before.model_dump(exclude={"mcp"})
+
+
+def test_save_takes_a_connection_typed_in_but_not_added(app):
+    w, saved = make(app)
+    w.new_name.setText("blender")
+    w.new_target.setText("uvx blender-mcp")
+    w._save()  # no Add click first
+    assert saved == [{"blender": {"command": ["uvx", "blender-mcp"]}}]
+    assert "Starting" in w.status.text()
+
+
+def test_saving_nothing_says_so(app):
+    w, saved = make(app)
+    w._save()
+    assert saved == [{}] and "no connections" in w.status.text()

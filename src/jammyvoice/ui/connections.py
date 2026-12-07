@@ -264,23 +264,24 @@ class ConnectionsWindow(QWidget):
             tools[tool] = klass
         self._say("Not saved yet: Save and reconnect.")
 
-    def _add(self) -> None:
+    def _add(self) -> bool:
         name = self.new_name.text().strip().lower()
         if not _NAME.fullmatch(name):
             self._say("Name: lower-case letters, digits, - or _ (up to 24).", error=True)
-            return
+            return False
         if name in self._servers:
             self._say(f"There's already a connection called {name}.", error=True)
-            return
+            return False
         entry = parse_target(self.new_target.text(), self.new_keys.text())
         if isinstance(entry, str):
             self._say(entry, error=True)
-            return
+            return False
         self._servers[name] = entry
         for w in (self.new_name, self.new_target, self.new_keys):
             w.clear()
         self._fill_servers(pick=name)
         self._say(f"Added {name}. Save and reconnect to start it.")
+        return True
 
     def _remove(self) -> None:
         name = self._current()
@@ -297,6 +298,9 @@ class ConnectionsWindow(QWidget):
         self._say(f"Removed {name}. Save and reconnect to apply.")
 
     def _save(self) -> None:
+        # a connection typed in but not added yet is what the user means to save
+        if (self.new_name.text().strip() or self.new_target.text().strip()) and not self._add():
+            return
         self.save_btn.setEnabled(False)
         self._say("Saving…")
         self._on_save(copy.deepcopy(self._servers), self._saved.emit)
@@ -305,8 +309,10 @@ class ConnectionsWindow(QWidget):
         self.save_btn.setEnabled(True)
         if err:
             self._say(f"Not saved: {err}", error=True)
+        elif not self._servers:
+            self._say("Saved. There are no connections to start.")
         else:
-            self._say("Saved. Connecting…")
+            self._say("Saved. Starting them; the line under the name shows how it went.")
 
     def _say(self, text: str, error: bool = False) -> None:
         self.status.setText(text)

@@ -111,6 +111,9 @@ def test_battery_mishearings(text):
     ("set a timer for one hour", "timer_set", {"seconds": 3600}),
     ("Show me pasta recipes in my browser.", "web_search", {"query": "pasta recipes"}),
     ("google cheap flights to rome in the browser", "web_search", {"query": "cheap flights to rome"}),
+    ("Play my liked songs.", "spotify_play", {"query": "liked songs", "kind": "liked"}),
+    ("play my favourite songs", "spotify_play", {"query": "liked songs", "kind": "liked"}),
+    ("play my gym playlist", "spotify_play", {"query": "gym", "kind": "playlist"}),
 ])
 def test_phase5_fast_hits(text, tool, args):
     r = m(text)

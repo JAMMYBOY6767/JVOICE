@@ -122,7 +122,7 @@ class WindowAction(_A):
 
 class SpotifyPlay(_A):
     query: _s(1, 120)
-    kind: Literal["track", "album", "artist", "playlist"] = "track"
+    kind: Literal["track", "album", "artist", "playlist", "liked"] = "track"  # liked: your liked songs
 
 
 class SpotifyLike(_A):
@@ -197,7 +197,7 @@ class KnowledgeView(_A):
 class PhoneOpenMusic(_A):
     query: _s(1, 120)
     # "app": just open the music app itself (query is then its name)
-    kind: Literal["search", "artist", "song", "album", "playlist", "app"] = "search"
+    kind: Literal["search", "artist", "song", "album", "playlist", "liked", "app"] = "search"
 
 
 class Visualize(_A):

@@ -309,3 +309,14 @@ async def test_spotify_problems_are_said_and_never_called_playing():
         await until(lambda: a.state in (S.IDLE, S.FOLLOWUP), timeout=4)
         line = said(a, q)
         assert expect in line and "Playing" not in line, line
+
+
+async def test_liked_songs_and_playlists_from_the_phone_reach_spotify_as_such():
+    for said_, want in (("play my liked songs", ("liked songs", "liked")), ("play my gym playlist", ("gym", "playlist"))):
+        a = make()
+        a.spotify = FakeSpotify()
+        link = phone(results=[])
+        link.music = "spotify"
+        a.submit_text(said_, origin="phone", link=link)
+        await until(lambda: a.state in (S.IDLE, S.FOLLOWUP), timeout=4)
+        assert a.spotify.calls[0][:2] == want, a.spotify.calls

@@ -1375,7 +1375,7 @@ class Assistant:
                 except Exception:  # noqa: BLE001 -- then there's still no device, and that is said
                     pass
 
-            what = {"artist": "artist", "album": "album", "playlist": "playlist"}.get(kind, "track")
+            what = {"artist": "artist", "album": "album", "playlist": "playlist", "liked": "liked"}.get(kind, "track")
             try:
                 label = await loop.run_in_executor(None, lambda: sp.play(
                     query, what, wake=wake, pick=phone_device(link.name), wait_s=12,
@@ -1447,7 +1447,8 @@ class Assistant:
         a = self.cfg.brain.address
         t, args = intent.tool, intent.args
         if t in ("spotify_play", "spotify_queue"):
-            kind = {"artist": "artist", "album": "album", "playlist": "playlist", "track": "song"}.get(
+            kind = {"artist": "artist", "album": "album", "playlist": "playlist", "track": "song",
+                    "liked": "liked"}.get(
                 args.get("kind"), "search")
             return FastIntent("phone_open_music", {"query": args.get("query", ""), "kind": kind})
         if t == "dj_play":

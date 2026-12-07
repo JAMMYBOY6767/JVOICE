@@ -225,7 +225,10 @@ def register_more(reg: Registry, c: Ctx, *, vision=None, spotify=None, link=None
         return str(s or "")[:100]
 
     async def spotify_play(x: A.SpotifyPlay) -> ToolResult:
-        if await linked(start=True):
+        if x.kind == "liked" and (spotify is None or not spotify.connected):  # only your account knows them
+            return ToolResult(False, {}, f"Playing your liked songs needs Spotify connected with your account, {a}. "
+                                         "It's under Spotify in my Settings.")
+        if x.kind != "liked" and await linked(start=True):
             # "play Chon" is a band, not a song: when no song has that name, try it as an artist, then an album
             kinds = [x.kind] + ([k for k in ("artist", "album") if k != x.kind] if x.kind == "track" else [])
             nothing = None

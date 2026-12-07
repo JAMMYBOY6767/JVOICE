@@ -179,6 +179,9 @@ _MORE: list[tuple[re.Pattern, str, Callable[[dict], dict]]] = [
     (re.compile(r"(?:look up|search) (?P<q>.{2,80}?) on wikipedia|wikipedia (?P<q2>.{2,80})|(?:who is|who was) (?P<q3>[a-z0-9' .-]{2,60})"),
      "lookup", lambda g: {"query": g.get("q") or g.get("q2") or g.get("q3")}),
     # Spotify
+    (re.compile(r"play (?:all )?(?:my |the )?(?:liked|saved|favou?rite) (?:songs|music|tracks)(?: on spotify)?"
+                r"|play (?:my )?likes"),
+     "spotify_play", lambda g: {"query": "liked songs", "kind": "liked"}),
     (re.compile(r"play (?:the )?(?P<kind>song|track|album|playlist|artist) (?P<q>.{2,80}?)(?: on spotify)?"),
      "spotify_play", lambda g: {"query": g["q"], "kind": "track" if g["kind"] == "song" else g["kind"]}),
     (re.compile(r"play (?:my )?(?P<q>.{2,60}?) playlist(?: on spotify)?"),

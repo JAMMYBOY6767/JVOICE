@@ -44,7 +44,9 @@ def test_plays_a_track_on_the_computer(tmp_path):
 
 def test_playlists_play_as_a_context(tmp_path):
     pl = {"playlists": {"items": [None, {"uri": "spotify:playlist:9", "name": "Chill", "owner": {"display_name": "me"}}]}}
-    s, http, _ = make(tmp_path, {SEARCH: (200, pl), DEVICES: (200, DEVS), PLAY: (204, {})})
+    none_of_yours = ("GET", "https://api.spotify.com/v1/me/playlists")
+    s, http, _ = make(tmp_path, {none_of_yours: (200, {"items": []}), SEARCH: (200, pl), DEVICES: (200, DEVS),
+                                 PLAY: (204, {})})
     assert s.play("chill", "playlist") == "Chill by me"
     assert [c for c in http.calls if c[0] == "PUT"][0][3] == {"context_uri": "spotify:playlist:9"}
 
@@ -126,3 +128,41 @@ def test_an_owner_without_premium_is_told_so_not_that_search_broke(tmp_path):
     with pytest.raises(SpotifyError, match="Premium") as e:
         s.play("blinding lights")
     assert "search" not in e.value.message
+
+
+MINE = ("GET", "https://api.spotify.com/v1/me/playlists")
+LIKED = ("GET", "https://api.spotify.com/v1/me/tracks")
+MY_LISTS = {"items": [{"uri": "spotify:playlist:mine1", "name": "Gym 💪"},
+                      {"uri": "spotify:playlist:mine2", "name": "Chill Vibes"}], "next": None}
+STRANGER = {"playlists": {"items": [{"uri": "spotify:playlist:stranger", "name": "Gym", "owner": {"display_name": "x"}}]}}
+
+
+def test_your_own_playlist_comes_before_a_strangers(tmp_path):
+    s, http, _ = make(tmp_path, {MINE: (200, MY_LISTS), SEARCH: (200, STRANGER), DEVICES: (200, DEVS), PLAY: (204, {})})
+    assert s.play("my gym", "playlist") == "your playlist Gym 💪"
+    assert [c for c in http.calls if c[0] == "PUT"][0][3] == {"context_uri": "spotify:playlist:mine1"}
+    assert not [c for c in http.calls if c[1].endswith("/search")]
+    assert s.play("chill vibes", "playlist") == "your playlist Chill Vibes"
+
+
+def test_no_playlist_of_yours_by_that_name_searches_spotify(tmp_path):
+    for mine in ((200, MY_LISTS), (403, {"text": "Insufficient client scope"})):  # signed in before playlists were asked for
+        s, http, _ = make(tmp_path, {MINE: mine, SEARCH: (200, STRANGER), DEVICES: (200, DEVS), PLAY: (204, {})})
+        assert s.play("road trip" if mine[0] == 200 else "gym", "playlist") == "Gym by x"
+        assert [c for c in http.calls if c[0] == "PUT"][0][3] == {"context_uri": "spotify:playlist:stranger"}
+
+
+def test_liked_songs_play_as_a_list(tmp_path):
+    liked = {"items": [{"track": {"uri": "spotify:track:a"}}, {"track": {"uri": "spotify:track:b"}}, {"track": None}]}
+    s, http, _ = make(tmp_path, {LIKED: (200, liked), DEVICES: (200, DEVS), PLAY: (204, {})})
+    assert s.play("liked songs", "liked") == "your liked songs"
+    assert [c for c in http.calls if c[0] == "PUT"][0][3] == {"uris": ["spotify:track:a", "spotify:track:b"]}
+    s2, _, _ = make(tmp_path, {LIKED: (403, {"text": "Insufficient client scope"})})
+    with pytest.raises(SpotifyError, match="Reconnect"):
+        s2.play("liked songs", "liked")
+
+
+def test_sign_in_asks_to_see_playlists_and_liked_songs():
+    from jammyvoice.tools.spotify import SCOPES
+
+    assert {"playlist-read-private", "playlist-read-collaborative", "user-library-read"} <= set(SCOPES.split())

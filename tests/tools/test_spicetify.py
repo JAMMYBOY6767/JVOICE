@@ -258,3 +258,24 @@ async def test_extras_explain_what_they_need():
     assert "Settings" in (await call("spotify_like")).say
     call, _, _ = tools(None)
     assert "Settings" in (await call("spotify_shuffle")).say
+
+
+async def test_liked_songs_go_through_your_account_never_the_extension():
+    class Account:
+        connected = True
+
+        def __init__(self):
+            self.played = []
+
+        def play(self, query, kind="track", wake=None, **kw):
+            self.played.append((query, kind))
+            return "your liked songs"
+
+    lk = FakeLink()
+    acct = Account()
+    call, _, _ = tools(lk, spotify=acct)
+    res = await call("spotify_play", {"query": "liked songs", "kind": "liked"})
+    assert res.ok and acct.played == [("liked songs", "liked")] and lk.calls == []
+    call, _, _ = tools(FakeLink())
+    res = await call("spotify_play", {"query": "liked songs", "kind": "liked"})
+    assert not res.ok and "Settings" in res.say

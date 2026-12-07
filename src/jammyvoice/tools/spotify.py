@@ -23,7 +23,10 @@ from pathlib import Path
 AUTH_URL = "https://accounts.spotify.com/authorize"
 TOKEN_URL = "https://accounts.spotify.com/api/token"
 API = "https://api.spotify.com/v1"
-SCOPES = "user-modify-playback-state user-read-playback-state"
+# reading your playlists and liked songs: "play my gym playlist" finds yours, not a stranger's
+SCOPES = ("user-modify-playback-state user-read-playback-state playlist-read-private "
+          "playlist-read-collaborative user-library-read")
+_FILLER = {"my", "the", "a", "playlist", "playlists", "list"}
 REDIRECT_PORT = 8768  # not 8767: the local API (and so Jammy Mobile) is there
 REDIRECT_URI = f"http://127.0.0.1:{REDIRECT_PORT}/callback"  # Spotify refuses "localhost"
 KINDS = ("track", "album", "artist", "playlist")
@@ -38,6 +41,12 @@ class SpotifyError(Exception):
 def search_uri(query: str) -> str:
     """No account connected: open the desktop app's search."""
     return "spotify:search:" + urllib.parse.quote(query)
+
+
+def _words(name: str) -> list[str]:
+    """'My Gym 💪 playlist!' -> ['gym']: what a spoken name and a playlist title have in common."""
+    clean = "".join(ch if ch.isalnum() else " " for ch in name.lower())
+    return [w for w in clean.split() if w not in _FILLER]
 
 
 def phone_device(name: str) -> Callable[[list[dict]], str | None]:
@@ -219,6 +228,52 @@ class Spotify:
         label = it.get("name", query) + (f" by {by}" if by else f" by {owner}" if owner and kind == "playlist" else "")
         return it["uri"], label
 
+    def my_playlist(self, query: str) -> tuple[str, str] | None:
+        """One of your own (or followed) playlists whose name matches, or None: no match, or the
+        sign-in predates asking for playlists (then Spotify-wide search is the fallback)."""
+        want = _words(query)
+        if not want:
+            return None
+        token = self._token()
+        url, lists = f"{API}/me/playlists?limit=50", []
+        for _ in range(4):  # up to 200 playlists
+            status, d = self._http("GET", url, token=token)
+            if status != 200:
+                return None
+            lists += [p for p in d.get("items") or [] if p and p.get("uri")]
+            url = d.get("next") or ""
+            if not url.startswith(API + "/"):
+                break
+        best, best_score = None, 0.0
+        for p in lists:
+            have = _words(p.get("name", ""))
+            if not have:
+                continue
+            if have == want:
+                score = 3.0
+            elif " ".join(want) in " ".join(have) or " ".join(have) in " ".join(want):
+                score = 2.0
+            else:
+                common = len(set(want) & set(have))
+                score = common / max(len(set(want)), len(set(have)))
+                if score < 0.5:
+                    continue
+            if score > best_score:
+                best, best_score = p, score
+        return (best["uri"], f"your playlist {best.get('name', query)}") if best else None
+
+    def liked(self) -> list[str]:
+        """Your newest liked songs (up to 50), to play as a list."""
+        status, d = self._http("GET", f"{API}/me/tracks?limit=50", token=self._token())
+        if status == 403:
+            raise SpotifyError("I can't see your liked songs yet. Press Reconnect under Spotify in my Settings")
+        if status != 200:
+            raise SpotifyError(f"Spotify wouldn't give me your liked songs ({status})")
+        uris = [i["track"]["uri"] for i in d.get("items") or [] if i and i.get("track") and i["track"].get("uri")]
+        if not uris:
+            raise SpotifyError("You haven't liked any songs on Spotify yet")
+        return uris
+
     def _device(self, token: str, pick: Callable[[list[dict]], str | None] | None = None) -> str | None:
         status, d = self._http("GET", f"{API}/me/player/devices", token=token)
         devs = [x for x in (d.get("devices") or []) if x.get("id") and not x.get("is_restricted")]
@@ -238,7 +293,12 @@ class Spotify:
         """Start playing. Returns what is playing. Raises SpotifyError with something sayable.
         pick chooses the device (default: the active one, else the computer); wake opens Spotify
         where it should play when that device isn't there yet."""
-        uri, label = self.find(query, kind)
+        if kind == "liked":
+            body, label = {"uris": self.liked()}, "your liked songs"
+        else:
+            mine = self.my_playlist(query) if kind == "playlist" else None
+            uri, label = mine or self.find(query, kind)
+            body = {"uris": [uri]} if kind == "track" else {"context_uri": uri}
         token = self._token()
         device = self._device(token, pick)
         if device is None and wake is not None:
@@ -250,7 +310,6 @@ class Spotify:
                     break
         if device is None:
             raise SpotifyError(nowhere)
-        body = {"uris": [uri]} if kind == "track" else {"context_uri": uri}
         status, d = self._http("PUT", f"{API}/me/player/play?device_id={device}", body=body, token=token)
         if status in (200, 202, 204):
             return label

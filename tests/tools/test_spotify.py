@@ -146,10 +146,17 @@ def test_your_own_playlist_comes_before_a_strangers(tmp_path):
 
 
 def test_no_playlist_of_yours_by_that_name_searches_spotify(tmp_path):
-    for mine in ((200, MY_LISTS), (403, {"text": "Insufficient client scope"})):  # signed in before playlists were asked for
-        s, http, _ = make(tmp_path, {MINE: mine, SEARCH: (200, STRANGER), DEVICES: (200, DEVS), PLAY: (204, {})})
-        assert s.play("road trip" if mine[0] == 200 else "gym", "playlist") == "Gym by x"
-        assert [c for c in http.calls if c[0] == "PUT"][0][3] == {"context_uri": "spotify:playlist:stranger"}
+    s, http, _ = make(tmp_path, {MINE: (200, MY_LISTS), SEARCH: (200, STRANGER), DEVICES: (200, DEVS), PLAY: (204, {})})
+    assert s.play("road trip", "playlist") == "Gym by x"
+    assert [c for c in http.calls if c[0] == "PUT"][0][3] == {"context_uri": "spotify:playlist:stranger"}
+
+
+def test_a_sign_in_without_playlist_access_says_so_instead_of_playing_a_strangers(tmp_path):
+    scope = (403, {"error": {"status": 403, "message": "Insufficient client scope"}})
+    s, http, _ = make(tmp_path, {MINE: scope, SEARCH: (200, STRANGER), DEVICES: (200, DEVS), PLAY: (204, {})})
+    with pytest.raises(SpotifyError, match="Reconnect"):
+        s.play("best music ever", "playlist")
+    assert not [c for c in http.calls if c[0] == "PUT"]
 
 
 def test_liked_songs_play_as_a_list(tmp_path):

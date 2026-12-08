@@ -114,6 +114,10 @@ def test_battery_mishearings(text):
     ("Play my liked songs.", "spotify_play", {"query": "liked songs", "kind": "liked"}),
     ("play my favourite songs", "spotify_play", {"query": "liked songs", "kind": "liked"}),
     ("play my gym playlist", "spotify_play", {"query": "gym", "kind": "playlist"}),
+    ("Play my playlist named best music ever", "spotify_play", {"query": "best music ever", "kind": "playlist"}),
+    ("Play music from the playlist named “best music ever”", "spotify_play",
+     {"query": "best music ever", "kind": "playlist"}),
+    ("play the playlist called road trip", "spotify_play", {"query": "road trip", "kind": "playlist"}),
 ])
 def test_phase5_fast_hits(text, tool, args):
     r = m(text)

@@ -230,7 +230,7 @@ class Spotify:
 
     def my_playlist(self, query: str) -> tuple[str, str] | None:
         """One of your own (or followed) playlists whose name matches, or None: no match, or the
-        sign-in predates asking for playlists (then Spotify-wide search is the fallback)."""
+        sign-in is missing the playlists permission (then it says so)."""
         want = _words(query)
         if not want:
             return None
@@ -238,6 +238,8 @@ class Spotify:
         url, lists = f"{API}/me/playlists?limit=50", []
         for _ in range(4):  # up to 200 playlists
             status, d = self._http("GET", url, token=token)
+            if status == 403:  # signed in before playlists were asked for: don't pass off a stranger's as yours
+                raise SpotifyError("I can't see your playlists yet. Press Reconnect under Spotify in my Settings")
             if status != 200:
                 return None
             lists += [p for p in d.get("items") or [] if p and p.get("uri")]

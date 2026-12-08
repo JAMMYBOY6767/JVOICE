@@ -182,7 +182,9 @@ _MORE: list[tuple[re.Pattern, str, Callable[[dict], dict]]] = [
     (re.compile(r"play (?:all )?(?:my |the )?(?:liked|saved|favou?rite) (?:songs|music|tracks)(?: on spotify)?"
                 r"|play (?:my )?likes"),
      "spotify_play", lambda g: {"query": "liked songs", "kind": "liked"}),
-    (re.compile(r"play (?:the )?(?P<kind>song|track|album|playlist|artist) (?P<q>.{2,80}?)(?: on spotify)?"),
+    (re.compile(r"play (?:some )?(?:music|songs|stuff|something) from (?:the |my )?playlist (?:named |called )?(?P<q>.{2,80}?)(?: on spotify)?"),
+     "spotify_play", lambda g: {"query": g["q"], "kind": "playlist"}),
+    (re.compile(r"play (?:the |my )?(?P<kind>song|track|album|playlist|artist) (?:named |called )?(?P<q>.{2,80}?)(?: on spotify)?"),
      "spotify_play", lambda g: {"query": g["q"], "kind": "track" if g["kind"] == "song" else g["kind"]}),
     (re.compile(r"play (?:my )?(?P<q>.{2,60}?) playlist(?: on spotify)?"),
      "spotify_play", lambda g: {"query": g["q"], "kind": "playlist"}),

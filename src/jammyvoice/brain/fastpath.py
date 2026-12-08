@@ -453,6 +453,9 @@ def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
     mo = _NEWS.fullmatch(t)
     if mo:
         return FastIntent("news", {"topic": mo.group("q")})
+    made = _save_playlist(text)
+    if made is not None:
+        return made
     made = _cad(text, t)
     if made is not None:
         return made
@@ -463,6 +466,27 @@ def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
         if mo and mo.group(1).lower().strip(" .!?") == hit.args["text"]:
             hit = FastIntent("remember", {"text": mo.group(1).strip(" .!?")})
     return hit
+
+
+_PL_LINK = re.compile(r"(?:https?://)?open\.spotify\.com/\S+|spotify:playlist:\S+", re.I)
+_PL_SAVE = re.compile(r"(?:save|remember|add|store)(?: this| that)?(?: as)?(?: my| the)?(?: spotify)? playlists?"
+                      r"(?: (?:named|called))?\s*(?P<n>.*)", re.I)
+
+
+def _save_playlist(text: str) -> FastIntent | None:
+    """'save my playlist best music ever as <link>' -> spotify_save_playlist. Uses the raw text: the link's
+    capitals matter, and normalising would lowercase them."""
+    raw = " ".join(strip_wake(text).split())
+    mo = _PL_LINK.search(raw)
+    if not mo:
+        return None
+    mo2 = _PL_SAVE.fullmatch(raw[: mo.start()].strip())
+    if not mo2:
+        return None
+    name = re.sub(r"\b(?:as|is|at|link)$", "", mo2.group("n").strip(" ,:.!?"), flags=re.I).strip(" ,:.!?")
+    if not 2 <= len(name) <= 60:
+        return None
+    return FastIntent("spotify_save_playlist", {"name": name, "link": mo.group(0).rstrip(".,!?)")})
 
 
 # 3D models. Only with a size ("40 mm") or a 3D word, so "make it louder" or "make a note" never land here.

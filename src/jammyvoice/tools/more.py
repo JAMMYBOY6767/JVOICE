@@ -224,11 +224,21 @@ def register_more(reg: Registry, c: Ctx, *, vision=None, spotify=None, link=None
     def _short(s) -> str:
         return str(s or "")[:100]
 
+    async def spotify_save_playlist(x: A.SpotifySavePlaylist) -> ToolResult:
+        if spotify is None:
+            return ToolResult(False, {}, f"Spotify isn't set up, {a}.")
+        try:
+            name = spotify.save_playlist(x.name, x.link)
+        except SpotifyError as e:
+            return ToolResult(False, {"error": e.message}, f"{e.message}, {a}.")
+        return ToolResult(True, {"saved": name}, f"Saved. Say \"play my {name} playlist\" and I'll play it, {a}.")
+
     async def spotify_play(x: A.SpotifyPlay) -> ToolResult:
         if x.kind == "liked" and (spotify is None or not spotify.connected):  # only your account knows them
             return ToolResult(False, {}, f"Playing your liked songs needs Spotify connected with your account, {a}. "
                                          "It's under Spotify in my Settings.")
-        if x.kind != "liked" and await linked(start=True):
+        told = x.kind == "playlist" and spotify is not None and spotify.connected and bool(spotify.saved_match(x.query))
+        if x.kind != "liked" and not told and await linked(start=True):  # a playlist you saved plays through your account
             # "play Chon" is a band, not a song: when no song has that name, try it as an artist, then an album
             kinds = [x.kind] + ([k for k in ("artist", "album") if k != x.kind] if x.kind == "track" else [])
             nothing = None
@@ -320,6 +330,9 @@ def register_more(reg: Registry, c: Ctx, *, vision=None, spotify=None, link=None
         Tool("spotify_now_playing", "What song is playing on Spotify.", A.NoArgs, now_playing,
              untrusted_output=True),
         Tool("spotify_like", "Like (or unlike) the song playing on Spotify.", A.SpotifyLike, like),
+        Tool("spotify_save_playlist", "Remember one of the user's Spotify playlists by name, from the share link "
+             "they typed, so 'play my <name> playlist' finds it. Only when they give you a Spotify playlist link.",
+             A.SpotifySavePlaylist, spotify_save_playlist),
         Tool("spotify_queue", "Add a song to the Spotify queue by name.", A.SpotifyQueue, queue,
              untrusted_output=True),
         Tool("spotify_shuffle", "Turn Spotify shuffle on or off.", A.SpotifyShuffle, shuffle),

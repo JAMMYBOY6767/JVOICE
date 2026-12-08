@@ -125,6 +125,11 @@ class SpotifyPlay(_A):
     kind: Literal["track", "album", "artist", "playlist", "liked"] = "track"  # liked: your liked songs
 
 
+class SpotifySavePlaylist(_A):
+    name: _s(1, 60) = Field(description="What the user calls the playlist ('best music ever')")
+    link: _s(10, 300) = Field(description="Its Spotify share link or URI, copied exactly as the user gave it")
+
+
 class SpotifyLike(_A):
     on: bool = Field(True, description="false = remove it from Liked Songs")
 
@@ -343,6 +348,7 @@ ARG_MODELS: dict[str, type[BaseModel]] = {
     "knowledge_view": KnowledgeView,
     "spotify_now_playing": NoArgs,
     "spotify_like": SpotifyLike,
+    "spotify_save_playlist": SpotifySavePlaylist,
     "spotify_queue": SpotifyQueue,
     "spotify_shuffle": SpotifyShuffle,
     "weather": Weather,

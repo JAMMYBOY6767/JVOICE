@@ -10,6 +10,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -41,6 +42,36 @@ class SpotifyError(Exception):
 def search_uri(query: str) -> str:
     """No account connected: open the desktop app's search."""
     return "spotify:search:" + urllib.parse.quote(query)
+
+
+# a playlist's share link or URI. The 22-character ID is case-sensitive: never lower-case it
+_PLAYLIST_REF = re.compile(r"(?:open\.spotify\.com/(?:intl-[a-z]{2}/)?playlist/|spotify:playlist:)([A-Za-z0-9]{22})(?![A-Za-z0-9])")
+
+
+def playlist_uri(link: str) -> str | None:
+    m = _PLAYLIST_REF.search(link or "")
+    return f"spotify:playlist:{m.group(1)}" if m else None
+
+
+def _best(want: list[str], lists: list[dict]) -> dict | None:
+    """The playlist whose title best matches the spoken words: all of them, or one inside the other, or
+    at least half in common."""
+    best, best_score = None, 0.0
+    for p in lists:
+        have = _words(p.get("name", ""))
+        if not have:
+            continue
+        if have == want:
+            score = 3.0
+        elif " ".join(want) in " ".join(have) or " ".join(have) in " ".join(want):
+            score = 2.0
+        else:
+            score = len(set(want) & set(have)) / max(len(set(want)), len(set(have)))
+            if score < 0.5:
+                continue
+        if score > best_score:
+            best, best_score = p, score
+    return best
 
 
 def _words(name: str) -> list[str]:
@@ -102,6 +133,7 @@ class Spotify:
                  now: Callable[[], float] = time.time):
         self.client_id = (client_id or "").strip() or None
         self._path, self._http, self._now = token_path, http, now
+        self._saved_path = token_path.with_name("spotify_playlists.json")
         self._lock = threading.Lock()
 
     # ---------- tokens ----------
@@ -228,12 +260,44 @@ class Spotify:
         label = it.get("name", query) + (f" by {by}" if by else f" by {owner}" if owner and kind == "playlist" else "")
         return it["uri"], label
 
+    # ---------- playlists you told me about (Spotify's developer rules can hide the list from this app) ----------
+    def _saved(self) -> list[dict]:
+        try:
+            d = json.loads(self._saved_path.read_text("utf-8"))
+        except (OSError, ValueError):
+            return []
+        return [p for p in d if isinstance(p, dict) and p.get("name") and playlist_uri(p.get("uri", ""))] \
+            if isinstance(d, list) else []
+
+    def saved_match(self, query: str) -> tuple[str, str] | None:
+        found = _best(_words(query), self._saved()) if _words(query) else None
+        return (found["uri"], f"your playlist {found['name']}") if found else None
+
+    def save_playlist(self, name: str, link: str) -> str:
+        """Remember 'name' as this playlist, from its share link or URI. Returns the name kept."""
+        uri = playlist_uri(link)
+        name = " ".join((name or "").split())[:60]
+        if not uri:
+            raise SpotifyError("That doesn't look like a Spotify playlist link. In Spotify, open the playlist, "
+                               "press the three dots, then Share and Copy link")
+        if not _words(name):
+            raise SpotifyError("I need a name for that playlist")
+        kept = [p for p in self._saved() if p["name"].lower() != name.lower()] + [{"name": name, "uri": uri}]
+        self._saved_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self._saved_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(kept[-100:]), "utf-8")
+        os.replace(tmp, self._saved_path)
+        return name
+
     def my_playlist(self, query: str) -> tuple[str, str] | None:
         """One of your own (or followed) playlists whose name matches, or None: no match, or the
         sign-in is missing the playlists permission (then it says so)."""
         want = _words(query)
         if not want:
             return None
+        told = self.saved_match(query)  # a link you gave me beats whatever Spotify's list shows
+        if told:
+            return told
         token = self._token()
         url, lists = f"{API}/me/playlists?limit=50", []
         for _ in range(4):  # up to 200 playlists
@@ -246,23 +310,22 @@ class Spotify:
             url = d.get("next") or ""
             if not url.startswith(API + "/"):
                 break
-        best, best_score = None, 0.0
-        for p in lists:
-            have = _words(p.get("name", ""))
-            if not have:
-                continue
-            if have == want:
-                score = 3.0
-            elif " ".join(want) in " ".join(have) or " ".join(have) in " ".join(want):
-                score = 2.0
-            else:
-                common = len(set(want) & set(have))
-                score = common / max(len(set(want)), len(set(have)))
-                if score < 0.5:
-                    continue
-            if score > best_score:
-                best, best_score = p, score
+        best = _best(want, lists)
         return (best["uri"], f"your playlist {best.get('name', query)}") if best else None
+
+    def liked_body(self) -> dict:
+        """What to play for 'my liked songs': your newest likes as a list, or, when Spotify shows this app
+        none, the Liked Songs collection itself."""
+        token = self._token()
+        try:
+            return {"uris": self.liked()}
+        except SpotifyError as e:
+            if "haven't liked" not in e.message:
+                raise
+        status, d = self._http("GET", f"{API}/me", token=token)
+        if status != 200 or not d.get("id"):
+            raise SpotifyError("You haven't liked any songs on Spotify yet")
+        return {"context_uri": f"spotify:user:{d['id']}:collection"}
 
     def liked(self) -> list[str]:
         """Your newest liked songs (up to 50), to play as a list."""
@@ -296,7 +359,7 @@ class Spotify:
         pick chooses the device (default: the active one, else the computer); wake opens Spotify
         where it should play when that device isn't there yet."""
         if kind == "liked":
-            body, label = {"uris": self.liked()}, "your liked songs"
+            body, label = self.liked_body(), "your liked songs"
         else:
             mine = self.my_playlist(query) if kind == "playlist" else None
             uri, label = mine or self.find(query, kind)

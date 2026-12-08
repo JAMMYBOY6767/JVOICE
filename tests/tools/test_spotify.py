@@ -173,3 +173,37 @@ def test_sign_in_asks_to_see_playlists_and_liked_songs():
     from jammyvoice.tools.spotify import SCOPES
 
     assert {"playlist-read-private", "playlist-read-collaborative", "user-library-read"} <= set(SCOPES.split())
+
+
+ME = ("GET", "https://api.spotify.com/v1/me")
+ID22 = "3cEYpjA9oz9GiPac4AsH4n"
+
+
+def test_a_playlist_link_you_gave_beats_what_spotify_shows(tmp_path):
+    s, http, _ = make(tmp_path, {MINE: (200, {"items": []}), SEARCH: (200, STRANGER), DEVICES: (200, DEVS), PLAY: (204, {})})
+    assert s.save_playlist("best music ever", f"https://open.spotify.com/playlist/{ID22}?si=abc123") == "best music ever"
+    assert s.play("the best music ever", "playlist") == "your playlist best music ever"
+    assert [c for c in http.calls if c[0] == "PUT"][0][3] == {"context_uri": f"spotify:playlist:{ID22}"}
+    assert not [c for c in http.calls if c[1].endswith(("/search", "/playlists"))]  # no need to ask Spotify
+
+
+def test_playlist_links_in_every_shape_and_nothing_else(tmp_path):
+    s, _, _ = make(tmp_path, {})
+    for link in (f"https://open.spotify.com/playlist/{ID22}", f"https://open.spotify.com/intl-gb/playlist/{ID22}?si=x",
+                 f"spotify:playlist:{ID22}", f"look: open.spotify.com/playlist/{ID22} ok"):
+        assert s.save_playlist("mix", link) == "mix"
+    for bad in ("https://evil.example/playlist/" + ID22, "https://open.spotify.com/track/" + ID22,
+                "https://open.spotify.com/playlist/short", ""):
+        with pytest.raises(SpotifyError, match="playlist link"):
+            s.save_playlist("mix", bad)
+    with pytest.raises(SpotifyError, match="name"):
+        s.save_playlist("   ", f"spotify:playlist:{ID22}")
+    assert s._saved() == [{"name": "mix", "uri": f"spotify:playlist:{ID22}"}]  # re-saving a name replaces it
+    assert ID22 in s._saved()[0]["uri"]  # the ID's case is kept
+
+
+def test_liked_songs_fall_back_to_the_collection_when_spotify_shows_none(tmp_path):
+    empty = {"items": [], "total": 0}
+    s, http, _ = make(tmp_path, {LIKED: (200, empty), DEVICES: (200, DEVS), PLAY: (204, {}), ME: (200, {"id": "abc123"})})  # ME last: prefix match
+    assert s.play("liked songs", "liked") == "your liked songs"
+    assert [c for c in http.calls if c[0] == "PUT"][0][3] == {"context_uri": "spotify:user:abc123:collection"}

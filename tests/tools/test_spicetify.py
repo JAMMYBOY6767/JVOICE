@@ -279,3 +279,28 @@ async def test_liked_songs_go_through_your_account_never_the_extension():
     call, _, _ = tools(FakeLink())
     res = await call("spotify_play", {"query": "liked songs", "kind": "liked"})
     assert not res.ok and "Settings" in res.say
+
+
+async def test_a_saved_playlist_plays_through_your_account_not_the_extension(tmp_path):
+    from jammyvoice.tools.spotify import Spotify
+
+    class Played(Spotify):
+        played = []
+
+        def play(self, query, kind="track", wake=None, **kw):
+            self.played.append((query, kind))
+            return "your playlist best music ever"
+
+    sp = Played("cid", tmp_path / "spotify.json")
+    (tmp_path / "spotify.json").write_text('{"refresh_token": "r"}')
+    sp.save_playlist("best music ever", "spotify:playlist:3cEYpjA9oz9GiPac4AsH4n")
+    lk = FakeLink()
+    call, _, _ = tools(lk, spotify=sp)
+    res = await call("spotify_play", {"query": "best music ever", "kind": "playlist"})
+    assert res.ok and sp.played == [("best music ever", "playlist")] and lk.calls == []
+    res = await call("spotify_play", {"query": "road trip", "kind": "playlist"})  # not saved: the extension, as before
+    assert lk.calls and sp.played == [("best music ever", "playlist")]
+    saved = await call("spotify_save_playlist", {"name": "gym", "link": "spotify:playlist:" + "A" * 22})
+    assert saved.ok and "gym" in saved.say
+    bad = await call("spotify_save_playlist", {"name": "gym", "link": "https://evil.example/x"})
+    assert not bad.ok

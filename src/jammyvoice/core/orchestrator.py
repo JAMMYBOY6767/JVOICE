@@ -1242,37 +1242,43 @@ class Assistant:
             if cad.exes() is None:
                 return ToolResult(False, {"error": "no OpenSCAD"},
                                   f"I can't find OpenSCAD on this PC, {a}. Once it's installed I can make models.")
-            early(f"Designing it now, {a}. It takes a moment.")
+            early(f"Designing it now, {a}. Big models can take a few minutes.")
             ask, path, done = request, None, None
-            for attempt in range(2):  # one more go with OpenSCAD's errors when the first doesn't render
-                try:
-                    reply = await self._ask_senior(system, ask, C.MAX_TOKENS)
-                except Exception:  # noqa: BLE001
-                    log.warning("model_3d: the model didn't answer", exc_info=True)
-                    break
-                code = C.extract_code(reply)
-                if C.cut_off(reply):  # half a file only ever fails to parse: ask for a shorter one
-                    log.info("model_3d: try failed", extra={"attempt": attempt + 1, "problem": "cut off",
-                                                            "chars": len(reply)})
-                    ask = f"{request}\n\nYour last reply failed: {C.CUT_OFF}."
-                    continue
-                problem = C.problem_with(code)
-                if problem is None:
+            try:
+                for attempt in range(2):  # one more go with OpenSCAD's errors when the first doesn't render
                     try:
-                        if path is None:
-                            path = await blocking(cad.save, C.title_of(code, fallback_title), code)
-                        else:
-                            await blocking(cad.rewrite, path, code)
-                    except (OSError, ValueError):
-                        log.warning("model_3d: couldn't write the file", exc_info=True)
-                        return ToolResult(False, {}, f"I couldn't save the model in {cad.folder.name}, {a}.")
-                    done = await blocking(cad.render, path)
-                    if done.ok:
+                        reply = await self._ask_senior(system, ask, C.MAX_TOKENS)
+                    except Exception:  # noqa: BLE001
+                        log.warning("model_3d: the model didn't answer", exc_info=True)
                         break
-                    problem = done.errors
-                log.info("model_3d: try failed", extra={"attempt": attempt + 1, "problem": problem[:300]})
-                ask = (f"{request}\n\nYour last code failed: {problem}\nThe code was:\n```openscad\n{code}\n```\n"
-                       "Fix it and reply with the whole file again.")
+                    code = C.extract_code(reply)
+                    if C.cut_off(reply):  # half a file only ever fails to parse: ask for a shorter one
+                        log.info("model_3d: try failed", extra={"attempt": attempt + 1, "problem": "cut off",
+                                                                "chars": len(reply)})
+                        ask = f"{request}\n\nYour last reply failed: {C.CUT_OFF}."
+                        continue
+                    problem = C.problem_with(code)
+                    if problem is None:
+                        try:
+                            if path is None:
+                                path = await blocking(cad.save, C.title_of(code, fallback_title), code)
+                            else:
+                                await blocking(cad.rewrite, path, code)
+                        except (OSError, ValueError):
+                            log.warning("model_3d: couldn't write the file", exc_info=True)
+                            return ToolResult(False, {}, f"I couldn't save the model in {cad.folder.name}, {a}.")
+                        done = await blocking(cad.render, path)
+                        if done.ok:
+                            break
+                        problem = done.errors
+                    log.info("model_3d: try failed", extra={"attempt": attempt + 1, "problem": problem[:300]})
+                    ask = (f"{request}\n\nYour last code failed: {problem}\nThe code was:\n```openscad\n{code}\n```\n"
+                           "Fix it and reply with the whole file again.")
+            except asyncio.CancelledError:  # "stop" or a barge-in: end the render, leave no half-made model
+                cad.stop()  # not awaited: a second cancel mustn't leave the render running
+                if path is not None:
+                    cad.discard(path)
+                raise
             if done is None or not done.ok:
                 if path is not None:
                     await blocking(cad.discard, path)  # a broken file would be "the last model" next time

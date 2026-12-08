@@ -153,6 +153,57 @@ def test_finds_openscad_from_the_config_path(tmp_path, monkeypatch):
     assert find_openscad(str(d / "openscad.exe")) == (d / "openscad.com", d / "openscad.exe")
 
 
+# ---------- the runner: a launcher and the renderer it starts ----------
+# Like openscad.com: a launcher that starts the real renderer, which holds the output pipe and outlives it.
+LAUNCHER = ("import subprocess, sys, time\n"
+            "kid = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+            "print(kid.pid, flush=True)\n"
+            "time.sleep(60)\n")
+
+
+def _alive(pid: int) -> bool:
+    import psutil
+
+    try:
+        return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return False
+
+
+def test_a_render_past_its_time_is_stopped_with_what_it_started(tmp_path):
+    import sys
+    import time
+
+    import psutil
+
+    runner = C._Runner()
+    before = {p.pid for p in psutil.process_iter()}
+    t0 = time.monotonic()
+    with pytest.raises(TimeoutError):
+        runner([sys.executable, "-c", LAUNCHER], 2)
+    assert time.monotonic() - t0 < 15  # not the 60 s the renderer would have taken
+    time.sleep(0.5)
+    spawned = [p for p in psutil.process_iter(["cmdline"]) if p.pid not in before
+               and "time.sleep(60)" in " ".join(p.info["cmdline"] or [])]
+    assert not [p for p in spawned if _alive(p.pid)]
+
+
+def test_stop_ends_a_render_that_is_still_going():
+    import sys
+    import threading
+    import time
+
+    runner = C._Runner()
+    got = []
+    th = threading.Thread(target=lambda: got.append(runner([sys.executable, "-c", LAUNCHER], 60)))
+    th.start()
+    time.sleep(1.5)
+    t0 = time.monotonic()
+    runner.stop()
+    th.join(15)
+    assert not th.is_alive() and time.monotonic() - t0 < 15 and got and got[0][0] != 0
+
+
 # ---------- the real OpenSCAD, when it's installed ----------
 @pytest.mark.skipif(find_openscad() is None, reason="OpenSCAD isn't installed")
 def test_real_openscad_renders_a_cube(tmp_path):
@@ -244,6 +295,35 @@ async def test_edit_changes_the_last_model_as_a_new_file(tmp_path):
     assert (tmp_path / "Jarvis 3D" / "Cable Clip (2).scad").read_text() == taller
     system, user = asked[0]
     assert system == C.EDIT_SYSTEM and CLIP.strip() in user and "make it 10 mm taller" in user
+
+
+async def test_cancelling_stops_the_render_and_leaves_nothing(tmp_path):
+    import asyncio
+    import threading
+
+    class Slow:
+        def __init__(self):
+            self.started, self.stopped = threading.Event(), threading.Event()
+
+        def __call__(self, argv, timeout):
+            self.started.set()
+            self.stopped.wait(10)
+            return 1, "killed"
+
+        def stop(self):
+            self.stopped.set()
+
+    a, _ = _assistant(tmp_path, FakeOpenSCAD(), [f"```openscad\n{CLIP}```"])
+    slow = Slow()
+    a.cad = Cad(tmp_path / "Jarvis 3D", runner=slow, opener=lambda argv: None,
+                finder=lambda _o: (Path("x.com"), Path("x.exe")))
+    task = asyncio.ensure_future(_call(a, "model_3d", {"description": "a cable clip"}))
+    while not slow.started.is_set():
+        await asyncio.sleep(0.01)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert slow.stopped.is_set() and not any((tmp_path / "Jarvis 3D").iterdir())
 
 
 async def test_edit_a_model_by_name(tmp_path):

@@ -264,6 +264,13 @@ class CadConfig(_S):
     openscad: str = ""  # empty = found in Program Files; or the path to openscad.exe
 
 
+class HandsConfig(_S):
+    """Hand control: move windows by pinching in front of a camera."""
+    camera: str = "camo"  # part of the camera's name; Camo is your phone through Camo Studio
+    mirror: bool = True  # the camera faces you, so your right is its left
+    margin: float = 0.15  # the middle of the picture covers the whole screen
+
+
 class LearningConfig(_S):
     """What you mean by what I hear ("Sean" -> Chon). Things you teach outright are always kept."""
     auto: bool = True  # learn from "I meant ..." corrections too
@@ -289,5 +296,6 @@ class AppConfig(_S):
     learning: LearningConfig = LearningConfig()
     visualize: VisualizeConfig = VisualizeConfig()
     cad: CadConfig = CadConfig()
+    hands: HandsConfig = HandsConfig()
     mcp: McpConfig = McpConfig()
     routines: dict[str, Routine] = {}

@@ -248,6 +248,7 @@ class Assistant:
         self._register_fun()
         self._register_visualize()
         self._register_cad()
+        self._register_hands()
         self._register_phone()
         self._register_install()
         self.tutor = Tutor(cfg.tutorial, cfg.brain.address, self._tutor_fingerprint, self._tutor_look,
@@ -1642,6 +1643,16 @@ class Assistant:
         self._mcp_task = asyncio.ensure_future(self.mcp.reload(new))
         log.info("mcp connections changed", extra={"servers": list(servers)})
         done(None)
+
+    def _register_hands(self) -> None:
+        """Hand control: pinch in front of the camera (the phone through Camo) to move windows."""
+        from jammyvoice.tools.gesture import MODEL_FILE, HandControl, register_hand_control
+
+        h = self.cfg.hands
+        root = self.root if self.root is not None else Path(".")
+        self.hands = HandControl(root / "data" / "models" / MODEL_FILE, camera=h.camera, mirror=h.mirror,
+                                 margin=h.margin)
+        register_hand_control(self.registry, self.hands, self.cfg.brain.address)
 
     def _register_install(self) -> None:
         from jammyvoice.tools.install import register_install

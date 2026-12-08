@@ -107,6 +107,13 @@ _THIS = r"(?:this|it|this window|the window|that|that window)"
 _APP = r"(?P<app>[a-z0-9' ]{2,40}?)"
 _SIDE = r"(?:the )?(?P<side>left|right|top|bottom)(?: side| half)?(?: of the screen)?"
 _MORE: list[tuple[re.Pattern, str, Callable[[dict], dict]]] = [
+    # hand control (pinch at the camera to move windows)
+    (re.compile(r"(?:turn on|start|enable|switch on|activate|use) (?:the |my )?(?:hand|hands|gesture) "
+                r"(?:control|controls|tracking|mode)|(?:hand|gesture) (?:control|tracking|mode) on"),
+     "hand_control", lambda g: {"on": True}),
+    (re.compile(r"(?:turn off|stop|disable|switch off|end|deactivate) (?:the |my )?(?:hand|hands|gesture) "
+                r"(?:control|controls|tracking|mode)|(?:hand|gesture) (?:control|tracking|mode) off"),
+     "hand_control", lambda g: {"on": False}),
     # voice shortcuts: list and remove (making one is read from the raw words, see _shortcut)
     (re.compile(r"(?:what|list|show me|show)(?: are)?(?: all)?(?: my| your| the)? (?:voice )?shortcuts"
                 r"|what shortcuts (?:do i have|have i made|are there)"),

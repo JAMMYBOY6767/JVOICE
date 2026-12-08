@@ -130,6 +130,10 @@ class SpotifySavePlaylist(_A):
     link: _s(10, 300) = Field(description="Its Spotify share link or URI, copied exactly as the user gave it")
 
 
+class HandControl(_A):
+    on: bool = Field(True, description="false = turn hand control off")
+
+
 class SpotifyLike(_A):
     on: bool = Field(True, description="false = remove it from Liked Songs")
 
@@ -349,6 +353,7 @@ ARG_MODELS: dict[str, type[BaseModel]] = {
     "spotify_now_playing": NoArgs,
     "spotify_like": SpotifyLike,
     "spotify_save_playlist": SpotifySavePlaylist,
+    "hand_control": HandControl,
     "spotify_queue": SpotifyQueue,
     "spotify_shuffle": SpotifyShuffle,
     "weather": Weather,

@@ -257,6 +257,11 @@ def _main_overlay() -> int:
         type_key=_key_label(hk.type_request),
     )
     engine, win = create_overlay(bridge)
+    from jammyvoice.tools import gesture
+    from jammyvoice.ui.handcursor import HandCursor
+
+    hand_cursor = HandCursor()  # the dot that follows your hand while hand control is on
+    gesture.set_cursor_sink(hand_cursor.moved.emit)
     core = _Core(cfg, secrets, bridge)
     bridge.on_stop = lambda: core.asst is not None and core.call(core.asst.kill, "overlay")
     bridge.on_confirm = lambda yes: core.asst is not None and core.call(core.asst.resolve_confirm, yes)

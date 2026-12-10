@@ -103,7 +103,7 @@ async def _run_core(cfg, secrets, on_ready=None, on_event=None, on_toggle=None, 
                                                   gone=asst.phone_gone, owns=asst.phone_owns),
                            answer=asst.resolve_confirm, overview=asst.overview,
                            levels=lambda: (asst.mic.level(), asst.player.level()),
-                           open_settings=on_settings, on_hub=on_hub)
+                           open_settings=on_settings, on_hub=on_hub, desktop=asst)
             asst.on_forget_phones = lambda: asyncio.ensure_future(api.drop_phones())
             await api.start()
         except OSError:

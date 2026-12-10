@@ -43,7 +43,7 @@ from jammyvoice.core.events import Event, EventBus
 log = logging.getLogger(__name__)
 _KEEP = 200
 _SHOWN = {"state", "transcript", "say", "show", "action", "turn_done", "tutorial", "confirm", "confirm_done",
-          "error", "mcp"}
+          "error", "mcp", "permission", "setting"}
 PHONE_RATE = 16000
 _LIVE = {"listening", "followup", "speaking"}
 PHONE_MAX_S = 35  # one push-to-talk recording, at most
@@ -65,7 +65,8 @@ class LocalApi:
                  phones: Phones | None = None, phone_hooks: PhoneHooks | None = None,
                  answer: Callable[[bool], None] | None = None, overview: Callable[[], dict] | None = None,
                  levels: Callable[[], tuple[float, float]] | None = None,
-                 open_settings: Callable[[], None] | None = None, on_hub: Callable[[int], None] | None = None):
+                 open_settings: Callable[[], None] | None = None, on_hub: Callable[[int], None] | None = None,
+                 desktop=None):
         if host != "127.0.0.1":
             raise ValueError("the local API only listens on 127.0.0.1")
         if len(token) < 16:
@@ -86,6 +87,7 @@ class LocalApi:
         self._answer, self._overview, self._levels = answer, overview, levels
         self._open_settings, self._on_hub = open_settings, on_hub
         self.hubs = 0  # desktop apps connected now
+        self._desk = desktop  # settings(), change_setting(), set_permission(), test_speaker_now()
 
     # ---------- life ----------
     async def start(self) -> None:
@@ -346,6 +348,23 @@ class LocalApi:
             except (TypeError, ValueError):
                 n = 50
             return {"type": "history", "items": list(self.history)[-n:]}
+        if self._desk is not None and kind == "settings":
+            return {"type": "settings", **json.loads(json.dumps(self._desk.settings(), default=str))}
+        if self._desk is not None and kind == "set_setting":
+            key = msg.get("key")
+            if not isinstance(key, str):
+                return {"type": "refused", "why": "which setting?", "for": kind}
+            why = self._desk.change_setting(key, msg.get("value"))
+            return {"type": "accepted"} if why is None else {"type": "refused", "why": why, "for": kind}
+        if self._desk is not None and kind == "set_permission":
+            tool, klass = msg.get("tool"), msg.get("class")
+            if not isinstance(tool, str) or not isinstance(klass, str):
+                return {"type": "refused", "why": "which tool, and which level?", "for": kind}
+            why = self._desk.set_permission(tool, klass)
+            return {"type": "accepted"} if why is None else {"type": "refused", "why": why, "for": kind}
+        if self._desk is not None and kind == "test_speaker":
+            self._desk.test_speaker_now()
+            return {"type": "accepted"}
         if kind == "open_settings" and self._open_settings is not None:
             self._open_settings()
             return {"type": "accepted"}

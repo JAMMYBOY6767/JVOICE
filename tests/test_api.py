@@ -176,3 +176,47 @@ async def test_a_phone_style_message_from_a_script_without_hooks_is_refused(api)
         await ws.recv()
         await ws.send(json.dumps({"type": "overview"}))
         assert json.loads(await ws.recv())["type"] == "error"
+
+
+async def test_desktop_settings_and_permissions_go_to_the_assistant():
+    class Desk:
+        def __init__(self):
+            self.calls = []
+
+        def settings(self):
+            return {"speed": 1.0}
+
+        def change_setting(self, key, value):
+            self.calls.append((key, value))
+            return None if key == "speed" else "unknown setting"
+
+        def set_permission(self, tool, klass):
+            self.calls.append((tool, klass))
+            return None if tool == "close_app" else "install_software always asks first"
+
+        def test_speaker_now(self):
+            self.calls.append("speaker")
+
+    desk, port = Desk(), free_port()
+    srv = LocalApi(EventBus(), TOKEN, status=lambda: {"state": "idle"}, command=lambda t: None, stop=lambda: None,
+                   port=port, desktop=desk)
+    await srv.start()
+    try:
+        async with connect(f"ws://127.0.0.1:{port}/events") as ws:
+            await ws.send(json.dumps({"type": "hello", "token": TOKEN}))
+            await ws.recv()
+            for msg, want in ((({"type": "settings"}), {"type": "settings", "speed": 1.0}),
+                              ({"type": "set_setting", "key": "speed", "value": 1.2}, {"type": "accepted"}),
+                              ({"type": "set_setting", "key": "moon", "value": 1}, "refused"),
+                              ({"type": "set_permission", "tool": "close_app", "class": "SAFE"}, {"type": "accepted"}),
+                              ({"type": "set_permission", "tool": "install_software", "class": "SAFE"}, "refused"),
+                              ({"type": "set_permission", "tool": 5}, "refused"),
+                              ({"type": "test_speaker"}, {"type": "accepted"})):
+                await ws.send(json.dumps(msg))
+                got = await _next(ws, want if isinstance(want, str) else want["type"])
+                if not isinstance(want, str):
+                    assert got == want
+        assert desk.calls == [("speed", 1.2), ("moon", 1), ("close_app", "SAFE"), ("install_software", "SAFE"),
+                              "speaker"]
+    finally:
+        await srv.aclose()

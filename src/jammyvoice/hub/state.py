@@ -93,6 +93,8 @@ class RowModel(QAbstractListModel):
         return -1
 
 
+LEVEL_WORDS = {"SAFE": "runs on its own", "CONFIRM": "asks first", "BLOCKED": "never runs"}
+
 CHAT_KEYS = ["who", "text", "time", "turn", "chips", "live"]
 FEED_KEYS = ["kind", "title", "detail", "ok", "time"]
 
@@ -106,6 +108,8 @@ class HubState(QObject):
                  reduced_motion: bool = False, parent=None):
         super().__init__(parent)
         self._send, self._start = send, start_jarvis
+        self._settings: dict = {}
+        self._busy_setting = ""
         self.chat = RowModel(CHAT_KEYS, self)
         self.feed = RowModel(FEED_KEYS, self)
         self._linked = False
@@ -152,6 +156,8 @@ class HubState(QObject):
     running = Property("QVariantList", lambda s: s._running, notify=overviewChanged)
     permissions = Property("QVariantList", lambda s: s._permissions, notify=overviewChanged)
     phones = Property("QVariantList", lambda s: s._phones, notify=overviewChanged)
+    settings = Property("QVariantMap", lambda s: s._settings, notify=overviewChanged)
+    busySetting = _p("_busy_setting")  # noqa: N815 -- a setting still being applied (hearing loads a model)
     chatModel = Property(QObject, lambda s: s.chat, constant=True)  # noqa: N815
     feedModel = Property(QObject, lambda s: s.feed, constant=True)  # noqa: N815
 
@@ -168,6 +174,7 @@ class HubState(QObject):
     @Slot(bool)
     def on_link(self, up: bool) -> None:
         if up:
+            self._send({"type": "settings"})
             self.chat.clear()  # history follows and fills it again
             self.feed.clear()
             self._set(_linked=True, _problem="")
@@ -203,8 +210,16 @@ class HubState(QObject):
             self._permissions = list(msg.get("permissions") or [])
             self._phones = list(msg.get("phones") or [])
             self.overviewChanged.emit()
+        elif kind == "settings":
+            self._settings = {k: v for k, v in msg.items() if k != "type"}
+            self.overviewChanged.emit()
         elif kind == "refused":
-            self._note(msg.get("why") or "Jarvis can't do that right now.")
+            why = msg.get("why") or "Jarvis can't do that right now."
+            if msg.get("for") in ("set_permission", "set_setting"):
+                self._set(_notice=why[0].upper() + why[1:] + ".", _busy_setting="")
+                self.refresh()
+            else:
+                self._note(why)
         elif kind == "error" and msg.get("error"):
             self._feed("error", "Problem", str(msg["error"]), False)
 
@@ -310,6 +325,22 @@ class HubState(QObject):
                 self.refresh()
         elif ev == "error":
             self._feed("error", "Problem", str(d.get("message") or d.get("error") or ""), False, ts)
+        elif ev == "permission":
+            name = str(d.get("tool") or "").replace("_", " ").capitalize()
+            self._feed("permission", "Permission changed",
+                       f"{name} now {LEVEL_WORDS.get(d.get('new'), d.get('new'))} "
+                       f"(it {LEVEL_WORDS.get(d.get('old'), d.get('old'))} before)", True, ts)
+            if not replay:
+                self.refresh()
+        elif ev == "setting":
+            if not replay:
+                if d.get("key") == self._busy_setting:
+                    self._set(_busy_setting="")
+                if d.get("ok") is False:
+                    self._set(_notice=f"Couldn't change that: {d.get('error') or 'see the log'}.")
+                self._send({"type": "settings"})
+            if d.get("ok") is False:
+                self._feed("error", "Setting not changed", str(d.get("error") or ""), False, ts)
 
     # ---------- from the UI ----------
     @Slot(str, result=bool)
@@ -333,6 +364,30 @@ class HubState(QObject):
     @Slot()
     def refresh(self) -> None:
         self._send({"type": "overview"})
+
+    @Slot()
+    def loadSettings(self) -> None:  # noqa: N802
+        self._send({"type": "settings"})
+
+    @Slot(str, "QVariant")
+    def setSetting(self, key: str, value) -> None:  # noqa: N802
+        self._set(_notice="")
+        if key == "hearing":
+            self._set(_busy_setting="hearing")
+        self._send({"type": "set_setting", "key": key, "value": value})
+
+    @Slot(str, str)
+    def setPermission(self, tool: str, klass: str) -> None:  # noqa: N802
+        self._set(_notice="")
+        self._send({"type": "set_permission", "tool": tool, "class": klass})
+
+    @Slot()
+    def testSpeaker(self) -> None:  # noqa: N802
+        self._send({"type": "test_speaker"})
+
+    @Slot()
+    def clearNotice(self) -> None:  # noqa: N802
+        self._set(_notice="")
 
     @Slot()
     def openSettings(self) -> None:  # noqa: N802

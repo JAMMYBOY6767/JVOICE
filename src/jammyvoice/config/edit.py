@@ -57,6 +57,33 @@ def set_mcp(path: Path, mcp: dict) -> None:
     os.replace(tmp, path)
 
 
+def set_tool_class(path: Path, tool: str, klass: str) -> None:
+    """safety.tools.<tool>: SAFE / CONFIRM / BLOCKED. The line's comment stays; a new tool gets a line."""
+    if klass not in ("SAFE", "CONFIRM", "BLOCKED") or not re.fullmatch(r"[a-z0-9_]{1,64}", tool):
+        raise ValueError("bad tool or class")
+    text = Path(path).read_bytes().decode("utf-8")
+    nl = "\r\n" if "\r\n" in text else "\n"
+    lines = text.split(nl)
+    try:
+        sec = next(i for i, ln in enumerate(lines) if re.match(r"safety:\s*(#.*)?$", ln))
+        start = next(i for i in range(sec + 1, len(lines)) if re.match(r"  tools:\s*(#.*)?$", lines[i]))
+    except StopIteration:
+        raise ValueError("config.yaml has no safety.tools section") from None
+    i, done = start + 1, False
+    while i < len(lines) and (not lines[i].strip() or lines[i].startswith("    ") or lines[i].lstrip().startswith("#")):
+        m = re.match(r"(    )" + re.escape(tool) + r":(\s*)(SAFE|CONFIRM|BLOCKED)(.*)$", lines[i])
+        if m:
+            lines[i] = f"{m.group(1)}{tool}:{m.group(2)}{klass}{m.group(4)}"
+            done = True
+            break
+        i += 1
+    if not done:
+        lines.insert(start + 1, f"    {tool}: {klass}")
+    tmp = Path(str(path) + ".tmp")
+    tmp.write_bytes(nl.join(lines).encode("utf-8"))
+    os.replace(tmp, path)
+
+
 def set_values(path: Path, section: str, values: dict[str, str | None]) -> None:
     """Set top-level-section keys (section.key: value), keeping everything else as it is."""
     text = Path(path).read_bytes().decode("utf-8")

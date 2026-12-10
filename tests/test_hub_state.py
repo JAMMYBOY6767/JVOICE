@@ -111,3 +111,21 @@ def test_friendly_tool_names():
     assert tool_name("spotify_play") == "Spotify"
     assert tool_name("open_app") == "Open app"
     assert tool_name("something_new") == "Something new"
+
+
+def test_a_refused_permission_change_shows_why_and_refreshes(hub):
+    hub.setPermission("install_software", "SAFE")
+    assert hub.sent[-1] == {"type": "set_permission", "tool": "install_software", "class": "SAFE"}
+    hub.on_message({"type": "refused", "why": "install software always asks first", "for": "set_permission"})
+    assert hub.notice == "Install software always asks first."
+    assert hub.sent[-1] == {"type": "overview"}
+
+
+def test_a_permission_change_lands_in_the_feed(hub):
+    ev(hub, "permission", tool="close_app", old="CONFIRM", new="SAFE")
+    assert "Close app now runs on its own" in hub.feed.rows[-1]["detail"]
+
+
+def test_settings_reply_fills_the_page(hub):
+    hub.on_message({"type": "settings", "speed": 1.2, "speak": True})
+    assert hub.settings["speed"] == 1.2

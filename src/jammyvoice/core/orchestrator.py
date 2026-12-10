@@ -47,7 +47,7 @@ from jammyvoice.core.lexicon import closest_span, is_music
 from jammyvoice.core.lexicon import parse as parse_teaching
 from jammyvoice.core.phrases import called_by_name, name_position, is_echo, is_kill, strip_wake, words
 from jammyvoice.safety.gate import Deny, NeedConfirm, TurnContext, check
-from jammyvoice.safety.policy import Policy
+from jammyvoice.safety.policy import Policy, lock_of
 from jammyvoice.safety.untrusted import wrap_untrusted
 from jammyvoice.core.states import AssistantState as S
 from jammyvoice.core.states import Effect as E
@@ -797,6 +797,113 @@ class Assistant:
                 "game": g.kind if g is not None else None,
                 "tutorial": self.tutor.goal if self.tutor.active else None}
 
+    # ---------- the desktop app: Settings and Permissions ----------
+    def settings(self) -> dict:
+        """Loop thread. What the app's Settings page shows."""
+        from jammyvoice.stt.factory import hearing_of
+
+        try:
+            from jammyvoice.audio.capture import list_devices
+
+            ins, outs = list_devices("input"), list_devices("output")
+        except Exception:  # noqa: BLE001
+            ins, outs = [], []
+        try:
+            from jammyvoice.ui.shortcuts import startup_enabled
+
+            startup = startup_enabled()
+        except Exception:  # noqa: BLE001
+            startup = None
+        sp = getattr(self, "spotify", None)
+        return {"input": getattr(self.mic, "device", None), "output": getattr(self.player, "device", None),
+                "inputs": ins, "outputs": outs, "speed": self.speed, "speak": self.speak,
+                "home": self.web_home or "", "hearing": hearing_of(self.stt_cfg),
+                "spotify_control": self.spotify_control, "spotify_connected": bool(sp is not None and sp.connected),
+                "startup": startup}
+
+    def change_setting(self, key: str, value) -> str | None:
+        """Loop thread. From the app's Settings page: applied now and saved. None = done (or started)."""
+        def done(ok: bool = True, error: str = "") -> None:
+            self.emit("setting", None, key=key, ok=ok, error=error)
+
+        if key in ("input", "output"):
+            if value is not None and not isinstance(value, str):
+                return "pick a device from the list"
+            mic = value if key == "input" else getattr(self.mic, "device", None)
+            spk = value if key == "output" else getattr(self.player, "device", None)
+            self.set_audio_devices(mic, spk)
+            if self.root is not None:
+                try:
+                    from jammyvoice.config.edit import set_audio
+
+                    set_audio(self.root / "config.yaml", mic, spk)
+                except Exception:  # noqa: BLE001
+                    log.warning("couldn't save the audio devices", exc_info=True)
+        elif key == "speed":
+            try:
+                self.set_speed(float(value))
+            except (TypeError, ValueError):
+                return "speed must be a number"
+        elif key == "speak":
+            self.set_speak(value is True)
+        elif key == "home":
+            town = " ".join(str(value or "").split())[:60] or None
+            self.set_home(town)
+            self._save("web", {"home": town})
+        elif key == "spotify_control":
+            if value not in ("spicetify", "web", "search"):
+                return "unknown Spotify mode"
+            self.set_spotify_control(value)
+        elif key == "startup":
+            try:
+                from jammyvoice.ui.shortcuts import set_startup
+
+                set_startup(value is True)
+            except Exception:  # noqa: BLE001
+                log.warning("start with windows failed", exc_info=True)
+                return "couldn't change start with Windows"
+        elif key == "hearing":
+            async def swap() -> None:
+                why = await self._loop.run_in_executor(None, self.set_hearing, str(value))
+                done(why is None, why or "")
+            asyncio.ensure_future(swap())  # loads a model: seconds; the result comes as a "setting" event
+            return None
+        else:
+            return "unknown setting"
+        log.info("setting changed", extra={"key": key})
+        done()
+        return None
+
+    def set_permission(self, tool: str, klass: str) -> str | None:
+        """Loop thread. From the app's Permissions page: applied now, saved to config.yaml. The locks
+        (never allowed; always asks) can't be loosened, and MCP tools are set in Connections."""
+        from jammyvoice.safety.policy import SafetyClass
+
+        if klass not in ("SAFE", "CONFIRM", "BLOCKED"):
+            return "unknown permission level"
+        if tool not in self.registry.names():
+            return f"there's no tool called {tool.replace('_', ' ')}"
+        old = self.policy.class_of(tool).value
+        if old == klass:
+            return None
+        try:
+            self.policy.set(tool, SafetyClass(klass))
+        except ValueError as e:
+            return str(e).replace(tool, tool.replace("_", " "))
+        if self.root is not None:
+            try:
+                from jammyvoice.config.edit import set_tool_class
+
+                set_tool_class(self.root / "config.yaml", tool, klass)
+            except Exception:  # noqa: BLE001 -- applies until restart
+                log.warning("couldn't save the permission", exc_info=True)
+        log.info("permission changed", extra={"tool": tool, "from": old, "to": klass})
+        self.emit("permission", None, tool=tool, old=old, new=klass)
+        return None
+
+    def test_speaker_now(self) -> None:
+        self.test_speaker()
+
     def overview(self) -> dict:
         """Loop thread. For the desktop app: what's connected, what's running, and what may run."""
         integ: list[dict] = []
@@ -865,7 +972,8 @@ class Assistant:
             except Exception:  # noqa: BLE001
                 desc = ""
             perms.append({"tool": name, "class": self.policy.class_of(name).value,
-                          "about": desc.split(". ")[0][:160]})
+                          "about": desc.split(". ")[0][:160],
+                          "lock": "mcp" if self.policy.is_runtime(name) else lock_of(name)})
         return {"integrations": integ, "tasks": tasks, "running": running, "permissions": perms}
 
     def submit_text(self, text: str, origin: str = "typed", link=None) -> str | None:

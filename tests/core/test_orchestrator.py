@@ -1100,3 +1100,34 @@ async def test_overview_for_the_desktop_app():
     assert {i["id"] for i in ov["integrations"]} >= {"hands"}
     assert ov["tasks"] == [] or all({"kind", "text", "due"} <= set(t) for t in ov["tasks"])
     assert ov["running"] == []
+
+
+async def test_permission_changes_apply_now_and_respect_the_locks():
+    a = make()
+    seen = a.bus.subscribe()
+    assert a.set_permission("close_app", "SAFE") is None
+    assert a.policy.class_of("close_app").value == "SAFE"
+    ev = seen.get_nowait()
+    while ev.type != "permission":
+        ev = seen.get_nowait()
+    assert ev.data == {"tool": "close_app", "old": "CONFIRM", "new": "SAFE"}
+    with pytest.raises(ValueError, match="never"):
+        a.policy.set("send_email", "SAFE")  # hard-blocked: not even registered, and locked anyway
+    assert "asks first" in a.set_permission("install_software", "SAFE")
+    assert "asks first" in a.set_permission("run_command", "SAFE")
+    assert a.set_permission("install_software", "BLOCKED") is None  # tightening is always fine
+    assert "no tool" in a.set_permission("format_disk", "SAFE")
+    assert "unknown" in a.set_permission("close_app", "MAYBE")
+    perms = {p["tool"]: p for p in a.overview()["permissions"]}
+    assert perms["power"]["lock"] == "ask" and perms["install_software"]["lock"] == "ask"
+    assert perms["close_app"]["lock"] is None
+
+
+async def test_settings_for_the_app():
+    a = make()
+    s = a.settings()
+    assert {"speed", "speak", "hearing", "inputs", "outputs", "home", "spotify_control"} <= set(s)
+    assert a.change_setting("speed", 1.3) is None and a.speed == 1.3
+    assert a.change_setting("speak", False) is None and a.speak is False
+    assert a.change_setting("spotify_control", "nope") == "unknown Spotify mode"
+    assert a.change_setting("volume_of_the_moon", 1) == "unknown setting"

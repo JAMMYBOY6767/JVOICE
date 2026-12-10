@@ -33,6 +33,7 @@ Window {
     Shortcut { sequence: "Ctrl+3"; onActivated: win.page = 2 }
     Shortcut { sequence: "Ctrl+4"; onActivated: win.page = 3 }
     Shortcut { sequence: "Ctrl+5"; onActivated: win.page = 4 }
+    Shortcut { sequence: "Ctrl+,"; onActivated: { win.page = 5; hub.loadSettings() } }
 
     // ---------- backdrop: a deep field with a cool glow behind the orb, for the glass to sit on ----------
     Shape {
@@ -84,7 +85,7 @@ Window {
             }
             NavItem { text: "Permissions"; current: win.page === 4; onClicked: { win.page = 4; hub.refresh() } }
             Item { Layout.fillHeight: true }
-            NavItem { text: "Settings"; onClicked: hub.openSettings(); enabled: hub.linked; opacity: enabled ? 1 : 0.4 }
+            NavItem { text: "Settings"; current: win.page === 5; onClicked: { win.page = 5; hub.loadSettings() } }
             NavItem { text: "Compact orb"; onClicked: ctl.toggleCompact() }
         }
 
@@ -433,79 +434,36 @@ Window {
             }
 
             // ===== Permissions =====
-            Glass {
-                ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: 22
-                    spacing: 12
-                    Text { text: "Permissions"; font.family: Theme.display; font.pixelSize: Theme.title; font.weight: Font.DemiBold; color: Theme.frost }
-                    Text {
-                        Layout.fillWidth: true
-                        wrapMode: Text.Wrap
-                        text: "What Jarvis may do on its own, what needs your yes first, and what it never does."
-                        font.family: Theme.ui; font.pixelSize: Theme.body; color: Theme.haze
-                    }
-                    RowLayout {
-                        spacing: 8
-                        TextField {
-                            id: permSearch
-                            Layout.preferredWidth: 260
-                            placeholderText: "Find a tool"
-                            font.family: Theme.ui
-                            font.pixelSize: Theme.body
-                            color: Theme.frost
-                            placeholderTextColor: Theme.haze
-                            background: Rectangle { radius: 8; color: Qt.rgba(1, 1, 1, 0.04); border.width: 1; border.color: permSearch.activeFocus ? Theme.edgeHi : Theme.edge }
-                        }
-                        Repeater {
-                            model: [["", "All"], ["CONFIRM", "Asks first"], ["SAFE", "On its own"], ["BLOCKED", "Never"]]
-                            Button {
-                                id: fb
-                                required property var modelData
-                                checkable: true
-                                checked: permList.klass === modelData[0]
-                                onClicked: permList.klass = modelData[0]
-                                text: modelData[1]
-                                contentItem: Text { text: fb.text; font.family: Theme.ui; font.pixelSize: Theme.small + 1; color: fb.checked ? Theme.abyss : Theme.frost; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                                background: Rectangle { implicitWidth: 92; implicitHeight: 30; radius: 15; color: fb.checked ? Theme.cyan : "transparent"; border.width: 1; border.color: fb.checked ? Theme.cyan : Theme.edgeHi }
-                            }
-                        }
-                    }
-                    ListView {
-                        id: permList
-                        property string klass: ""
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        clip: true
-                        spacing: 2
-                        ScrollBar.vertical: ScrollBar {}
-                        model: hub.permissions.filter(function (p) {
-                            var q = permSearch.text.toLowerCase()
-                            return (klass === "" || p["class"] === klass) && (q === "" || p.tool.indexOf(q) >= 0 || p.about.toLowerCase().indexOf(q) >= 0)
-                        })
-                        delegate: Item {
-                            required property var modelData
-                            width: ListView.view.width
-                            height: 46
-                            Text { x: 4; y: 6; text: modelData.tool.replace(/_/g, " "); font.family: Theme.ui; font.pixelSize: Theme.body; font.weight: Font.DemiBold; color: Theme.frost }
-                            Text { x: 4; y: 26; width: parent.width - 140; elide: Text.ElideRight; text: modelData.about; font.family: Theme.ui; font.pixelSize: Theme.small; color: Theme.haze }
-                            Rectangle {
-                                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-                                width: 108; height: 24; radius: 12
-                                readonly property string k: modelData["class"]
-                                color: k === "SAFE" ? Qt.rgba(79 / 255, 216 / 255, 1, 0.12) : k === "CONFIRM" ? Qt.rgba(1, 199 / 255, 100 / 255, 0.14) : Qt.rgba(1, 107 / 255, 94 / 255, 0.14)
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: parent.k === "SAFE" ? "On its own" : parent.k === "CONFIRM" ? "Asks first" : "Never"
-                                    font.family: Theme.ui; font.pixelSize: Theme.small
-                                    color: parent.k === "SAFE" ? Theme.cyan : parent.k === "CONFIRM" ? Theme.amber : Theme.ember
-                                }
-                            }
-                            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.edge }
-                        }
-                    }
-                }
-            }
+            PermissionsPage {}
+
+            // ===== Settings =====
+            SettingsPage {}
         }
+    }
+
+    // what couldn't be changed, and why
+    Rectangle {
+        visible: hub.notice !== ""
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 24 }
+        width: Math.min(noticeText.implicitWidth + 64, win.width - 80)
+        height: noticeText.implicitHeight + 22
+        radius: 12
+        color: Theme.deep
+        border.width: 1
+        border.color: Qt.rgba(1, 199 / 255, 100 / 255, 0.5)
+        Text {
+            id: noticeText
+            anchors { left: parent.left; right: closeNotice.left; verticalCenter: parent.verticalCenter; leftMargin: 16; rightMargin: 8 }
+            text: hub.notice
+            wrapMode: Text.Wrap
+            font.family: Theme.ui; font.pixelSize: Theme.body; color: Theme.frost
+        }
+        Text {
+            id: closeNotice
+            anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
+            text: "✕"; font.pixelSize: 14; color: Theme.haze
+            MouseArea { anchors.fill: parent; anchors.margins: -8; cursorShape: Qt.PointingHandCursor; onClicked: hub.clearNotice() }
+        }
+        Timer { running: parent.visible; interval: 8000; onTriggered: hub.clearNotice() }
     }
 }

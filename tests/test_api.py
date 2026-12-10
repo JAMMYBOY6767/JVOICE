@@ -220,3 +220,33 @@ async def test_desktop_settings_and_permissions_go_to_the_assistant():
                               "speaker"]
     finally:
         await srv.aclose()
+
+
+async def test_the_app_gets_the_now_playing_card_and_can_press_its_keys():
+    class Desk:
+        pressed = []
+
+        async def now_playing_card(self):
+            return {"title": "Midnight City", "artist": "M83", "playing": False}
+
+        def media_key(self, action):
+            self.pressed.append(action)
+            return None if action == "next" else "unknown button"
+
+    port = free_port()
+    srv = LocalApi(EventBus(), TOKEN, status=lambda: {"state": "idle"}, command=lambda t: None, stop=lambda: None,
+                   port=port, desktop=Desk())
+    await srv.start()
+    try:
+        async with connect(f"ws://127.0.0.1:{port}/events") as ws:
+            await ws.send(json.dumps({"type": "hello", "token": TOKEN, "client": "hub", "music": True}))
+            await ws.recv()
+            got = await _next(ws, "now_playing")
+            assert got["title"] == "Midnight City" and got["artist"] == "M83"
+            await ws.send(json.dumps({"type": "media", "action": "next"}))
+            assert (await _next(ws, "accepted")) == {"type": "accepted"}
+            await ws.send(json.dumps({"type": "media", "action": "eject"}))
+            assert (await _next(ws, "refused"))["why"] == "unknown button"
+        assert Desk.pressed == ["next", "eject"]
+    finally:
+        await srv.aclose()

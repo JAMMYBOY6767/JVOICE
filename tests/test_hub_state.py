@@ -129,3 +129,14 @@ def test_a_permission_change_lands_in_the_feed(hub):
 def test_settings_reply_fills_the_page(hub):
     hub.on_message({"type": "settings", "speed": 1.2, "speak": True})
     assert hub.settings["speed"] == 1.2
+
+
+def test_now_playing_card_and_optimistic_pause(hub):
+    hub.on_message({"type": "now_playing", "title": "Midnight City", "artist": "M83", "playing": True,
+                    "progress": 10, "duration": 243})
+    assert hub.nowPlaying["title"] == "Midnight City" and "at" in hub.nowPlaying
+    hub.media("play_pause")
+    assert hub.sent[-1] == {"type": "media", "action": "play_pause"}
+    assert hub.nowPlaying["playing"] is False and hub.nowPlaying["progress"] >= 10
+    hub.on_message({"type": "now_playing"})
+    assert hub.nowPlaying == {}

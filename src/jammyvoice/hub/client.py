@@ -72,7 +72,7 @@ class HubClient(QObject):
             try:
                 async with connect(self.url, open_timeout=3, ping_interval=20, max_size=8 * 1024 * 1024) as ws:
                     await ws.send(json.dumps({"type": "hello", "token": self._token, "client": "hub",
-                                              "levels": True}))
+                                              "levels": True, "music": True}))
                     first = json.loads(await asyncio.wait_for(ws.recv(), 5))
                     if not isinstance(first, dict) or first.get("type") != "ready":
                         raise ConnectionError("unexpected hello reply")

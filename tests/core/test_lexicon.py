@@ -3,6 +3,7 @@ import asyncio
 import pytest
 
 from jammyvoice.core.lexicon import APPLY_AT, Lexicon, Refused, closest_span, likeness, parse, sound_key
+from tests.shipped import SHIPPED_CONFIG
 
 
 def lex(tmp_path=None, auto=True):
@@ -186,7 +187,7 @@ def test_learning_tools_are_classified():
     from jammyvoice.config.loader import load_config
     from jammyvoice.safety.policy import Policy, SafetyClass
 
-    pol = Policy.from_config(load_config(Path(__file__).parents[2] / "config.yaml").safety)
+    pol = Policy.from_config(load_config(SHIPPED_CONFIG).safety)
     assert pol.class_of("learned_list") is SafetyClass.SAFE
     assert pol.class_of("learned_clear") is SafetyClass.CONFIRM
 

@@ -5,6 +5,7 @@ import pytest
 from jammyvoice.config.schema import AppConfig
 from jammyvoice.tools.defs import register_all, say_date, say_info, say_time
 from jammyvoice.tools.registry import Registry
+from tests.shipped import SHIPPED_CONFIG
 
 
 class FakePlatform:
@@ -371,6 +372,6 @@ def test_web_tools_are_safe_in_shipped_policy():
     from jammyvoice.config.loader import load_config
     from jammyvoice.safety.policy import Policy, SafetyClass
 
-    pol = Policy.from_config(load_config(Path(__file__).parents[2] / "config.yaml").safety)
+    pol = Policy.from_config(load_config(SHIPPED_CONFIG).safety)
     for t in ("read_webpage", "news", "weather"):
         assert pol.class_of(t) is SafetyClass.SAFE

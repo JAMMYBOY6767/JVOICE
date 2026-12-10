@@ -39,6 +39,21 @@ class SpotifyError(Exception):
         self.message = message
 
 
+ART_HOST = "https://i.scdn.co/image/"  # Spotify's own picture host; nothing else is shown
+
+
+def art_url(images) -> str:
+    """The smallest cover that's still sharp at card size, from Spotify's own host only."""
+    if isinstance(images, str):  # the app's own form: spotify:image:<id>
+        m = re.fullmatch(r"spotify:image:([0-9a-f]{20,64})", images)
+        return ART_HOST + m.group(1) if m else (images if images.startswith(ART_HOST) else "")
+    ok = [i for i in images or [] if isinstance(i, dict) and str(i.get("url", "")).startswith(ART_HOST)]
+    if not ok:
+        return ""
+    big = [i for i in ok if (i.get("width") or 0) >= 120]
+    return min(big, key=lambda i: i.get("width") or 0)["url"] if big else ok[0]["url"]
+
+
 def search_uri(query: str) -> str:
     """No account connected: open the desktop app's search."""
     return "spotify:search:" + urllib.parse.quote(query)
@@ -338,6 +353,21 @@ class Spotify:
         if not uris:
             raise SpotifyError("You haven't liked any songs on Spotify yet")
         return uris
+
+    def now_playing(self) -> dict:
+        """Blocking. What your account is playing, for the app's card; {} when nothing is."""
+        status, d = self._http("GET", f"{API}/me/player?additional_types=episode", token=self._token())
+        if status == 204 or not isinstance(d, dict) or not d.get("item"):
+            return {}
+        if status >= 400:
+            raise SpotifyError("Spotify wouldn't say what's playing")
+        it = d["item"]
+        album = it.get("album") or {}
+        images = album.get("images") or it.get("images") or []
+        artist = ", ".join(a.get("name", "") for a in it.get("artists") or []) or (it.get("show") or {}).get("name", "")
+        return {"title": it.get("name") or "", "artist": artist, "album": album.get("name") or "",
+                "image": art_url(images), "playing": bool(d.get("is_playing")),
+                "progress": (d.get("progress_ms") or 0) / 1000, "duration": (it.get("duration_ms") or 0) / 1000}
 
     def _device(self, token: str, pick: Callable[[list[dict]], str | None] | None = None) -> str | None:
         status, d = self._http("GET", f"{API}/me/player/devices", token=token)

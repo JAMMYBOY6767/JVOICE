@@ -130,10 +130,12 @@ def main() -> int:
             self.main: QQuickWindow | None = None
             self.compact: QQuickWindow | None = None
             self._told_tray = False
+            self._placed = False
 
         def _place_compact(self) -> None:
             g = QGuiApplication.primaryScreen().availableGeometry()
-            if self.compact is not None and self.compact.x() == 0 and self.compact.y() == 0:
+            if self.compact is not None and not self._placed:
+                self._placed = True  # after this it stays where you drag it
                 self.compact.setPosition(g.x() + g.width() - self.compact.width() - 20,
                                          g.y() + g.height() - self.compact.height() - 20)
 

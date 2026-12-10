@@ -103,6 +103,7 @@ class HubState(QObject):
     changed = Signal()  # any scalar property
     overviewChanged = Signal()
     levelsChanged = Signal()
+    musicChanged = Signal()
 
     def __init__(self, send: Callable[[dict], bool], start_jarvis: Callable[[], None] = lambda: None,
                  reduced_motion: bool = False, parent=None):
@@ -121,6 +122,7 @@ class HubState(QObject):
         self._notice = ""
         self._reduced = reduced_motion
         self._mic = self._out = 0.0
+        self._np: dict = {}  # the now-playing card; {} hides it
         self._integrations: list = []
         self._tasks: list = []
         self._running: list = []
@@ -151,6 +153,7 @@ class HubState(QObject):
     reducedMotion = Property(bool, lambda s: s._reduced, notify=changed)  # noqa: N815
     micLevel = Property(float, lambda s: s._mic, notify=levelsChanged)  # noqa: N815
     outLevel = Property(float, lambda s: s._out, notify=levelsChanged)  # noqa: N815
+    nowPlaying = Property("QVariantMap", lambda s: s._np, notify=musicChanged)  # noqa: N815
     integrations = Property("QVariantList", lambda s: s._integrations, notify=overviewChanged)
     tasks = Property("QVariantList", lambda s: s._tasks, notify=overviewChanged)
     running = Property("QVariantList", lambda s: s._running, notify=overviewChanged)
@@ -180,6 +183,8 @@ class HubState(QObject):
             self._set(_linked=True, _problem="")
         else:
             self._set(_linked=False, _state="offline", _confirm="", _heard="")
+            self._np = {}
+            self.musicChanged.emit()
 
     @Slot(str)
     def on_problem(self, why: str) -> None:
@@ -191,6 +196,14 @@ class HubState(QObject):
         kind = msg.get("type") if isinstance(msg, dict) else None
         if kind == "event":
             self.apply(msg.get("event", ""), msg.get("turn_id"), msg.get("data") or {}, msg.get("ts"))
+        elif kind == "now_playing":
+            card = {k: v for k, v in msg.items() if k != "type"}
+            if card.get("title"):
+                card["at"] = time.time() * 1000  # the card counts the position on from here
+                self._np = card
+            else:
+                self._np = {}
+            self.musicChanged.emit()
         elif kind == "levels":
             self._mic = max(self._mic * LEVEL_DECAY, float(msg.get("mic") or 0))
             self._out = max(self._out * LEVEL_DECAY, float(msg.get("out") or 0))
@@ -380,6 +393,18 @@ class HubState(QObject):
     def setPermission(self, tool: str, klass: str) -> None:  # noqa: N802
         self._set(_notice="")
         self._send({"type": "set_permission", "tool": tool, "class": klass})
+
+    @Slot(str)
+    def media(self, action: str) -> None:
+        """The card's buttons. Play/pause flips at once; the next update confirms it."""
+        if self._send({"type": "media", "action": action}) and action == "play_pause" and self._np:
+            now = time.time() * 1000
+            np = dict(self._np)
+            if np.get("playing"):
+                np["progress"] = np.get("progress", 0) + (now - np.get("at", now)) / 1000
+            np["playing"], np["at"] = not np.get("playing"), now
+            self._np = np
+            self.musicChanged.emit()
 
     @Slot()
     def testSpeaker(self) -> None:  # noqa: N802

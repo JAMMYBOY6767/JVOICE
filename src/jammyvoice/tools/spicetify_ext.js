@@ -265,6 +265,9 @@
 				artist: by,
 				album: (it.album && it.album.name) || meta.album_title || "",
 				liked: !!Spicetify.Player.getHeart(),
+				image: meta.image_url || "",
+				progress: (Spicetify.Player.getProgress() || 0) / 1000,
+				duration: (Spicetify.Player.getDuration() || 0) / 1000,
 			};
 		},
 		like: async function (a) {

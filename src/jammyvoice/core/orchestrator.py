@@ -901,6 +901,70 @@ class Assistant:
         self.emit("permission", None, tool=tool, old=old, new=klass)
         return None
 
+    async def now_playing_card(self) -> dict:
+        """Loop thread. The app's now-playing card: from the Spotify app when its extension is
+        connected, else from your account. {} = nothing to show."""
+        from jammyvoice.tools.spicetify import SpicetifyError
+        from jammyvoice.tools.spotify import SpotifyError, art_url
+
+        def short(v, n: int = 120) -> str:
+            return str(v or "")[:n]
+
+        link = self.spotify_link
+        if link is not None and link.connected:
+            try:
+                got = await link.call("now_playing", timeout=3)
+            except SpicetifyError:
+                got = None
+            if got is not None:
+                if not got.get("title"):
+                    return {}
+                card = {"title": short(got.get("title")), "artist": short(got.get("artist")),
+                        "album": short(got.get("album")), "image": art_url(str(got.get("image") or "")),
+                        "playing": bool(got.get("playing")), "progress": float(got.get("progress") or 0),
+                        "duration": float(got.get("duration") or 0), "liked": bool(got.get("liked"))}
+                sp = self.spotify
+                if not card["duration"] and sp is not None and sp.connected:
+                    # an older extension says only the song: the cover and position come from your account
+                    try:
+                        acc = await self._loop.run_in_executor(None, sp.now_playing)
+                    except Exception:  # noqa: BLE001
+                        acc = {}
+                    if acc.get("title") == card["title"]:
+                        card.update(image=acc.get("image", ""), progress=acc.get("progress", 0),
+                                    duration=acc.get("duration", 0))
+                return card
+        sp = self.spotify
+        if sp is not None and sp.connected:
+            try:
+                d = await self._loop.run_in_executor(None, sp.now_playing)
+            except SpotifyError:
+                return {}
+            except Exception:  # noqa: BLE001
+                log.warning("now playing failed", exc_info=True)
+                return {}
+            return {k: (short(v) if isinstance(v, str) and k != "image" else v) for k, v in d.items()}
+        return {}
+
+    def media_key(self, action: str) -> str | None:
+        """Loop thread. The card's buttons press the media keys, through the media tool and its
+        permission: they work only while it's set to run on its own."""
+        from jammyvoice.safety.policy import SafetyClass
+
+        if action not in ("play_pause", "next", "previous"):
+            return "unknown button"
+        if "media" not in self.registry.names() or self.policy.class_of("media") is not SafetyClass.SAFE:
+            return "the media keys are turned off in Permissions"
+        tool = self.registry.get("media")
+
+        async def press() -> None:
+            try:
+                await tool.run(self.registry.validate("media", {"action": action}))
+            except Exception:  # noqa: BLE001
+                log.warning("media key failed", exc_info=True)
+        asyncio.ensure_future(press())
+        return None
+
     def test_speaker_now(self) -> None:
         self.test_speaker()
 

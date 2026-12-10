@@ -9,6 +9,7 @@ from jammyvoice.core.lines import Voice
 from jammyvoice.music.dj import DJ, find_preset
 from jammyvoice.music.taste import Taste
 from jammyvoice.tools.registry import ToolResult
+from tests.shipped import SHIPPED_CONFIG
 
 TRACKS = {"tracks": [
     {"title": "Night Owl", "artist": "Galimatias", "genre": "downtempo", "why": "smoky and slow"},
@@ -270,7 +271,7 @@ def test_after_hours_tools_are_classified():
     from jammyvoice.config.loader import load_config
     from jammyvoice.safety.policy import Policy, SafetyClass
 
-    pol = Policy.from_config(load_config(Path(__file__).parents[1] / "config.yaml").safety)
+    pol = Policy.from_config(load_config(SHIPPED_CONFIG).safety)
     for name in ["dj_play", "dj_why", "music_rate", "taste_show", "taste_edit", "game_start", "game_answer",
                  "game_stop", "game_again"]:
         assert pol.class_of(name) is SafetyClass.SAFE, name

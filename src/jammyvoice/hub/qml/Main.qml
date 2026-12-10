@@ -198,6 +198,12 @@ Window {
                     }
 
                     // the conversation
+                    NowPlaying {
+                        visible: has && !win.wide
+                        Layout.fillWidth: true
+                        Layout.maximumWidth: 460
+                        Layout.alignment: Qt.AlignHCenter
+                    }
                     ChatView {
                         id: chat
                         Layout.fillWidth: true
@@ -301,6 +307,7 @@ Window {
                             Text { text: "Activity"; font.family: Theme.display; font.pixelSize: Theme.lead; font.weight: Font.DemiBold; color: Theme.frost; Layout.fillWidth: true }
                             Text { text: hub.lastLatency !== "" ? "Last answer " + hub.lastLatency : ""; font.family: Theme.num; font.pixelSize: Theme.small; color: Theme.haze }
                         }
+                        NowPlaying { Layout.fillWidth: true }
                         Repeater {
                             model: hub.running
                             Rectangle {

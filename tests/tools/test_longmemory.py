@@ -4,6 +4,7 @@ import pytest
 
 from jammyvoice.tools.longmemory import LongMemory, MemoryRefused, register_memory
 from jammyvoice.tools.registry import Registry
+from tests.shipped import SHIPPED_CONFIG
 
 
 @pytest.fixture
@@ -80,7 +81,7 @@ def test_forgetting_asks_first():
     from jammyvoice.safety.policy import Policy, SafetyClass
     from jammyvoice.tools import args as A
 
-    pol = Policy.from_config(load_config(Path(__file__).parents[2] / "config.yaml").safety)
+    pol = Policy.from_config(load_config(SHIPPED_CONFIG).safety)
     assert pol.class_of("remember") is SafetyClass.SAFE and pol.class_of("forget") is SafetyClass.CONFIRM
     d = check("forget", A.Forget(what="everything"), TurnContext("voice"), pol, CommandAllowlist([]))
     assert isinstance(d, NeedConfirm) and "Forget everything you've asked me to remember" in d.readback

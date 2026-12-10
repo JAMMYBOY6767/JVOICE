@@ -5,6 +5,7 @@ import pytest
 
 from jammyvoice.tools import cad as C
 from jammyvoice.tools.cad import Cad, extract_code, find_openscad, problem_with, say_size, stl_size, title_of
+from tests.shipped import SHIPPED_CONFIG
 
 CLIP = """// title: Cable Clip
 length = 40; // mm
@@ -356,7 +357,7 @@ def test_tools_are_safe_and_phrases_route():
     from jammyvoice.config.loader import load_config
     from jammyvoice.safety.policy import Policy, SafetyClass
 
-    pol = Policy.from_config(load_config(Path(__file__).parents[2] / "config.yaml").safety)
+    pol = Policy.from_config(load_config(SHIPPED_CONFIG).safety)
     assert pol.class_of("model_3d") is SafetyClass.SAFE and pol.class_of("model_3d_edit") is SafetyClass.SAFE
     hit = match("Hey Jarvis, make this: a 40 mm cable clip for a 6.5 mm cable", set())
     assert hit.tool == "model_3d" and hit.args == {"description": "make this: a 40 mm cable clip for a 6.5 mm cable"}

@@ -9,6 +9,7 @@ from jammyvoice.tools.registry import Registry
 from jammyvoice.tools.textfiles import FileError, append_line, read_text
 from tests.tools.test_defs import FakePlatform, direct
 from tests.tools.test_web import HTML
+from tests.shipped import SHIPPED_CONFIG
 
 
 class FakeVision:
@@ -201,7 +202,7 @@ def test_every_registered_tool_has_a_class_in_shipped_config(env):
     from jammyvoice.config.loader import load_config
     from jammyvoice.safety.policy import Policy, SafetyClass
 
-    pol = Policy.from_config(load_config(Path(__file__).parents[2] / "config.yaml").safety)
+    pol = Policy.from_config(load_config(SHIPPED_CONFIG).safety)
     missing = [t for t in env[0]._tools if pol.class_of(t) is SafetyClass.BLOCKED]
     assert missing == []
     assert pol.class_of("paste") is SafetyClass.CONFIRM

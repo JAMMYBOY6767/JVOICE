@@ -207,3 +207,32 @@ def test_liked_songs_fall_back_to_the_collection_when_spotify_shows_none(tmp_pat
     s, http, _ = make(tmp_path, {LIKED: (200, empty), DEVICES: (200, DEVS), PLAY: (204, {}), ME: (200, {"id": "abc123"})})  # ME last: prefix match
     assert s.play("liked songs", "liked") == "your liked songs"
     assert [c for c in http.calls if c[0] == "PUT"][0][3] == {"context_uri": "spotify:user:abc123:collection"}
+
+
+PLAYER = ("GET", "https://api.spotify.com/v1/me/player")
+
+
+def test_now_playing_for_the_card(tmp_path):
+    item = {"name": "Midnight City", "duration_ms": 243000, "artists": [{"name": "M83"}],
+            "album": {"name": "Hurry Up", "images": [
+                {"url": "https://i.scdn.co/image/big", "width": 640},
+                {"url": "https://i.scdn.co/image/mid", "width": 300},
+                {"url": "https://i.scdn.co/image/small", "width": 64}]}}
+    s, _, _ = make(tmp_path, {PLAYER: (200, {"is_playing": True, "progress_ms": 61500, "item": item})})
+    assert s.now_playing() == {"title": "Midnight City", "artist": "M83", "album": "Hurry Up",
+                               "image": "https://i.scdn.co/image/mid", "playing": True,
+                               "progress": 61.5, "duration": 243.0}
+
+
+def test_nothing_playing_is_empty(tmp_path):
+    s, _, _ = make(tmp_path, {PLAYER: (204, {})})
+    assert s.now_playing() == {}
+
+
+def test_cover_art_only_from_spotifys_own_host():
+    from jammyvoice.tools.spotify import art_url
+
+    assert art_url("spotify:image:ab67616d0000b273" + "a" * 24) == "https://i.scdn.co/image/ab67616d0000b273" + "a" * 24
+    assert art_url("https://evil.example/x.png") == ""
+    assert art_url([{"url": "http://i.scdn.co.evil.example/x", "width": 300}]) == ""
+    assert art_url("spotify:image:../../x") == ""

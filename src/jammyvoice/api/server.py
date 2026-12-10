@@ -87,7 +87,8 @@ class LocalApi:
         self._answer, self._overview, self._levels = answer, overview, levels
         self._open_settings, self._on_hub = open_settings, on_hub
         self.hubs = 0  # desktop apps connected now
-        self._desk = desktop  # settings(), change_setting(), set_permission(), test_speaker_now()
+        self._desk = desktop  # settings(), change_setting(), set_permission(), test_speaker_now(), media_key()
+        self._music_kick = asyncio.Event()
 
     # ---------- life ----------
     async def start(self) -> None:
@@ -175,6 +176,8 @@ class LocalApi:
         meter = asyncio.ensure_future(self._send_levels(conn)) if hello.get("levels") is True and \
             self._levels is not None else None
         hub = hello.get("client") == "hub"
+        music = asyncio.ensure_future(self._send_music(conn)) if hub and hello.get("music") is True and \
+            self._desk is not None and hasattr(self._desk, "now_playing_card") else None
         if hub:
             self._hub_count(+1)
         try:
@@ -186,6 +189,8 @@ class LocalApi:
             sender.cancel()
             if meter is not None:
                 meter.cancel()
+            if music is not None:
+                music.cancel()
             self.bus.unsubscribe(q)
             if hub:
                 self._hub_count(-1)
@@ -198,6 +203,25 @@ class LocalApi:
                 self._on_hub(self.hubs)
             except Exception:  # noqa: BLE001
                 log.exception("on_hub failed")
+
+    async def _send_music(self, conn) -> None:
+        """The now-playing card: every 4 s while something plays, 10 s otherwise, and soon after
+        a button on the card is pressed."""
+        last = None
+        while True:
+            try:
+                card = await self._desk.now_playing_card()
+            except Exception:  # noqa: BLE001
+                card = {}
+            if card != last or card.get("playing"):
+                await conn.send(json.dumps({"type": "now_playing", **card}))
+                last = card
+            self._music_kick.clear()
+            try:
+                await asyncio.wait_for(self._music_kick.wait(), 4 if card.get("playing") else 10)
+                await asyncio.sleep(0.7)  # let Spotify catch up with the key
+            except TimeoutError:
+                pass
 
     async def _send_levels(self, conn) -> None:
         """The orb's meter: mic while listening, voice while speaking. Quiet otherwise."""
@@ -362,6 +386,13 @@ class LocalApi:
                 return {"type": "refused", "why": "which tool, and which level?", "for": kind}
             why = self._desk.set_permission(tool, klass)
             return {"type": "accepted"} if why is None else {"type": "refused", "why": why, "for": kind}
+        if self._desk is not None and kind == "media":
+            action = msg.get("action")
+            why = self._desk.media_key(action) if isinstance(action, str) else "which button?"
+            if why is None:
+                self._music_kick.set()
+                return {"type": "accepted"}
+            return {"type": "refused", "why": why, "for": kind}
         if self._desk is not None and kind == "test_speaker":
             self._desk.test_speaker_now()
             return {"type": "accepted"}

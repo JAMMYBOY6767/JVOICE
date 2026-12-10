@@ -19,6 +19,7 @@ from jammyvoice.core.orchestrator import Assistant
 from jammyvoice.core.states import AssistantState as S
 from jammyvoice.core.states import Trigger as T
 from tests.tools.test_defs import FakePlatform
+from tests.shipped import SHIPPED_CONFIG
 
 FRAME = np.zeros(512, np.int16)
 
@@ -111,7 +112,7 @@ def make(stt=None, client=None, player=None, **cfg):
 
         from jammyvoice.config.loader import load_config
 
-        cfg["safety"] = load_config(Path(__file__).parents[2] / "config.yaml").safety.model_dump()
+        cfg["safety"] = load_config(SHIPPED_CONFIG).safety.model_dump()
     secrets = Secrets(nvidia_api_key=SecretStr("k"), nvidia_model="m", api_token=SecretStr("t"))
     a = Assistant(
         AppConfig(**cfg), secrets, EventBus(), root=None,
@@ -1131,3 +1132,32 @@ async def test_settings_for_the_app():
     assert a.change_setting("speak", False) is None and a.speak is False
     assert a.change_setting("spotify_control", "nope") == "unknown Spotify mode"
     assert a.change_setting("volume_of_the_moon", 1) == "unknown setting"
+
+
+async def test_now_playing_card_and_its_buttons():
+    import asyncio
+
+    a = make()
+    assert await a.now_playing_card() == {}  # no Spotify at all: no card
+
+    class Link:
+        connected = True
+
+        async def call(self, cmd, timeout=8.0, **kw):
+            assert cmd == "now_playing"
+            return {"title": "Midnight City", "artist": "M83", "playing": True, "progress": 3,
+                    "duration": 243, "image": "spotify:image:" + "ab" * 20}
+
+    a.spotify_link = Link()
+    card = await a.now_playing_card()
+    assert card["title"] == "Midnight City" and card["image"] == "https://i.scdn.co/image/" + "ab" * 20
+
+    assert a.media_key("next") is None
+    for _ in range(50):  # the key is pressed on a worker thread
+        if ("media", "next") in a.fake_platform.calls:
+            break
+        await asyncio.sleep(0.02)
+    assert ("media", "next") in a.fake_platform.calls
+    assert a.media_key("eject") == "unknown button"
+    a.policy.set("media", "CONFIRM")
+    assert "Permissions" in a.media_key("play_pause")

@@ -57,9 +57,9 @@ def _png(img: QImage) -> bytes:
     return bytes(ba)
 
 
-def write_ico(path: Path, sizes=ICO_SIZES) -> Path:
+def write_ico(path: Path, sizes=ICO_SIZES, accent: str = BRASS) -> Path:
     """A multi-size .ico with PNG payloads (Windows Vista+ reads these)."""
-    pngs = [(s, _png(render_dial(s))) for s in sizes]
+    pngs = [(s, _png(render_dial(s, accent))) for s in sizes]
     header = struct.pack("<HHH", 0, 1, len(pngs))
     offset = 6 + 16 * len(pngs)
     entries, data = b"", b""

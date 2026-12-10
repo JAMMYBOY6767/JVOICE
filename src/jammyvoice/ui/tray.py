@@ -17,7 +17,8 @@ STATE_WORDS = {
 class Tray:
     def __init__(self, *, on_toggle_overlay: Callable[[], None], on_mute: Callable[[bool], None],
                  on_settings: Callable[[], None], on_edit_config: Callable[[], None], on_logs: Callable[[], None], on_quit: Callable[[], None],
-                 on_startup: Callable[[bool], None] | None = None, startup_on: bool = False):
+                 on_startup: Callable[[bool], None] | None = None, startup_on: bool = False,
+                 on_open_app: Callable[[], None] | None = None):
         self._icons = {"normal": dial_icon(BRASS), "alert": dial_icon(SIGNAL)}
         self.icon = QSystemTrayIcon(self._icons["normal"])
         self.icon.setToolTip("JammyVoice: Warming up")
@@ -38,6 +39,11 @@ class Tray:
         logs.triggered.connect(on_logs)
         quit_ = QAction("Quit JammyVoice", menu)
         quit_.triggered.connect(on_quit)
+        if on_open_app is not None:
+            open_app = QAction("Open Jarvis app", menu)
+            open_app.triggered.connect(on_open_app)
+            menu.addAction(open_app)
+            menu.addSeparator()
         for a in (self.show_action, self.mute_action):
             menu.addAction(a)
         menu.addSeparator()

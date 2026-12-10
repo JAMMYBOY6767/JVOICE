@@ -67,7 +67,8 @@ def _key_label(combo: str) -> str:
     return "+".join(p.strip().title() for p in combo.split("+"))
 
 
-async def _run_core(cfg, secrets, on_ready=None, on_event=None, on_toggle=None, on_type=None) -> None:
+async def _run_core(cfg, secrets, on_ready=None, on_event=None, on_toggle=None, on_type=None,
+                    on_settings=None, on_hub=None) -> None:
     from jammyvoice.core.hotkeys import Hotkeys
     from jammyvoice.core.orchestrator import Assistant
 
@@ -99,7 +100,10 @@ async def _run_core(cfg, secrets, on_ready=None, on_event=None, on_toggle=None, 
                            phones=asst.phones,
                            phone_hooks=PhoneHooks(command=lambda t, link: asst.submit_text(t, origin="phone", link=link),
                                                   audio=asst.submit_audio, answer=asst.phone_answer,
-                                                  gone=asst.phone_gone, owns=asst.phone_owns))
+                                                  gone=asst.phone_gone, owns=asst.phone_owns),
+                           answer=asst.resolve_confirm, overview=asst.overview,
+                           levels=lambda: (asst.mic.level(), asst.player.level()),
+                           open_settings=on_settings, on_hub=on_hub)
             asst.on_forget_phones = lambda: asyncio.ensure_future(api.drop_phones())
             await api.start()
         except OSError:
@@ -155,7 +159,8 @@ class _Core:
         try:
             self._task = self.loop.create_task(_run_core(
                 self.cfg, self.secrets, on_ready=self._ready, on_event=self.bridge.post,
-                on_toggle=self.bridge.toggleRequested.emit, on_type=self.bridge.typeRequested.emit))
+                on_toggle=self.bridge.toggleRequested.emit, on_type=self.bridge.typeRequested.emit,
+                on_settings=self.bridge.settingsRequested.emit, on_hub=self.bridge.hubPresent.emit))
             self.loop.run_until_complete(self._task)
         except asyncio.CancelledError:
             pass
@@ -204,6 +209,20 @@ def _single_instance(on_again):
 
     server.newConnection.connect(knock)
     return server
+
+
+def launch_hub() -> None:
+    """Start the desktop app as its own process: closing it never touches the assistant."""
+    import subprocess
+
+    exe = Path(sys.executable)
+    gui = exe.with_name("pythonw.exe") if exe.name.lower() == "python.exe" else exe
+    try:
+        subprocess.Popen([str(gui if gui.exists() else exe), "-m", "jammyvoice.hub"], cwd=str(ROOT),  # noqa: S603
+                         creationflags=getattr(subprocess, "DETACHED_PROCESS", 0)
+                         | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+    except OSError:
+        log.exception("couldn't start the desktop app")
 
 
 def _main_overlay() -> int:
@@ -474,7 +493,25 @@ def _main_overlay() -> int:
         on_quit=quit_,
         on_startup=startup,
         startup_on=shortcuts.startup_enabled(),
+        on_open_app=launch_hub,
     )
+    bridge.settingsRequested.connect(open_settings, Qt.ConnectionType.QueuedConnection)  # from the app
+
+    dial_was_visible = [True]
+
+    def hub_present(n: int) -> None:
+        """One orb at a time: the dial hides while the desktop app is open, and comes back after."""
+        if n > 0 and win.isVisible():
+            dial_was_visible[0] = True
+            win.hide()
+            close_typing(False)
+        elif n > 0:
+            dial_was_visible[0] = False
+        elif n == 0 and dial_was_visible[0] and not win.isVisible():
+            win.show()
+        tray.set_overlay_visible(win.isVisible())
+
+    bridge.hubPresent.connect(hub_present, Qt.ConnectionType.QueuedConnection)
     bridge.toggleRequested.connect(toggle_overlay, Qt.ConnectionType.QueuedConnection)  # hook thread
     for sig in (bridge.stateChanged, bridge.noticeChanged, bridge.tutorialChanged):
         sig.connect(lambda: tray.set_state(bridge.state, bridge.notice, bridge.tutorial))

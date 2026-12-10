@@ -73,14 +73,39 @@ def make_shortcut(path: Path, extra_args: str = "") -> Path:
     return path
 
 
-def _stamp_app_id(path: Path) -> None:
+HUB_ICON = ROOT / "assets" / "jarvis-app.ico"
+HUB_APP_ID = "Jammy.JarvisApp"
+
+
+def make_hub_shortcut(path: Path | None = None) -> Path:
+    """The desktop app's own Start menu entry, "Jarvis", with the cyan dial."""
+    import win32com.client
+
+    path = path or _programs_dir() / "Jarvis.lnk"
+    if not HUB_ICON.exists():
+        from jammyvoice.ui.icon import write_ico
+
+        write_ico(HUB_ICON, accent="#4FD8FF")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lnk = win32com.client.Dispatch("WScript.Shell").CreateShortCut(str(path))
+    lnk.TargetPath = str(pythonw())
+    lnk.Arguments = "-m jammyvoice.hub"
+    lnk.WorkingDirectory = str(ROOT)
+    lnk.IconLocation = f"{HUB_ICON},0"
+    lnk.Description = "Jarvis: the desktop app for your voice assistant"
+    lnk.Save()
+    _stamp_app_id(path, HUB_APP_ID)
+    return path
+
+
+def _stamp_app_id(path: Path, app_id: str = APP_ID) -> None:
     """Give the shortcut our AppUserModelID so Windows ties the running app to it."""
     try:
         import pythoncom
         from win32com.propsys import propsys, pscon
 
         store = propsys.SHGetPropertyStoreFromParsingName(str(path), None, 2, propsys.IID_IPropertyStore)  # 2 = READWRITE
-        store.SetValue(pscon.PKEY_AppUserModel_ID, propsys.PROPVARIANTType(APP_ID, pythoncom.VT_LPWSTR))
+        store.SetValue(pscon.PKEY_AppUserModel_ID, propsys.PROPVARIANTType(app_id, pythoncom.VT_LPWSTR))
         store.Commit()
     except Exception:  # cosmetic only: the shortcut still works
         log.debug("couldn't stamp app id on shortcut", exc_info=True)

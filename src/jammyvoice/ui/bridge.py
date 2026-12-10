@@ -46,6 +46,8 @@ class Bridge(QObject):
     reducedMotionChanged = Signal()
     toggleRequested = Signal()  # hotkey: show/hide the overlay
     typeRequested = Signal()  # hotkey or the Type button: open the text box
+    settingsRequested = Signal()  # the desktop app asked for the Settings window
+    hubPresent = Signal(int)  # how many desktop apps are connected (the dial hides while any are)
     _incoming = Signal(object)
 
     def __init__(self, reduced_motion: bool = False, hint: str = "", stop_key: str = "", type_key: str = "",

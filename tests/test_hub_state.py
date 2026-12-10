@@ -1,0 +1,113 @@
+"""The desktop app's state: Jarvis's events in, conversation and activity rows out. No window needed."""
+
+import pytest
+from PySide6.QtWidgets import QApplication
+
+from jammyvoice.hub.state import HubState, tool_name
+
+
+@pytest.fixture(scope="module", autouse=True)
+def qt_app():
+    app = QApplication.instance() or QApplication([])
+    yield app
+
+
+@pytest.fixture
+def hub():
+    sent = []
+    h = HubState(lambda m: sent.append(m) or True)
+    h.sent = sent
+    h.on_link(True)
+    return h
+
+
+def ev(h, kind, tid=None, **data):
+    h.on_message({"type": "event", "event": kind, "turn_id": tid, "data": data, "ts": 0})
+
+
+def test_a_turn_becomes_your_line_then_jarvis_filling_in(hub):
+    ev(hub, "transcript", "t1", text="what's the weather")
+    ev(hub, "say", "t1", text="Rain tomorrow, sir.")
+    assert hub.chat.rows[-1]["live"] is True
+    ev(hub, "say", "t1", text="Take a coat.")
+    ev(hub, "turn_done", "t1", status="ok", latency_ms={"total": 2140})
+    assert [(r["who"], r["text"], r["live"]) for r in hub.chat.rows] == [
+        ("you", "what's the weather", False), ("jarvis", "Rain tomorrow, sir. Take a coat.", False)]
+    assert hub.lastLatency == "2.1 s"
+    assert hub.feed.rows[-1]["title"] == "Answered"
+
+
+def test_actions_show_as_chips_and_in_the_feed(hub):
+    ev(hub, "transcript", "t2", text="play my gym playlist")
+    ev(hub, "action", "t2", tool="spotify_play", result="ok", detail="Playing gym")
+    ev(hub, "action", "t2", tool="open_app", result="failed", detail="Not found")
+    row = hub.chat.rows[-1]
+    assert row["who"] == "jarvis" and row["chips"] == [{"label": "Spotify", "ok": True},
+                                                       {"label": "Open app", "ok": False}]
+    assert [r["ok"] for r in hub.feed.rows] == [True, False]
+
+
+def test_a_greeting_without_turn_done_stops_being_live_when_idle(hub):
+    ev(hub, "say", None, text="Good evening, sir.")
+    assert hub.chat.rows[-1]["live"] is True
+    ev(hub, "state", None, state="idle")
+    assert hub.chat.rows[-1]["live"] is False
+
+
+def test_confirm_shows_and_clears(hub):
+    ev(hub, "state", "t3", state="confirming")
+    ev(hub, "confirm", "t3", readback="Install OBS?")
+    assert hub.confirmText == "Install OBS?"
+    hub.answer(True)
+    assert hub.sent[-1] == {"type": "answer", "yes": True}
+    ev(hub, "state", "t3", state="thinking")
+    assert hub.confirmText == ""
+
+
+def test_history_replays_rows_without_changing_the_live_state(hub):
+    hub.on_message({"type": "ready", "status": {"state": "idle"}})
+    hub.on_message({"type": "history", "items": [
+        {"event": "state", "turn_id": None, "data": {"state": "speaking"}, "ts": 0},
+        {"event": "transcript", "turn_id": "h", "data": {"text": "hi"}, "ts": 0},
+        {"event": "say", "turn_id": "h", "data": {"text": "Hello."}, "ts": 0}]})
+    assert hub.state == "idle"
+    assert [r["who"] for r in hub.chat.rows] == ["you", "jarvis"]
+    assert hub.chat.rows[-1]["live"] is False
+
+
+def test_reconnect_clears_rows_so_history_isnt_doubled(hub):
+    ev(hub, "say", "x", text="One.")
+    hub.on_link(False)
+    assert hub.state == "offline" and not hub.linked
+    hub.on_link(True)
+    assert hub.chat.rows == [] and hub.feed.rows == []
+
+
+def test_typing_while_offline_says_it_wasnt_sent():
+    h = HubState(lambda m: False)
+    assert h.submit("hello") is False
+    assert "isn't connected" in h.chat.rows[-1]["text"]
+    assert h.submit("   ") is False
+
+
+def test_overview_fills_the_lists(hub):
+    hub.on_message({"type": "overview", "integrations": [{"id": "spotify", "name": "Spotify", "ok": True,
+                                                         "detail": "x"}],
+                    "tasks": [{"kind": "timer", "text": "tea", "due": "2026-12-10T20:00:00+00:00"}],
+                    "running": [], "permissions": [{"tool": "install_software", "class": "CONFIRM", "about": ""}],
+                    "phones": ["iPhone"]})
+    assert hub.integrations[0]["id"] == "spotify" and hub.tasks[0]["text"] == "tea"
+    assert hub.phones == ["iPhone"] and hub.permissions[0]["class"] == "CONFIRM"
+
+
+def test_levels_rise_at_once_and_fall_slowly(hub):
+    hub.on_message({"type": "levels", "mic": 0.5, "out": 0.0})
+    assert hub.micLevel == 0.5
+    hub._fall()
+    assert 0.4 < hub.micLevel < 0.5
+
+
+def test_friendly_tool_names():
+    assert tool_name("spotify_play") == "Spotify"
+    assert tool_name("open_app") == "Open app"
+    assert tool_name("something_new") == "Something new"

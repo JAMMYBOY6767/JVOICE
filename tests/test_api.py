@@ -101,3 +101,78 @@ async def test_websocket_wrong_token_or_browser_origin_is_refused(api):
 def test_only_localhost():
     with pytest.raises(ValueError):
         LocalApi(EventBus(), TOKEN, status=dict, command=lambda t: None, stop=lambda: None, host="0.0.0.0")
+
+
+@pytest.fixture
+async def hub_api():
+    bus = EventBus()
+    seen = {"answers": [], "hubs": [], "settings": 0}
+    state = {"state": "listening"}
+    port = free_port()
+
+    def settings():
+        seen["settings"] += 1
+
+    srv = LocalApi(bus, TOKEN, status=lambda: dict(state), command=lambda t: None, stop=lambda: None, port=port,
+                   answer=seen["answers"].append,
+                   overview=lambda: {"integrations": [{"id": "spotify", "ok": True}], "tasks": [], "running": [],
+                                     "permissions": []},
+                   levels=lambda: (0.25, 0.5), open_settings=settings, on_hub=seen["hubs"].append)
+    await srv.start()
+    srv.seen, srv.bus_, srv.state = seen, bus, state
+    yield srv
+    await srv.aclose()
+
+
+async def _next(ws, kind):
+    for _ in range(50):
+        msg = json.loads(await asyncio.wait_for(ws.recv(), 2))
+        if msg.get("type") == kind:
+            return msg
+    raise AssertionError(f"no {kind}")
+
+
+async def test_desktop_app_answers_reads_overview_and_history(hub_api):
+    hub_api.bus_.publish(Event("say", "t1", {"text": "Done, sir."}))
+    await asyncio.sleep(0.05)
+    async with connect(f"ws://127.0.0.1:{hub_api.port}/events") as ws:
+        await ws.send(json.dumps({"type": "hello", "token": TOKEN, "client": "hub"}))
+        assert json.loads(await ws.recv())["type"] == "ready"
+        await ws.send(json.dumps({"type": "answer", "yes": True}))
+        assert (await _next(ws, "accepted")) == {"type": "accepted"}
+        await ws.send(json.dumps({"type": "overview"}))
+        ov = await _next(ws, "overview")
+        assert ov["integrations"][0]["id"] == "spotify" and ov["phones"] == []
+        await ws.send(json.dumps({"type": "history", "n": 5}))
+        hist = await _next(ws, "history")
+        assert [h["event"] for h in hist["items"]] == ["say"]
+        await ws.send(json.dumps({"type": "open_settings"}))
+        await _next(ws, "accepted")
+        assert hub_api.hubs == 1
+    for _ in range(20):
+        if hub_api.hubs == 0:
+            break
+        await asyncio.sleep(0.05)
+    assert hub_api.seen == {"answers": [True], "hubs": [1, 0], "settings": 1}
+
+
+async def test_levels_only_when_asked_and_only_while_live(hub_api):
+    async with connect(f"ws://127.0.0.1:{hub_api.port}/events") as ws:
+        await ws.send(json.dumps({"type": "hello", "token": TOKEN, "levels": True}))
+        await ws.recv()
+        lv = await _next(ws, "levels")
+        assert lv == {"type": "levels", "mic": 0.25, "out": 0.5}
+        hub_api.state["state"] = "idle"
+        await asyncio.sleep(0.15)
+        with pytest.raises(TimeoutError):
+            while True:  # drain what was already sent, then nothing more
+                await asyncio.wait_for(ws.recv(), 0.3)
+    assert hub_api.seen["hubs"] == []  # not a hub: the dial stays
+
+
+async def test_a_phone_style_message_from_a_script_without_hooks_is_refused(api):
+    async with connect(f"ws://127.0.0.1:{api.port}/events") as ws:
+        await ws.send(json.dumps({"type": "hello", "token": TOKEN}))
+        await ws.recv()
+        await ws.send(json.dumps({"type": "overview"}))
+        assert json.loads(await ws.recv())["type"] == "error"

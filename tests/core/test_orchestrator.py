@@ -1087,3 +1087,16 @@ async def test_reply_text_shows_when_its_sentence_is_heard():
     for n, i in enumerate(says):
         assert synths[n] < i, log  # its audio exists before its text shows
         assert n == 0 or plays[n - 1] < i, log  # and the sentence before it is already playing
+
+
+async def test_overview_for_the_desktop_app():
+    import json as _json
+
+    a = make()
+    ov = a.overview()
+    _json.dumps(ov)  # it goes over the API as JSON
+    perms = {p["tool"]: p["class"] for p in ov["permissions"]}
+    assert perms["hand_control"] == "SAFE" and perms["install_software"] == "CONFIRM"
+    assert {i["id"] for i in ov["integrations"]} >= {"hands"}
+    assert ov["tasks"] == [] or all({"kind", "text", "due"} <= set(t) for t in ov["tasks"])
+    assert ov["running"] == []

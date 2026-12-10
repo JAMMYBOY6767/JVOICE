@@ -797,6 +797,77 @@ class Assistant:
                 "game": g.kind if g is not None else None,
                 "tutorial": self.tutor.goal if self.tutor.active else None}
 
+    def overview(self) -> dict:
+        """Loop thread. For the desktop app: what's connected, what's running, and what may run."""
+        integ: list[dict] = []
+
+        def add(id_: str, name: str, ok: bool, detail: str) -> None:
+            integ.append({"id": id_, "name": name, "ok": ok, "detail": detail})
+
+        sp, link = getattr(self, "spotify", None), getattr(self, "spotify_link", None)
+        if sp is not None:
+            acct = bool(sp.connected)
+            ext = bool(link is not None and link.connected)
+            how = {"spicetify": "Controls the Spotify app on this PC",
+                   "web": "Controls Spotify through your account",
+                   "search": "Opens searches in Spotify"}.get(self.spotify_control, "")
+            add("spotify", "Spotify", acct or ext,
+                ("Account connected" if acct else "Account not connected")
+                + (", linked to the Spotify app" if ext else "") + (f". {how}." if how else "."))
+        vault = getattr(self, "vault", None)
+        if vault is not None:
+            root = Path(vault.root)
+            add("obsidian", "Obsidian", root.is_dir(),
+                f"Vault at {root}" if root.is_dir() else "No vault yet. Say \"visualize\" to make one.")
+        cad = getattr(self, "cad", None)
+        if cad is not None:
+            now = time.monotonic()
+            cached = getattr(self, "_scad_seen", None)
+            if cached is None or now - cached[0] > 60:
+                try:
+                    found = cad.exes() is not None
+                except Exception:  # noqa: BLE001
+                    found = False
+                self._scad_seen = cached = (now, found)
+            add("openscad", "OpenSCAD", cached[1],
+                f"Models go to {cad.folder}" if cached[1] else "Not installed")
+        hands = getattr(self, "hands", None)
+        if hands is not None:
+            add("hands", "Hand control", hands.running,
+                f"On with {hands.camera_name}" if hands.running else (hands.problem or "Off"))
+        for srv in (self.mcp.status() if getattr(self, "mcp", None) is not None else []):
+            n = len(srv.get("tools") or [])
+            up = srv.get("status") == "connected"
+            add(f"mcp:{srv['name']}", srv["name"], up,
+                f"MCP server, {n} tool{'s' if n != 1 else ''}" if up
+                else f"MCP server, {srv.get('status') or 'off'}" + (f": {srv['detail']}" if srv.get("detail") else ""))
+
+        tasks: list[dict] = []
+        if self.scheduler is not None:
+            for it in self.scheduler.upcoming()[:20]:
+                tasks.append({"kind": it.kind, "text": it.text, "due": it.due})
+        running: list[dict] = []
+        if hands is not None and hands.running:
+            running.append({"name": "Hand control", "detail": f"Watching {hands.camera_name}"})
+        if self.tutor.active:
+            running.append({"name": "Tutorial mode", "detail": self.tutor.goal or ""})
+        g = self.arcade.game if getattr(self, "arcade", None) is not None else None
+        if g is not None:
+            running.append({"name": "Game", "detail": str(g.kind)})
+        if self._turn_id is not None:
+            running.append({"name": "Answering you", "detail": self.state.value})
+
+        perms = []
+        order = {"CONFIRM": 0, "SAFE": 1, "BLOCKED": 2}
+        for name in sorted(self.registry.names(), key=lambda n: (order.get(self.policy.class_of(n).value, 3), n)):
+            try:
+                desc = self.registry.get(name).description
+            except Exception:  # noqa: BLE001
+                desc = ""
+            perms.append({"tool": name, "class": self.policy.class_of(name).value,
+                          "about": desc.split(". ")[0][:160]})
+        return {"integrations": integ, "tasks": tasks, "running": running, "permissions": perms}
+
     def submit_text(self, text: str, origin: str = "typed", link=None) -> str | None:
         """Loop thread. The overlay's text box. Returns a line to show if it can't be done now."""
         text = " ".join(text.split())[:500]

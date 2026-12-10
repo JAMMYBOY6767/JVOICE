@@ -6,6 +6,10 @@
                            JSON, and you may send {"type": "command", "text": "..."} (runs like a
                            typed request: same router, same gate, CONFIRM still needs your voice
                            or a click) or {"type": "stop"} (the kill switch).
+                           The desktop app (JammyHub) may also send answer {yes}, overview,
+                           history {n} and open_settings. Its hello may carry client: "hub"
+                           (the corner dial hides while it's connected) and levels: true (then
+                           levels {mic, out} ~20 times a second while listening or speaking).
 
 Jammy Mobile (a paired phone) reaches this through Tailscale Serve, which forwards
 https://<laptop>.<tailnet>.ts.net to 127.0.0.1: the server still listens on 127.0.0.1 only. A phone
@@ -38,8 +42,10 @@ from jammyvoice.core.events import Event, EventBus
 
 log = logging.getLogger(__name__)
 _KEEP = 200
-_SHOWN = {"state", "transcript", "say", "show", "action", "turn_done", "tutorial", "confirm", "error"}
+_SHOWN = {"state", "transcript", "say", "show", "action", "turn_done", "tutorial", "confirm", "confirm_done",
+          "error", "mcp"}
 PHONE_RATE = 16000
+_LIVE = {"listening", "followup", "speaking"}
 PHONE_MAX_S = 35  # one push-to-talk recording, at most
 
 
@@ -56,7 +62,10 @@ class PhoneHooks:
 class LocalApi:
     def __init__(self, bus: EventBus, token: str, *, status: Callable[[], dict], command: Callable[[str], str | None],
                  stop: Callable[[], None], host: str = "127.0.0.1", port: int = 8765, remote_host: str = "",
-                 phones: Phones | None = None, phone_hooks: PhoneHooks | None = None):
+                 phones: Phones | None = None, phone_hooks: PhoneHooks | None = None,
+                 answer: Callable[[bool], None] | None = None, overview: Callable[[], dict] | None = None,
+                 levels: Callable[[], tuple[float, float]] | None = None,
+                 open_settings: Callable[[], None] | None = None, on_hub: Callable[[int], None] | None = None):
         if host != "127.0.0.1":
             raise ValueError("the local API only listens on 127.0.0.1")
         if len(token) < 16:
@@ -74,6 +83,9 @@ class LocalApi:
             self._origins.append(f"https://{self.remote_host}")
         self.phones, self._hooks = phones, phone_hooks
         self.links: set[PhoneLink] = set()
+        self._answer, self._overview, self._levels = answer, overview, levels
+        self._open_settings, self._on_hub = open_settings, on_hub
+        self.hubs = 0  # desktop apps connected now
 
     # ---------- life ----------
     async def start(self) -> None:
@@ -158,6 +170,11 @@ class LocalApi:
         q = self.bus.subscribe()
         await conn.send(json.dumps({"type": "ready", "status": self._status()}))
         sender = asyncio.ensure_future(self._send_events(conn, q))
+        meter = asyncio.ensure_future(self._send_levels(conn)) if hello.get("levels") is True and \
+            self._levels is not None else None
+        hub = hello.get("client") == "hub"
+        if hub:
+            self._hub_count(+1)
         try:
             async for raw in conn:
                 await conn.send(json.dumps(self._handle(raw)))
@@ -165,7 +182,33 @@ class LocalApi:
             pass
         finally:
             sender.cancel()
+            if meter is not None:
+                meter.cancel()
             self.bus.unsubscribe(q)
+            if hub:
+                self._hub_count(-1)
+
+    def _hub_count(self, d: int) -> None:
+        self.hubs = max(0, self.hubs + d)
+        log.info("desktop app connected" if d > 0 else "desktop app disconnected", extra={"apps": self.hubs})
+        if self._on_hub is not None:
+            try:
+                self._on_hub(self.hubs)
+            except Exception:  # noqa: BLE001
+                log.exception("on_hub failed")
+
+    async def _send_levels(self, conn) -> None:
+        """The orb's meter: mic while listening, voice while speaking. Quiet otherwise."""
+        while True:
+            await asyncio.sleep(0.05)
+            if self._status().get("state") not in _LIVE:
+                continue
+            try:
+                mic, out = self._levels()
+            except Exception:  # noqa: BLE001
+                continue
+            await conn.send(json.dumps({"type": "levels", "mic": round(float(mic), 4),
+                                        "out": round(float(out), 4)}))
 
     # ---------- a paired phone ----------
     async def _phone(self, conn, name: str, app: str = "", music=None) -> None:
@@ -286,6 +329,26 @@ class LocalApi:
         if kind == "stop":
             self._stop()
             return {"type": "stopped"}
+        if kind == "answer" and self._answer is not None:
+            self._answer(msg.get("yes") is True)
+            return {"type": "accepted"}
+        if kind == "overview" and self._overview is not None:
+            try:
+                data = self._overview()
+            except Exception:  # noqa: BLE001
+                log.exception("overview failed")
+                return {"type": "error", "error": "overview failed"}
+            data["phones"] = sorted(link.name for link in self.links)
+            return {"type": "overview", **json.loads(json.dumps(data, default=str))}
+        if kind == "history":
+            try:
+                n = max(1, min(_KEEP, int(msg.get("n", 50))))
+            except (TypeError, ValueError):
+                n = 50
+            return {"type": "history", "items": list(self.history)[-n:]}
+        if kind == "open_settings" and self._open_settings is not None:
+            self._open_settings()
+            return {"type": "accepted"}
         return {"type": "error", "error": "unknown message type"}
 
 

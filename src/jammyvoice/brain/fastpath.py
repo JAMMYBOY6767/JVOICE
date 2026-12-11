@@ -413,12 +413,49 @@ def _fun(t: str) -> FastIntent | None:
     return None
 
 
+# ---------- the Holodeck ----------
+_HD = r"holo ?deck"
+_HOLO_ALWAYS: list[tuple[re.Pattern, dict]] = [
+    (re.compile(rf"(?:activate|open|start|launch|enter|bring up|turn on) (?:the )?{_HD}(?: mode)?(?: please)?"
+                rf"|{_HD}(?: mode)?(?: on)?(?: please)?"), {"action": "activate"}),
+    (re.compile(rf"(?:close|exit|leave|quit|shut down|end|stop|turn off) (?:the )?{_HD}(?: mode)?(?: please)?"
+                rf"|{_HD} off"), {"action": "close"}),
+    (re.compile(rf"(?:{_HD} )?hybrid mode|(?:put|make|turn) (?:the )?{_HD} (?:in|into) a window"),
+     {"action": "hybrid"}),
+    (re.compile(rf"full ?screen(?: the)? {_HD}|(?:make |put )?(?:the )?{_HD} (?:back )?(?:to )?full ?screen"),
+     {"action": "full"}),
+]
+_HOLO_OPEN: list[tuple[re.Pattern, Callable[[re.Match], dict]]] = []  # only while it's open
+_holo_open: Callable[[], bool] = lambda: False
+
+
+def set_holodeck_open(fn: Callable[[], bool]) -> None:
+    """The assistant says whether the Holodeck is open: its own phrases only apply then."""
+    global _holo_open
+    _holo_open = fn
+
+
+def _holodeck(t: str) -> FastIntent | None:
+    if _holo_open():
+        for rx, make in _HOLO_OPEN:
+            mo = rx.fullmatch(t)
+            if mo:
+                return FastIntent("holodeck", make(mo))
+    for rx, args in _HOLO_ALWAYS:
+        if rx.fullmatch(t):
+            return FastIntent("holodeck", dict(args))
+    return None
+
+
 def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
     t = normalise(text)
     if not t:
         return None
     if is_kill(t):
         return KillIntent()
+    holo = _holodeck(t)
+    if holo is not None:
+        return holo
     made = _shortcut(text) or _tutorial(text) or _fun(t) or _fun(" ".join(re.sub(r"[^a-z0-9' ]+", " ", strip_wake(text).lower()).split()))
     if made is not None:
         return made

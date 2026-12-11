@@ -249,6 +249,7 @@ class Assistant:
         self._register_visualize()
         self._register_cad()
         self._register_hands()
+        self._register_holodeck()
         self._register_phone()
         self._register_install()
         self.tutor = Tutor(cfg.tutorial, cfg.brain.address, self._tutor_fingerprint, self._tutor_look,
@@ -1896,6 +1897,30 @@ class Assistant:
         self.hands = HandControl(root / "data" / "models" / MODEL_FILE, camera=h.camera, mirror=h.mirror,
                                  margin=h.margin)
         register_hand_control(self.registry, self.hands, self.cfg.brain.address)
+
+    def _register_holodeck(self) -> None:
+        """The Holodeck: 3D models in a browser window, by voice and hands. Its server starts when it opens."""
+        from jammyvoice.brain.fastpath import set_holodeck_open
+        from jammyvoice.holodeck.controller import HolodeckController
+        from jammyvoice.holodeck.server import HoloServer
+        from jammyvoice.holodeck.tool import register_holodeck
+        from jammyvoice.holodeck.window import BrowserWindow
+
+        root = self.root if self.root is not None else Path(".")
+        data = root / "data" / "holodeck"
+        notices: list[str] = []
+        holder: dict = {}
+        server = HoloServer(Path(__file__).parents[1] / "holodeck" / "web", data / "models", self.cfg.holodeck.port,
+                            lambda ev: holder["ctl"].on_page_event(ev))
+
+        def notice(text: str) -> None:
+            notices.append(text)
+            asyncio.ensure_future(server.send({"type": "notice", "text": text}))
+
+        self.holodeck = holder["ctl"] = HolodeckController(self.cfg.holodeck, self.root, server,
+                                                           BrowserWindow(data / "browser"), self.hands, notice)
+        set_holodeck_open(lambda: self.holodeck.is_open)
+        register_holodeck(self.registry, self.holodeck, self.cfg.brain.address, notices)
 
     def _register_install(self) -> None:
         from jammyvoice.tools.install import register_install

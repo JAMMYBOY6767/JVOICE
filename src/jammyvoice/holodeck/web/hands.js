@@ -1,7 +1,8 @@
 // Hand frames from Jarvis (about 15 a second) -> cursors and what they do to the object.
-// Positions are 0..1 across the window. Cursors glide towards each frame (0.35 of the way per
+// Positions are 0..1 across the window. Cursors glide towards each frame (0.58 of the way per
 // screen frame), and movement is measured on the gliding cursors so the object moves smoothly.
-const LERP = 0.35;
+const LERP = 0.58; // per drawn frame at 30 a second (the same glide as 0.35 at 60)
+const AHEAD_S = 0.15; // between camera frames, keep going the way the hand was moving, this far at most
 const TURN = 4.0;   // radians per window width
 const MOVE_X = 5.0, MOVE_Y = 3.5; // scene units per window width/height
 const LABELS = { tap: "Select", release: "Let go", pause: "Paused", resume: "Resumed",
@@ -42,6 +43,14 @@ export class Hands {
   // a frame from Jarvis
   frame(f) {
     const hands = f.hands || [];
+    const now = performance.now() / 1000;
+    const dt = this.seenAt ? now - this.seenAt : 0;
+    this.vel = hands.map((h, i) => {
+      const old = this.target[i];
+      if (!old || hands.length !== this.target.length || dt <= 0 || dt > 0.6) return [0, 0];
+      return [(h.x - old[0]) / dt, (h.y - old[1]) / dt];
+    });
+    this.seenAt = now;
     this.target = hands.map((h) => [h.x, h.y]);
     this.rolls = hands.map((h) => h.roll);
     const pinch = hands.map((h) => !!h.pinch);
@@ -83,9 +92,13 @@ export class Hands {
   // every screen frame
   tick() {
     const n = this.cur.length;
+    const ahead = Math.min(performance.now() / 1000 - (this.seenAt || 0), AHEAD_S);
     for (let i = 0; i < n; i++) {
-      this.cur[i][0] += (this.target[i][0] - this.cur[i][0]) * LERP;
-      this.cur[i][1] += (this.target[i][1] - this.cur[i][1]) * LERP;
+      const v = (this.vel && this.vel[i]) || [0, 0];
+      const aim = [Math.min(1, Math.max(0, this.target[i][0] + v[0] * ahead)),
+                   Math.min(1, Math.max(0, this.target[i][1] + v[1] * ahead))];
+      this.cur[i][0] += (aim[0] - this.cur[i][0]) * LERP;
+      this.cur[i][1] += (aim[1] - this.cur[i][1]) * LERP;
     }
     this._draw();
     if (this.paused || !n) {

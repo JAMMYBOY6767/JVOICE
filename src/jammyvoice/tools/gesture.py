@@ -602,11 +602,14 @@ class HandControl:
         wins = self._windows or RealWindows(skip=lambda: self.skip_pids)
         st = self._new_state(wins)
         frames, t_report = 0, time.monotonic()
+        read_s = track_s = 0.0  # where the time goes: waiting for the camera, or finding hands
         bad_reads = 0
         self.cursor(0, 0, NO_HAND)
         try:
             while not self._stop.is_set():
+                t0 = time.monotonic()
                 ok, frame = cap.read()
+                read_s += time.monotonic() - t0
                 if not ok or frame is None:
                     bad_reads += 1
                     if bad_reads > 60:  # about 3 s with no picture: Camo or the phone went away
@@ -619,17 +622,22 @@ class HandControl:
                 if w > 640:
                     frame = cv2.resize(frame, (640, round(h * 640 / w)))
                     h, w = frame.shape[:2]
+                t0 = time.monotonic()
                 rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                 del frame
                 found = tracker.hands(rgb)
                 del rgb
                 now = time.monotonic()
+                track_s += now - t0
                 frames += 1
                 self._process(st, found, w, h, now)
                 if now - t_report > 30:
                     log.info("hand control", extra={"fps": round(frames / (now - t_report), 1),
-                                                    "hands_seen": st.hands_seen, "route": self.route})
+                                                    "hands_seen": st.hands_seen, "route": self.route,
+                                                    "read_ms": round(read_s * 1000 / max(frames, 1)),
+                                                    "track_ms": round(track_s * 1000 / max(frames, 1))})
                     frames, st.hands_seen, t_report = 0, 0, now
+                    read_s = track_s = 0.0
         except Exception as e:  # noqa: BLE001
             log.exception("hand control crashed")
             self.problem = f"hand control hit a problem ({type(e).__name__})"

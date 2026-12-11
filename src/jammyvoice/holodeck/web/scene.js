@@ -9,11 +9,12 @@ const IDLE_SPIN = THREE.MathUtils.degToRad(6); // a second, while nobody touches
 const IDLE_AFTER_MS = 3000;
 const FIT = 2.2; // the object's largest side, in scene units
 const MIN_SCALE = 0.25, MAX_SCALE = 4;
+const FRAME_MS = 1000 / 30 - 2;
 
 export class Scene {
   constructor(canvas) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25)); // integrated graphics: keep it light
+    this.renderer.setPixelRatio(1); // integrated graphics: keep it light, the camera needs the CPU too
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
@@ -93,6 +94,7 @@ export class Scene {
 
   _tick() {
     const now = performance.now();
+    if (now - this.last < FRAME_MS) return; // 30 a second is smooth enough and leaves room for hand tracking
     const dt = Math.min((now - this.last) / 1000, 0.1);
     this.last = now;
     this.plinthTicks.rotation.z += dt * IDLE_SPIN * 0.5;

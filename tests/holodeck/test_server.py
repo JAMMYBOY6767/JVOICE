@@ -62,11 +62,13 @@ async def signed_in(holo) -> str:
     return h["Set-Cookie"].split(";")[0]
 
 
-async def test_page_needs_a_cookie(holo):
-    assert (await aget(f"{holo.url}/static/holodeck.js"))[0] == 401
-    cookie = await signed_in(holo)
-    st, _, body = await aget(f"{holo.url}/static/holodeck.js", cookie)
+async def test_models_need_a_cookie_but_page_code_does_not(holo):
+    # the page's own code must load before it can sign in; it holds nothing private
+    st, _, body = await aget(f"{holo.url}/static/holodeck.js")
     assert st == 200 and body == b"// page"
+    assert (await aget(f"{holo.url}/models/abc/scene.glb"))[0] == 401
+    cookie = await signed_in(holo)
+    assert (await aget(f"{holo.url}/models/abc/scene.glb", cookie))[0] == 200
 
 
 async def test_launch_code_is_single_use_and_expires(holo):
@@ -114,7 +116,7 @@ async def test_link_needs_cookie_and_filters_events(holo):
 async def test_session_ends(holo):
     cookie = await signed_in(holo)
     holo.end_session()
-    assert (await aget(f"{holo.url}/static/holodeck.js", cookie))[0] == 401
+    assert (await aget(f"{holo.url}/models/abc/scene.glb", cookie))[0] == 401
 
 
 async def test_model_file_served_with_type(holo):

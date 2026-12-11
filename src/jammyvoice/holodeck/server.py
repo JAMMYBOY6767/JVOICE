@@ -163,10 +163,11 @@ class HoloServer:
             self._session = secrets.token_urlsafe(32)
             return self._respond(204, "No Content", extra=[
                 ("Set-Cookie", f"holo={self._session}; HttpOnly; SameSite=Strict; Path=/")])
-        if not self._cookie_ok(request.headers):
-            return self._respond(401, "Unauthorized", b"sign in\n")
         for prefix, base in (("/static/", self.web), ("/models/", self.models)):
             if path.startswith(prefix):
+                # the page's own code loads before it signs in (it holds nothing private); models need the cookie
+                if prefix == "/models/" and not self._cookie_ok(request.headers):
+                    return self._respond(401, "Unauthorized", b"sign in\n")
                 f = inside(base, path[len(prefix):])
                 if f is None or f.suffix.lower() not in TYPES:
                     return self._respond(404, "Not Found", b"not found\n")

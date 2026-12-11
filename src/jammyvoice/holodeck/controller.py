@@ -195,7 +195,9 @@ class HolodeckController:
     # ---------- the page ----------
     def on_page_event(self, ev: dict) -> None:
         kind = ev.get("type")
-        if kind == "loaded":
+        if kind == "ready":  # a fresh page (or a reload): tell it how it's shown
+            asyncio.ensure_future(self.server.send({"type": "mode", "mode": self.mode}))
+        elif kind == "loaded":
             self.state.update(object=ev["id"], parts=list(ev["parts"]), selected=None)
         elif kind == "selected":
             self.state["selected"] = ev.get("part")

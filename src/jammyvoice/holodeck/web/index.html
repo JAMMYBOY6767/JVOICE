@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JARVIS Holodeck</title>
+<link rel="stylesheet" href="/static/style.css">
+<script type="module" src="/static/holodeck.js"></script>
+</head>
+<body>
+<canvas id="view" aria-label="3D view"></canvas>
+
+<section id="object" class="panel" hidden>
+  <h1 id="object-name"></h1>
+  <p id="object-credit" class="quiet"></p>
+  <p id="object-hint" class="quiet small"></p>
+</section>
+
+<aside id="side">
+  <section id="specs" class="panel" hidden>
+    <h2>Specs</h2>
+    <dl id="specs-rows"></dl>
+    <p id="specs-source" class="quiet small"></p>
+  </section>
+  <section id="explain" class="panel" hidden>
+    <h2 id="explain-title"></h2>
+    <p id="explain-text"></p>
+    <p id="explain-source" class="quiet small"></p>
+  </section>
+</aside>
+
+<div id="status" aria-live="polite">
+  <span id="status-dot"></span><span id="status-text">Connecting</span>
+</div>
+
+<div id="selection" class="chip" hidden></div>
+<div id="loading" class="chip" hidden></div>
+
+<div id="bottom">
+  <p id="notice" class="panel" role="status" hidden></p>
+  <p id="confirm" class="panel" role="alert" hidden></p>
+</div>
+
+<section id="offline" class="panel" hidden>
+  <h2>Jarvis isn't connected</h2>
+  <p>Trying again every two seconds. If this stays, say “activate Holodeck” to open it again.</p>
+</section>
+
+<div id="cursors" aria-hidden="true"></div>
+</body>
+</html>

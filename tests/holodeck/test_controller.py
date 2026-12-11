@@ -231,3 +231,16 @@ def test_saved_calibration_is_used():
     HolodeckController(HolodeckConfig(calibration=[0.1, 0.2, 0.9, 0.8]), None, FakeServer(), FakeWindow(), hands,
                        say_notice=lambda t: None)
     assert hands.holo_box == (0.1, 0.2, 0.9, 0.8)
+
+
+async def test_page_ready_gets_the_mode():
+    c = make()
+    await c.activate()
+    await c.set_mode("hybrid")
+    c.on_page_event({"type": "ready"})
+    for _ in range(20):
+        if {"type": "mode", "mode": "hybrid"} in c.server.sent:
+            break
+        await asyncio.sleep(0.01)
+    assert {"type": "mode", "mode": "hybrid"} in c.server.sent
+    await c.close()

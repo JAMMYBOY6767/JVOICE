@@ -88,8 +88,11 @@ def make_hub_shortcut(path: Path | None = None) -> Path:
         write_ico(HUB_ICON, accent="#4FD8FF")
     path.parent.mkdir(parents=True, exist_ok=True)
     lnk = win32com.client.Dispatch("WScript.Shell").CreateShortCut(str(path))
-    lnk.TargetPath = str(pythonw())
-    lnk.Arguments = "-m jammyvoice.hub"
+    exe = ROOT / "Jarvis.exe"  # launcheruild.ps1: starts Jarvis too if it isn't running
+    if exe.exists():
+        lnk.TargetPath, lnk.Arguments = str(exe), ""
+    else:
+        lnk.TargetPath, lnk.Arguments = str(pythonw()), "-m jammyvoice.hub"
     lnk.WorkingDirectory = str(ROOT)
     lnk.IconLocation = f"{HUB_ICON},0"
     lnk.Description = "Jarvis: the desktop app for your voice assistant"

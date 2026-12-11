@@ -18,7 +18,8 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterable, Sequence
+from types import SimpleNamespace
+from typing import Callable, Iterable, Literal, Sequence
 
 log = logging.getLogger(__name__)
 
@@ -316,8 +317,9 @@ class RealWindows(Windows):
 
     _SKIP = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Windows.UI.Core.CoreWindow"}
 
-    def __init__(self) -> None:
+    def __init__(self, skip: Callable[[], set[int]] = set) -> None:
         self._me = os.getpid()
+        self._skip = skip  # more processes whose windows are never grabbed (the Holodeck's browser)
         self._dwm = ctypes.WinDLL("dwmapi")
         self._user32 = ctypes.WinDLL("user32")
 
@@ -339,7 +341,8 @@ class RealWindows(Windows):
                 return True
             if win32gui.GetClassName(h) in self._SKIP or self._cloaked(h):
                 return True
-            if win32process.GetWindowThreadProcessId(h)[1] == self._me:
+            pid = win32process.GetWindowThreadProcessId(h)[1]
+            if pid == self._me or pid in self._skip():
                 return True
             r = self.rect(h)
             if r and r[0] <= x < r[0] + r[2] and r[1] <= y < r[1] + r[3]:
@@ -370,6 +373,16 @@ class RealWindows(Windows):
         from jammyvoice.tools.platform.windows_ui import _place
 
         _place(hwnd, *r)
+
+
+def box_from_points(pts: Sequence[Point], pad: float = 0.05) -> tuple[float, float, float, float] | None:
+    """The part of the camera picture the hand covered while calibrating, a little bigger."""
+    if len(pts) < 3:
+        return None
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    if max(xs) - min(xs) < 0.1 or max(ys) - min(ys) < 0.1:
+        return None
+    return (max(0.0, min(xs) - pad), max(0.0, min(ys) - pad), min(1.0, max(xs) + pad), min(1.0, max(ys) + pad))
 
 
 def primary_screen() -> tuple[int, int, int, int]:
@@ -458,6 +471,21 @@ class HandControl:
         self._stop = threading.Event()
         self.problem = ""  # why the loop stopped by itself, for "is hand control on?"
         self.camera_name = ""
+        # the Holodeck: where the hands go, and what it's sent (set by its controller)
+        self.route: Literal["desktop", "holodeck"] = "desktop"
+        self.holo_sink: Callable[[dict], None] | None = None
+        self.holo_box: tuple[float, float, float, float] | None = None
+        self.skip_pids: set[int] = set()
+        self._recording: list[Point] | None = None
+
+    def record(self, seconds: float = 3.0) -> list[Point]:
+        """Where the main hand's pinch point went over the next few seconds (for calibration)."""
+        self._recording = []
+        try:
+            time.sleep(seconds)
+            return list(self._recording)
+        finally:
+            self._recording = None
 
     @property
     def running(self) -> bool:
@@ -505,17 +533,75 @@ class HandControl:
             t.join(3)
         self._thread = None
 
+    def _new_state(self, wins: Windows, screen: tuple[int, int, int, int] | None = None) -> SimpleNamespace:
+        scr = screen or primary_screen()
+        return SimpleNamespace(
+            screen=ScreenMap(*scr, mirror=self.mirror, margin=self.margin),
+            other=ScreenMap(*scr, mirror=self.mirror, margin=self.margin),
+            grab=Grabber(wins), pa=Pinch(), pb=Pinch(), last_main=None, last_seen=time.monotonic(),
+            holo=None, holo_box=None, hands_seen=0)
+
+    def _process(self, st: SimpleNamespace, found, w: int, h: int, now: float) -> None:
+        """One camera picture's worth of hands."""
+        if self.route == "holodeck" and self.holo_sink is not None:
+            self._to_holodeck(st, found, w / h, now)
+            return
+        st.holo = None
+        ia, ib = pair_hands(found, st.last_main)
+        if ia is None:
+            st.pa.update(None)
+            st.pb.update(None)
+            if st.grab.holding and now - st.last_seen > LOST_DROP_S:
+                st.grab.drop()
+            if now - st.last_seen > LOST_DROP_S:
+                st.screen.reset()
+                self.cursor(0, 0, NO_HAND)
+            return
+        st.hands_seen += 1
+        st.last_seen = now
+        lm = found[ia]
+        st.last_main = pinch_point(lm)
+        if self._recording is not None:
+            self._recording.append(st.last_main)
+        on_a = st.pa.update(pinch_ratio(lm, w / h))
+        pt = st.screen(st.last_main, now)
+        b = None
+        if ib is not None:
+            on_b = st.pb.update(pinch_ratio(found[ib], w / h))
+            b = (st.other(pinch_point(found[ib]), now), on_b)
+        else:
+            st.pb.update(None)
+            st.other.reset()
+        st.grab.update((pt, on_a), b)
+        self.cursor(pt[0], pt[1], PINCHED if on_a else OPEN)
+
+    def _to_holodeck(self, st: SimpleNamespace, found, aspect: float, now: float) -> None:
+        from jammyvoice.holodeck.gestures import HoloGestures
+
+        if st.grab.holding:
+            st.grab.drop()
+        box = self.holo_box or (self.margin, self.margin, 1 - self.margin, 1 - self.margin)
+        if st.holo is None or st.holo_box != box:
+            st.holo, st.holo_box = HoloGestures(mirror=self.mirror, box=box, now=lambda: st.now), box
+            self.cursor(0, 0, NO_HAND)  # the desktop dot hides while the hands are in the Holodeck
+        st.now = now
+        if found:
+            st.hands_seen += 1
+            st.last_seen = now
+            st.last_main = pinch_point(found[0])
+            if self._recording is not None:
+                self._recording.append(st.last_main)
+        try:
+            self.holo_sink(st.holo.update(found, aspect))
+        except Exception:  # noqa: BLE001 -- a sink problem mustn't stop the camera
+            log.exception("holodeck hand frame failed")
+
     def _loop(self, cap, tracker: Tracker) -> None:
         import cv2
 
-        wins = self._windows or RealWindows()
-        screen = ScreenMap(*primary_screen(), mirror=self.mirror, margin=self.margin)
-        other = ScreenMap(*primary_screen(), mirror=self.mirror, margin=self.margin)
-        grab = Grabber(wins)
-        pa, pb = Pinch(), Pinch()
-        last_main: Point | None = None
-        last_seen = time.monotonic()
-        frames, hands_seen, t_report = 0, 0, time.monotonic()
+        wins = self._windows or RealWindows(skip=lambda: self.skip_pids)
+        st = self._new_state(wins)
+        frames, t_report = 0, time.monotonic()
         bad_reads = 0
         self.cursor(0, 0, NO_HAND)
         try:
@@ -539,40 +625,16 @@ class HandControl:
                 del rgb
                 now = time.monotonic()
                 frames += 1
-                ia, ib = pair_hands(found, last_main)
-                if ia is None:
-                    pa.update(None)
-                    pb.update(None)
-                    if grab.holding and now - last_seen > LOST_DROP_S:
-                        grab.drop()
-                    if now - last_seen > LOST_DROP_S:
-                        screen.reset()
-                        self.cursor(0, 0, NO_HAND)
-                    continue
-                hands_seen += 1
-                last_seen = now
-                lm = found[ia]
-                last_main = pinch_point(lm)
-                on_a = pa.update(pinch_ratio(lm, w / h))
-                pt = screen(last_main, now)
-                b = None
-                if ib is not None:
-                    on_b = pb.update(pinch_ratio(found[ib], w / h))
-                    b = (other(pinch_point(found[ib]), now), on_b)
-                else:
-                    pb.update(None)
-                    other.reset()
-                grab.update((pt, on_a), b)
-                self.cursor(pt[0], pt[1], PINCHED if on_a else OPEN)
+                self._process(st, found, w, h, now)
                 if now - t_report > 30:
                     log.info("hand control", extra={"fps": round(frames / (now - t_report), 1),
-                                                    "hands_seen": hands_seen})
-                    frames, hands_seen, t_report = 0, 0, now
+                                                    "hands_seen": st.hands_seen, "route": self.route})
+                    frames, st.hands_seen, t_report = 0, 0, now
         except Exception as e:  # noqa: BLE001
             log.exception("hand control crashed")
             self.problem = f"hand control hit a problem ({type(e).__name__})"
         finally:
-            grab.drop()
+            st.grab.drop()
             cap.release()
             tracker.close()
             self.cursor(0, 0, OFF)

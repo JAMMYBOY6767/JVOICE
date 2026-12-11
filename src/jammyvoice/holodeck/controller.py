@@ -31,6 +31,10 @@ class HolodeckController:
         self._prev_hands: tuple[bool, str] | None = None
         self._watch: asyncio.Task | None = None
         self.state: dict = {"object": None, "name": "", "parts": [], "selected": None}
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._sending = False
+        if hands is not None and cfg.calibration:
+            hands.holo_box = tuple(cfg.calibration)
 
     @property
     def is_open(self) -> bool:
@@ -41,6 +45,7 @@ class HolodeckController:
 
     # ---------- open / close ----------
     async def _open_window(self, mode: Mode) -> None:
+        self._loop = asyncio.get_running_loop()
         if not self._started:
             await self.server.start()
             self._started = True
@@ -107,6 +112,7 @@ class HolodeckController:
             return
         self._prev_hands = (h.running, getattr(h, "route", "desktop"))
         h.route = "holodeck"
+        h.holo_sink = self._hand_frame
         h.skip_pids = set(self.window.pids())
         if not h.running:
             from jammyvoice.tools.gesture import GestureError
@@ -123,10 +129,68 @@ class HolodeckController:
             return
         was_running, route = prev
         h.route = route
+        h.holo_sink = None
         h.skip_pids = set()
         if h.running and not was_running:
             await self._run(h.stop)
         self._prev_hands = None
+
+    def _hand_frame(self, frame: dict) -> None:
+        """From the camera thread: pass the newest frame on, skipping frames while one is still being sent."""
+        loop = self._loop
+        if loop is None or self._sending or not self._open:
+            return
+        self._sending = True
+
+        async def send() -> None:
+            try:
+                await self.server.send({"type": "hands", **frame})
+            finally:
+                self._sending = False
+
+        try:
+            loop.call_soon_threadsafe(lambda: asyncio.ensure_future(send()))
+        except RuntimeError:  # the loop has closed
+            self._sending = False
+
+    async def set_hands(self, target: str) -> str:
+        h = self.hands
+        if h is None:
+            return "Hand control isn't set up"
+        h.route = target
+        return "Hands in the Holodeck" if target == "holodeck" else "Hands on the desktop"
+
+    async def recalibrate(self) -> str:
+        """Three seconds of sweeping the hand around: that becomes the space the page maps to."""
+        from jammyvoice.tools.gesture import box_from_points
+
+        h = self.hands
+        if h is None or not h.running:
+            return "Hand control needs to be on to calibrate"
+        self.say_notice("Sweep your hand around the space you want to use")
+        box = box_from_points(await self._run(h.record, 3.0))
+        if box is None:
+            return "I didn't see your hand move. Try again and sweep it around"
+        box = tuple(round(v, 3) for v in box)
+        h.holo_box = box
+        self.cfg.calibration = list(box)
+        if self.root is not None:
+            from jammyvoice.config.edit import ensure_section, set_values
+
+            path = self.root / "config.yaml"
+            await self._run(ensure_section, path, "holodeck")
+            await self._run(set_values, path, "holodeck", {"calibration": list(box)})
+        return "Calibrated"
+
+    async def handle(self, x) -> str:
+        """The actions beyond open, close and the window mode."""
+        if x.action == "hands":
+            return await self.set_hands(x.target)
+        if x.action == "recalibrate":
+            return await self.recalibrate()
+        if not self._open:
+            return "Open the Holodeck first"
+        return "That part of the Holodeck isn't built yet"
 
     # ---------- the page ----------
     def on_page_event(self, ev: dict) -> None:

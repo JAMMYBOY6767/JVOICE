@@ -2,6 +2,8 @@
 
 import asyncio
 
+from pathlib import Path
+
 import pytest
 
 from jammyvoice.tools import gesture as G
@@ -158,3 +160,79 @@ def test_voice_phrases():
 
     assert match("turn on hand control", set()).args == {"on": True}
     assert match("stop hand control", set()).args == {"on": False}
+
+
+# ---------- the Holodeck route ----------
+def _lm(cx, cy, pinch=False):
+    """A crude hand: thumb tip next to the index tip when pinching."""
+    pts = [(cx, cy)] * 21
+    pts[0] = (cx, cy + 0.15)
+    pts[9] = (cx, cy + 0.05)
+    pts[8] = (cx, cy - 0.05)
+    pts[4] = (cx + 0.005, cy - 0.05) if pinch else (cx - 0.1, cy)
+    return pts
+
+
+def _control(route):
+    w = FakeWindows()
+    frames = []
+    hc = G.HandControl(Path("x.task"), windows=w, cursor=lambda *a: None)
+    hc.route, hc.holo_sink = route, frames.append
+    st = hc._new_state(w, screen=(0, 0, 1000, 500))
+    return hc, w, st, frames
+
+
+def _feed(hc, st, seq):
+    t = 100.0
+    for found in seq:
+        t += 1 / 15
+        hc._process(st, found, 640, 480, t)
+
+
+def test_holodeck_route_sends_frames_not_window_moves():
+    hc, w, st, frames = _control("holodeck")
+    before = dict(w.rects)
+    _feed(hc, st, [[_lm(0.5, 0.4, pinch=True)]] * 4 + [[_lm(0.3, 0.4, pinch=True)]] * 4)
+    assert w.rects == before and w.lifted == []
+    assert len(frames) == 8 and frames[-1]["hands"] and frames[-1]["hands"][0]["pinch"]
+
+
+def test_route_back_to_desktop_moves_windows_again():
+    hc, w, st, frames = _control("holodeck")
+    _feed(hc, st, [[_lm(0.5, 0.4)]] * 2)
+    hc.route = "desktop"
+    n = len(frames)
+    # the window at (100..500, 100..400) on a 1000x500 screen, mirrored
+    _feed(hc, st, [[_lm(0.65, 0.4, pinch=True)]] * 4 + [[_lm(0.55, 0.4, pinch=True)]] * 4)
+    assert len(frames) == n and w.lifted == [7] and w.rects[7] != (100, 100, 400, 300)
+
+
+def test_holodeck_route_sends_an_empty_frame_when_hands_go():
+    hc, w, st, frames = _control("holodeck")
+    _feed(hc, st, [[_lm(0.5, 0.4)]] * 2 + [[]])
+    assert frames[-1]["hands"] == []
+
+
+def test_grabber_skips_holodeck_pids(monkeypatch):
+    import win32gui
+    import win32process
+
+    wins = {1: ("JARVIS Holodeck", 4242), 2: ("Notepad", 77)}
+    monkeypatch.setattr(win32gui, "EnumWindows", lambda fn, _: [fn(h, None) for h in wins])
+    monkeypatch.setattr(win32gui, "IsWindowVisible", lambda h: True)
+    monkeypatch.setattr(win32gui, "IsIconic", lambda h: False)
+    monkeypatch.setattr(win32gui, "GetWindowText", lambda h: wins[h][0])
+    monkeypatch.setattr(win32gui, "GetClassName", lambda h: "Chrome_WidgetWin_1")
+    monkeypatch.setattr(win32process, "GetWindowThreadProcessId", lambda h: (0, wins[h][1]))
+    skip = {4242}
+    rw = G.RealWindows(skip=lambda: skip)
+    monkeypatch.setattr(rw, "_cloaked", lambda h: False)
+    monkeypatch.setattr(rw, "rect", lambda h: (0, 0, 500, 500))
+    assert rw.at(10, 10) == 2
+    skip.clear()
+    assert rw.at(10, 10) == 1
+
+
+def test_capture_box_from_recorded_points():
+    assert G.box_from_points([(0.3, 0.3), (0.7, 0.6), (0.5, 0.5)]) == pytest.approx((0.25, 0.25, 0.75, 0.65))
+    assert G.box_from_points([(0.5, 0.5)] * 3) is None  # the hand didn't move: no box

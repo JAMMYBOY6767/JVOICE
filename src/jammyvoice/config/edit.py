@@ -84,6 +84,19 @@ def set_tool_class(path: Path, tool: str, klass: str) -> None:
     os.replace(tmp, path)
 
 
+def ensure_section(path: Path, section: str) -> None:
+    """Add an empty top-level section at the end of config.yaml if it isn't there."""
+    text = Path(path).read_bytes().decode("utf-8")
+    nl = "\r\n" if "\r\n" in text else "\n"
+    if re.search(r"(?m)^" + re.escape(section) + r":\s*(#.*)?\r?$", text):
+        return
+    if text and not text.endswith(nl):
+        text += nl
+    tmp = Path(str(path) + ".tmp")
+    tmp.write_bytes((text + section + ":" + nl).encode("utf-8"))
+    os.replace(tmp, path)
+
+
 def set_values(path: Path, section: str, values: dict[str, str | None]) -> None:
     """Set top-level-section keys (section.key: value), keeping everything else as it is."""
     text = Path(path).read_bytes().decode("utf-8")

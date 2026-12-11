@@ -1,5 +1,7 @@
 import asyncio
 
+import pytest
+
 from jammyvoice.config.schema import HolodeckConfig
 from jammyvoice.holodeck import HoloError
 from jammyvoice.holodeck.controller import HolodeckController
@@ -177,3 +179,55 @@ async def test_tool_lines():
     register_holodeck(reg2, bad, "sir", bad.notices)
     res = await reg2.get("holodeck").run(A.Holodeck(action="activate"))
     assert not res.ok and res.say == "I need Edge, Brave or Chrome to open the Holodeck, and none is installed, sir."
+
+
+async def test_hand_frames_reach_the_page():
+    hands = FakeHands(running=True)
+    c = make(hands=hands)
+    await c.activate()
+    hands.holo_sink({"hands": [{"x": 0.5, "y": 0.5, "pinch": False, "roll": 0}], "gesture": None})
+    for _ in range(20):
+        if any(m.get("type") == "hands" for m in c.server.sent):
+            break
+        await asyncio.sleep(0.01)
+    assert any(m["type"] == "hands" and m["hands"][0]["x"] == 0.5 for m in c.server.sent)
+    await c.close()
+    assert hands.holo_sink is None
+
+
+async def test_hands_action_switches_route():
+    from jammyvoice.tools import args as A
+
+    hands = FakeHands(running=True)
+    c = make(hands=hands)
+    await c.activate()
+    assert await c.handle(A.Holodeck(action="hands", target="desktop")) == "Hands on the desktop"
+    assert hands.route == "desktop"
+    assert await c.handle(A.Holodeck(action="hands", target="holodeck")) == "Hands in the Holodeck"
+    assert hands.route == "holodeck"
+    await c.close()
+
+
+async def test_recalibrate_saves_the_box(tmp_path):
+    from jammyvoice.config.schema import HolodeckConfig
+
+    (tmp_path / "config.yaml").write_bytes(b"brain:\r\n  address: sir\r\n")
+    hands = FakeHands(running=True)
+    hands.record = lambda seconds: [(0.3, 0.3), (0.7, 0.6), (0.5, 0.5)]
+    c = HolodeckController(HolodeckConfig(), tmp_path, FakeServer(), FakeWindow(), hands, say_notice=lambda t: None,
+                           watch_s=0.05)
+    await c.activate()
+    assert await c.recalibrate() == "Calibrated"
+    assert hands.holo_box == pytest.approx((0.25, 0.25, 0.75, 0.65))
+    text = (tmp_path / "config.yaml").read_bytes()
+    assert b"holodeck:\r\n  calibration: [0.25, 0.25, 0.75, 0.65]" in text and b"brain:\r\n  address: sir" in text
+    hands.record = lambda seconds: [(0.5, 0.5)] * 5
+    assert await c.recalibrate() == "I didn't see your hand move. Try again and sweep it around"
+    await c.close()
+
+
+def test_saved_calibration_is_used():
+    hands = FakeHands()
+    HolodeckController(HolodeckConfig(calibration=[0.1, 0.2, 0.9, 0.8]), None, FakeServer(), FakeWindow(), hands,
+                       say_notice=lambda t: None)
+    assert hands.holo_box == (0.1, 0.2, 0.9, 0.8)

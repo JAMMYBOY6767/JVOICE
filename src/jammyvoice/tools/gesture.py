@@ -457,6 +457,68 @@ def missing_parts(model: Path) -> list[str]:
 
 
 # ---------- the running loop ----------
+class NewestFrame:
+    """Reads the camera on its own thread and keeps only the newest picture.
+
+    Cameras (Camo especially) queue pictures; when tracking is slower than the camera, reading them
+    in turn falls further and further behind (seconds). This always hands over the latest one.
+    The picture is only ever held in memory.
+    """
+
+    def __init__(self, cap, dead_after: int = 60):
+        self.cap, self.dead_after = cap, dead_after
+        self.dead = False
+        self._frame = None
+        self._seq = 0
+        self._taken = 0
+        self._cond = threading.Condition()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._run, name="camera-reader", daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        bad = 0
+        while not self._stop.is_set():
+            try:
+                ok, frame = self.cap.read()
+            except Exception:  # noqa: BLE001 -- the driver went away
+                ok, frame = False, None
+            if not ok or frame is None:
+                bad += 1
+                if bad > self.dead_after:
+                    with self._cond:
+                        self.dead = True
+                        self._cond.notify_all()
+                    return
+                time.sleep(0.05)
+                continue
+            bad = 0
+            with self._cond:
+                self._frame, self._seq = frame, self._seq + 1
+                self._cond.notify_all()
+
+    def read(self, timeout: float = 0.5):
+        """(True, the newest picture not handed over yet), or (False, None) on timeout or a dead camera."""
+        with self._cond:
+            self._cond.wait_for(lambda: self._seq > self._taken or self.dead or self._stop.is_set(), timeout)
+            if self._seq > self._taken:
+                self._taken = self._seq
+                frame, self._frame = self._frame, None
+                return True, frame
+            return False, None
+
+    def stop(self) -> None:
+        self._stop.set()
+        with self._cond:
+            self._cond.notify_all()
+        t = self._thread
+        if t is not None:
+            t.join(2)
+
+
 class HandControl:
     """Started and stopped by voice. Runs on its own thread; frames never leave this loop."""
 
@@ -603,21 +665,19 @@ class HandControl:
         st = self._new_state(wins)
         frames, t_report = 0, time.monotonic()
         read_s = track_s = 0.0  # where the time goes: waiting for the camera, or finding hands
-        bad_reads = 0
+        cam = NewestFrame(cap)  # about 3 s with no picture: Camo or the phone went away
+        cam.start()
         self.cursor(0, 0, NO_HAND)
         try:
             while not self._stop.is_set():
                 t0 = time.monotonic()
-                ok, frame = cap.read()
+                ok, frame = cam.read(timeout=0.5)
                 read_s += time.monotonic() - t0
-                if not ok or frame is None:
-                    bad_reads += 1
-                    if bad_reads > 60:  # about 3 s with no picture: Camo or the phone went away
+                if not ok:
+                    if cam.dead:
                         self.problem = f"{self.camera_name} stopped sending pictures"
                         break
-                    time.sleep(0.05)
                     continue
-                bad_reads = 0
                 h, w = frame.shape[:2]
                 if w > 640:
                     frame = cv2.resize(frame, (640, round(h * 640 / w)))
@@ -643,6 +703,7 @@ class HandControl:
             self.problem = f"hand control hit a problem ({type(e).__name__})"
         finally:
             st.grab.drop()
+            cam.stop()
             cap.release()
             tracker.close()
             self.cursor(0, 0, OFF)

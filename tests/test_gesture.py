@@ -236,3 +236,49 @@ def test_grabber_skips_holodeck_pids(monkeypatch):
 def test_capture_box_from_recorded_points():
     assert G.box_from_points([(0.3, 0.3), (0.7, 0.6), (0.5, 0.5)]) == pytest.approx((0.25, 0.25, 0.75, 0.65))
     assert G.box_from_points([(0.5, 0.5)] * 3) is None  # the hand didn't move: no box
+
+
+# ---------- always the newest camera picture ----------
+class FakeCap:
+    """A camera that has a picture ready every 5 ms, numbered."""
+
+    def __init__(self, fail_after=None):
+        import time as _t
+        self.n, self.fail_after, self._t = 0, fail_after, _t
+
+    def read(self):
+        self._t.sleep(0.005)
+        self.n += 1
+        if self.fail_after is not None and self.n > self.fail_after:
+            return False, None
+        return True, self.n
+
+
+def test_newest_frame_skips_the_backlog():
+    import time
+
+    cam = G.NewestFrame(FakeCap())
+    cam.start()
+    try:
+        got = []
+        for _ in range(5):
+            ok, f = cam.read(timeout=1)
+            assert ok
+            got.append(f)
+            time.sleep(0.1)  # slow tracking: about 20 pictures arrive meanwhile
+        ok, f = cam.read(timeout=1)
+        # fresh, not the next one in a queue
+        assert f - got[-1] > 10
+        assert got == sorted(got) and len(set(got)) == 5
+    finally:
+        cam.stop()
+
+
+def test_newest_frame_reports_a_dead_camera():
+    cam = G.NewestFrame(FakeCap(fail_after=3), dead_after=10)
+    cam.start()
+    try:
+        results = [cam.read(timeout=0.5)[0] for _ in range(6)]
+        assert results[0] is True and results[-1] is False and cam.dead
+    finally:
+        cam.stop()

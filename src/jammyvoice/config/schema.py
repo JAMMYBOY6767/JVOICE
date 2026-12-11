@@ -276,6 +276,16 @@ class LearningConfig(_S):
     auto: bool = True  # learn from "I meant ..." corrections too
 
 
+class HolodeckConfig(_S):
+    """The Holodeck: 3D models from Sketchfab in Edge, on this PC only."""
+    port: int = 8768  # its own server on 127.0.0.1; never forwarded to phones
+    max_faces: int = 500_000  # heavier models are skipped: this laptop's graphics are modest
+    max_download_mb: int = 60
+    max_unpacked_mb: int = 200
+    cache_gb: float = 2.0  # the oldest unused models go past this
+    calibration: list[float] | None = None  # "recalibrate hands": [x0, y0, x1, y1] of the camera picture
+
+
 class AppConfig(_S):
     audio: AudioConfig = AudioConfig()
     wake: WakeConfig = WakeConfig()
@@ -297,5 +307,6 @@ class AppConfig(_S):
     visualize: VisualizeConfig = VisualizeConfig()
     cad: CadConfig = CadConfig()
     hands: HandsConfig = HandsConfig()
+    holodeck: HolodeckConfig = HolodeckConfig()
     mcp: McpConfig = McpConfig()
     routines: dict[str, Routine] = {}

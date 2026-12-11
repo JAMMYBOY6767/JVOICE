@@ -7,7 +7,7 @@ can only ever hand a tool values these models accept. Blocked tools have no mode
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import AnyUrl, BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import AnyUrl, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 
 class _A(BaseModel):
@@ -132,6 +132,32 @@ class SpotifySavePlaylist(_A):
 
 class HandControl(_A):
     on: bool = Field(True, description="false = turn hand control off")
+
+
+HoloAction = Literal["activate", "close", "hybrid", "full", "show", "next", "previous", "explode", "assemble",
+                     "select", "explain", "xray", "compare", "library", "reset", "recalibrate", "hands"]
+
+
+class Holodeck(_A):
+    action: HoloAction = Field(description="activate/close the Holodeck, hybrid = in a window, full = full screen, "
+                               "show = find and show a 3D model, next/previous = other search results, explode/"
+                               "assemble = take apart/put back, select = pick a part, explain = explain the selected "
+                               "part, xray, compare = a second model beside it, library = models already downloaded, "
+                               "reset, recalibrate = re-fit the hands, hands = hands on the holodeck or desktop")
+    query: str | None = Field(None, max_length=120, description="for show/compare: what to find, e.g. 'RTX 5090'")
+    part: str | None = Field(None, max_length=80, description="for select: the part's name")
+    on: bool | None = Field(None, description="for xray: on or off")
+    target: Literal["holodeck", "desktop"] | None = Field(None, description="for hands")
+
+    @model_validator(mode="after")
+    def _needs(self):
+        if self.action in ("show", "compare") and not (self.query or "").strip():
+            raise ValueError("say what to show")
+        if self.action == "select" and not (self.part or "").strip():
+            raise ValueError("say which part")
+        if self.action == "hands" and self.target is None:
+            raise ValueError("holodeck or desktop?")
+        return self
 
 
 class SpotifyLike(_A):
@@ -354,6 +380,7 @@ ARG_MODELS: dict[str, type[BaseModel]] = {
     "spotify_like": SpotifyLike,
     "spotify_save_playlist": SpotifySavePlaylist,
     "hand_control": HandControl,
+    "holodeck": Holodeck,
     "spotify_queue": SpotifyQueue,
     "spotify_shuffle": SpotifyShuffle,
     "weather": Weather,

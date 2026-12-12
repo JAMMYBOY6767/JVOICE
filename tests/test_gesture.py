@@ -282,3 +282,168 @@ def test_newest_frame_reports_a_dead_camera():
         assert results[0] is True and results[-1] is False and cam.dead
     finally:
         cam.stop()
+
+
+# ---------- pointer mode inside the camera loop ----------
+class _Mouse:
+    def __init__(self):
+        self.events = []
+
+    def move(self, x, y):
+        self.events.append(("move", x, y))
+
+    def down(self, button="left"):
+        self.events.append(("down", button))
+
+    def up(self, button="left"):
+        self.events.append(("up", button))
+
+    def scroll(self, n):
+        self.events.append(("scroll", n))
+
+
+def _point(cx, cy, pinch=False, middle=False, fist=False):
+    """A hand pointing up: knuckles at (cx, cy), thumb next to the index or middle tip when pinching."""
+    pts = [(cx, cy)] * 21
+    pts[0] = (cx, cy + 0.2)
+    pts[5], pts[9], pts[17] = (cx - 0.03, cy), (cx, cy), (cx + 0.03, cy)
+    pts[8], pts[12] = (cx - 0.03, cy - 0.15), (cx, cy - 0.17)
+    pts[4] = (cx - 0.03, cy - 0.15) if pinch else (cx, cy - 0.17) if middle else (cx - 0.2, cy)
+    if fist:
+        for mcp, pip, tip in ((5, 6, 8), (9, 10, 12), (13, 14, 16), (17, 18, 20)):
+            pts[pip], pts[tip] = (pts[mcp][0], cy - 0.02), (pts[mcp][0], cy + 0.14)
+    return pts
+
+
+def _pointer_control(route="pointer"):
+    w = FakeWindows()
+    mouse = _Mouse()
+    hc = G.HandControl(Path("x.task"), windows=w, cursor=lambda *a: None, mouse=mouse)
+    hc.route = route
+    st = hc._new_state(w, screen=(0, 0, 1000, 500))
+    return hc, w, mouse, st
+
+
+def _go(hc, st, seq, t=100.0, dt=0.12):
+    for found in seq:
+        hc._process(st, found, 640, 480, t)
+        t += dt
+    return t
+
+
+def test_pointer_route_moves_the_mouse_and_clicks_and_never_touches_windows():
+    hc, w, mouse, st = _pointer_control()
+    before = dict(w.rects)
+    t = _go(hc, st, [[_point(0.5, 0.5)]] * 5 + [[_point(0.5, 0.5, pinch=True)]] * 3 + [[_point(0.5, 0.5)]] * 2)
+    kinds = [e[0] for e in mouse.events]
+    assert kinds.count("down") == 1 and kinds.count("up") == 1 and "move" in kinds
+    assert w.rects == before and w.lifted == []
+
+
+def test_pointer_right_click_and_pause_by_fist():
+    hc, w, mouse, st = _pointer_control()
+    t = _go(hc, st, [[_point(0.5, 0.5)]] * 3 + [[_point(0.5, 0.5, middle=True)]] * 3 + [[_point(0.5, 0.5)]] * 2)
+    assert ("down", "right") in mouse.events and ("up", "right") in mouse.events
+    n = len(mouse.events)
+    t = _go(hc, st, [[_point(0.5, 0.5, fist=True)]] * 9, t)
+    assert hc.paused or st.pointer.paused
+    t = _go(hc, st, [[_point(0.5, 0.5, pinch=True)]] * 3 + [[_point(0.5, 0.5)]], t)
+    assert [e for e in mouse.events[n:] if e[0] in ("down", "up")] == []
+
+
+def test_leaving_pointer_mode_lets_go_of_a_held_button():
+    hc, w, mouse, st = _pointer_control()
+    t = _go(hc, st, [[_point(0.5, 0.5)]] * 4 + [[_point(0.5, 0.5, pinch=True)]] * 3)
+    assert ("down", "left") in mouse.events and ("up", "left") not in mouse.events
+    hc.route = "holodeck"
+    hc.holo_sink = lambda f: None
+    _go(hc, st, [[_point(0.5, 0.5, pinch=True)]], t)
+    assert mouse.events[-1] == ("up", "left")
+
+
+def test_window_mode_is_still_there():
+    hc, w, mouse, st = _pointer_control("desktop")
+    assert hc.desk_route == "pointer"
+    hc.set_mode("windows")
+    assert hc.route == "desktop" and hc.desk_route == "desktop"
+    hc.set_mode("pointer")
+    assert hc.route == "pointer"
+    hc.route = "holodeck"
+    hc.set_mode("windows")  # while the Holodeck has the hands: remembered for when it gives them back
+    assert hc.route == "holodeck" and hc.desk_route == "desktop"
+
+
+def test_voice_actions_need_pointer_mode_and_a_running_loop():
+    with pytest.raises(G.GestureError):
+        G.HandControl(Path("x.task"), mouse=_Mouse()).act("click")  # not started
+    hc, w, mouse, st = _pointer_control()
+    hc._pointer = st.pointer  # what the loop does when it starts
+    hc.act("double_click")
+    assert [e for e in mouse.events if e[0] in ("down", "up")] == [("down", "left"), ("up", "left")] * 2
+    hc.route = "desktop"
+    with pytest.raises(G.GestureError):
+        hc.act("click")  # window mode has no mouse
+
+
+# ---------- the tool ----------
+class _FakeCtl:
+    def __init__(self, running=False, route="pointer"):
+        self.running, self.route, self.desk_route, self.calls = running, route, route, []
+        self.problem = None
+
+    def start(self):
+        self.running = True
+        self.calls.append("start")
+        return "Camo"
+
+    def stop(self):
+        self.running = False
+        self.calls.append("stop")
+
+    def set_mode(self, mode):
+        self.desk_route = "pointer" if mode == "pointer" else "desktop"
+        self.route = self.desk_route
+        self.calls.append(("mode", mode))
+
+    def act(self, action):
+        if not self.running:
+            raise G.GestureError("hand control isn't on")
+        self.calls.append(("act", action))
+
+
+def _tool(ctl):
+    from jammyvoice.tools.registry import Registry
+
+    reg = Registry()
+    G.register_hand_control(reg, ctl, "sir")
+    return reg.get("hand_control")
+
+
+async def test_tool_on_explains_the_mouse_gestures():
+    from jammyvoice.tools import args as A
+
+    ctl = _FakeCtl()
+    res = await _tool(ctl).run(A.HandControl())
+    assert res.ok and ctl.calls == ["start"]
+    assert "pinch to click" in res.say and "fist" in res.say
+
+
+async def test_tool_mode_switch_and_start_in_window_mode():
+    from jammyvoice.tools import args as A
+
+    ctl = _FakeCtl()
+    res = await _tool(ctl).run(A.HandControl(on=True, mode="windows"))
+    assert ctl.calls == [("mode", "windows"), "start"] and "grab it" in res.say
+    res = await _tool(ctl).run(A.HandControl(on=True, mode="pointer"))
+    assert ctl.calls[-1] == ("mode", "pointer") and res.say == "Mouse mode, sir."
+
+
+async def test_tool_clicks_by_voice_and_says_so_when_hand_control_is_off():
+    from jammyvoice.tools import args as A
+
+    ctl = _FakeCtl(running=True)
+    res = await _tool(ctl).run(A.HandControl(on=True, action="double_click"))
+    assert res.ok and ctl.calls == [("act", "double_click")] and res.say == "Double click, sir."
+    off = _FakeCtl(running=False)
+    res = await _tool(off).run(A.HandControl(on=True, action="click"))
+    assert not res.ok and "isn't on" in res.say

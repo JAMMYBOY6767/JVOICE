@@ -130,8 +130,15 @@ class SpotifySavePlaylist(_A):
     link: _s(10, 300) = Field(description="Its Spotify share link or URI, copied exactly as the user gave it")
 
 
+HandAction = Literal["click", "double_click", "right_click", "scroll_up", "scroll_down"]
+
+
 class HandControl(_A):
     on: bool = Field(True, description="false = turn hand control off")
+    mode: Literal["pointer", "windows"] | None = Field(
+        None, description="pointer = the hand is the mouse (pinch clicks); windows = pinch to grab and move windows")
+    action: HandAction | None = Field(
+        None, description="a click or scroll at the hand's cursor, by voice (pointer mode)")
 
 
 HoloAction = Literal["activate", "close", "hybrid", "full", "show", "next", "previous", "explode", "assemble",

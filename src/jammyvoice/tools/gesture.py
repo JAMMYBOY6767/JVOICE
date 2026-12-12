@@ -24,6 +24,7 @@ from typing import Callable, Iterable, Literal, Sequence
 log = logging.getLogger(__name__)
 
 WRIST, THUMB_TIP, INDEX_TIP, MIDDLE_MCP = 0, 4, 8, 9
+INDEX_MCP, MIDDLE_TIP = 5, 12
 PINCH_ON, PINCH_OFF = 0.35, 0.55  # thumb-to-index distance over hand size
 PINCH_HOLD = 2  # frames in a row before a pinch counts, so a flicker doesn't grab
 LOST_DROP_S = 0.6  # a grabbed window is dropped when the hand is gone this long
@@ -61,12 +62,17 @@ def _dist(a: Point, b: Point) -> float:
     return math.hypot(a[0] - b[0], a[1] - b[1])
 
 
-def pinch_ratio(lm: Sequence[Point], aspect: float = 1.0) -> float:
+def pinch_ratio(lm: Sequence[Point], aspect: float = 1.0, tip: int = INDEX_TIP) -> float:
     """Thumb tip to index tip, over the hand's size (wrist to middle knuckle), so it reads the same
     near the camera and far from it. aspect = frame width / height: landmarks are 0..1 on both axes."""
-    p = [(x * aspect, y) for x, y in (lm[WRIST], lm[THUMB_TIP], lm[INDEX_TIP], lm[MIDDLE_MCP])]
+    p = [(x * aspect, y) for x, y in (lm[WRIST], lm[THUMB_TIP], lm[tip], lm[MIDDLE_MCP])]
     size = _dist(p[0], p[3])
     return _dist(p[1], p[2]) / size if size > 1e-6 else 9.0
+
+
+def knuckle_point(lm: Sequence[Point]) -> Point:
+    """Between the index and middle knuckles: steady while the fingers pinch, so it steers the cursor."""
+    return ((lm[INDEX_MCP][0] + lm[MIDDLE_MCP][0]) / 2, (lm[INDEX_MCP][1] + lm[MIDDLE_MCP][1]) / 2)
 
 
 def pinch_point(lm: Sequence[Point]) -> Point:
@@ -235,6 +241,9 @@ class Grabber:
             self._put((round(cx - w / 2), round(cy - h / 2), w, h))
         else:
             self._put((round(x0 + p[0] - self._p0[0]), round(y0 + p[1] - self._p0[1]), w0, h0))
+
+
+from jammyvoice.tools.pointer import Pointer, PointerHand, RealMouse  # noqa: E402 -- pointer.py imports this module lazily
 
 
 def choose_camera(names: Sequence[str], want: str) -> int | None:
@@ -524,7 +533,8 @@ class HandControl:
 
     def __init__(self, model: Path, camera: str = "camo", mirror: bool = True, margin: float = 0.15,
                  cursor: Callable[[int, int, int], None] | None = None,
-                 cameras: Callable[[], list[str]] = list_cameras, windows: Windows | None = None):
+                 cameras: Callable[[], list[str]] = list_cameras, windows: Windows | None = None,
+                 mouse=None, mode: str = "pointer"):
         self.model, self.camera, self.mirror, self.margin = model, camera, mirror, margin
         self.cursor = cursor or _to_sink
         self._cameras = cameras
@@ -533,12 +543,34 @@ class HandControl:
         self._stop = threading.Event()
         self.problem = ""  # why the loop stopped by itself, for "is hand control on?"
         self.camera_name = ""
-        # the Holodeck: where the hands go, and what it's sent (set by its controller)
-        self.route: Literal["desktop", "holodeck"] = "desktop"
+        # what the hands do: "pointer" is the mouse, "desktop" grabs windows (window mode), "holodeck" is the
+        # Holodeck's. desk_route is the one on the desktop, which the Holodeck hands back to.
+        self.desk_route: Literal["pointer", "desktop"] = "pointer" if mode != "windows" else "desktop"
+        self.route: Literal["pointer", "desktop", "holodeck"] = self.desk_route
+        self._mouse = mouse
+        self._pointer = None
         self.holo_sink: Callable[[dict], None] | None = None
         self.holo_box: tuple[float, float, float, float] | None = None
         self.skip_pids: set[int] = set()
         self._recording: list[Point] | None = None
+
+    @property
+    def paused(self) -> bool:
+        return self._pointer is not None and self._pointer.paused
+
+    def set_mode(self, mode: str) -> None:
+        """"pointer" (the hand is the mouse) or "windows" (pinch to grab and move windows)."""
+        self.desk_route = "pointer" if mode == "pointer" else "desktop"
+        if self.route != "holodeck":  # the Holodeck has the hands now: it hands back to this one
+            self.route = self.desk_route
+
+    def act(self, action: str) -> None:
+        """A click or a scroll at the cursor, by voice (hand control's pointer mode only)."""
+        if self._pointer is None:
+            raise GestureError("hand control isn't on")
+        if self.route != "pointer":
+            raise GestureError("that needs mouse mode: say \"hand control mouse mode\"")
+        self._pointer.act(action)
 
     def record(self, seconds: float = 3.0) -> list[Point]:
         """Where the main hand's pinch point went over the next few seconds (for calibration)."""
@@ -600,13 +632,19 @@ class HandControl:
         return SimpleNamespace(
             screen=ScreenMap(*scr, mirror=self.mirror, margin=self.margin),
             other=ScreenMap(*scr, mirror=self.mirror, margin=self.margin),
-            grab=Grabber(wins), pa=Pinch(), pb=Pinch(), last_main=None, last_seen=time.monotonic(),
+            grab=Grabber(wins), pa=Pinch(), pb=Pinch(), pr=Pinch(), last_main=None, last_seen=time.monotonic(),
+            pointer=Pointer(self._mouse or RealMouse()),
             holo=None, holo_box=None, hands_seen=0)
 
     def _process(self, st: SimpleNamespace, found, w: int, h: int, now: float) -> None:
         """One camera picture's worth of hands."""
+        if self.route != "pointer":
+            st.pointer.release()  # the mouse button never stays down when the hands go elsewhere
         if self.route == "holodeck" and self.holo_sink is not None:
             self._to_holodeck(st, found, w / h, now)
+            return
+        if self.route == "pointer":
+            self._pointer_step(st, found, w / h, now)
             return
         st.holo = None
         ia, ib = pair_hands(found, st.last_main)
@@ -637,6 +675,46 @@ class HandControl:
         st.grab.update((pt, on_a), b)
         self.cursor(pt[0], pt[1], PINCHED if on_a else OPEN)
 
+    def _pointer_step(self, st: SimpleNamespace, found, aspect: float, now: float) -> None:
+        from jammyvoice.holodeck.gestures import is_fist
+
+        if st.grab.holding:
+            st.grab.drop()
+        ia, ib = pair_hands(found, st.last_main)
+        if ia is None:
+            st.pa.update(None)
+            st.pb.update(None)
+            st.pr.update(None)
+            st.pointer.update(None, None, now)
+            if now - st.last_seen > LOST_DROP_S:
+                st.screen.reset()
+                st.other.reset()
+                self.cursor(0, 0, NO_HAND)
+            return
+        st.hands_seen += 1
+        st.last_seen = now
+        lm = found[ia]
+        st.last_main = pinch_point(lm)
+        fist = is_fist(lm)  # a closed hand reads as a pinch: it isn't one
+        ri = 9.0 if fist else pinch_ratio(lm, aspect)
+        rm = 9.0 if fist else pinch_ratio(lm, aspect, MIDDLE_TIP)
+        if rm < ri:  # the thumb is nearer the middle finger: that's the right-click pinch
+            ri = 9.0
+        else:
+            rm = 9.0
+        left, right = st.pa.update(ri), st.pr.update(rm)
+        pos = st.screen(knuckle_point(lm), now)
+        other = None
+        if ib is not None:
+            lb = found[ib]
+            on_b = st.pb.update(pinch_ratio(lb, aspect))
+            other = PointerHand(st.other(pinch_point(lb), now), on_b, False, False)
+        else:
+            st.pb.update(None)
+            st.other.reset()
+        st.pointer.update(PointerHand(pos, left, right, fist), other, now)
+        self.cursor(pos[0], pos[1], PINCHED if left else OPEN)
+
     def _to_holodeck(self, st: SimpleNamespace, found, aspect: float, now: float) -> None:
         from jammyvoice.holodeck.gestures import HoloGestures
 
@@ -663,6 +741,7 @@ class HandControl:
 
         wins = self._windows or RealWindows(skip=lambda: self.skip_pids)
         st = self._new_state(wins)
+        self._pointer = st.pointer
         frames, t_report = 0, time.monotonic()
         read_s = track_s = 0.0  # where the time goes: waiting for the camera, or finding hands
         cam = NewestFrame(cap)  # about 3 s with no picture: Camo or the phone went away
@@ -702,6 +781,8 @@ class HandControl:
             log.exception("hand control crashed")
             self.problem = f"hand control hit a problem ({type(e).__name__})"
         finally:
+            st.pointer.release()  # first: a held mouse button must never outlive the loop
+            self._pointer = None
             st.grab.drop()
             cam.stop()
             cap.release()
@@ -718,6 +799,9 @@ def register_hand_control(reg, ctl: HandControl, address: str) -> None:
 
     a = address
 
+    def fail(e: GestureError) -> ToolResult:
+        return ToolResult(False, {"error": e.message}, f"{e.message[0].upper()}{e.message[1:]}, {a}.")
+
     async def hand_control(x: A.HandControl) -> ToolResult:
         loop = asyncio.get_running_loop()
         if not x.on:
@@ -725,13 +809,29 @@ def register_hand_control(reg, ctl: HandControl, address: str) -> None:
                 return ToolResult(True, {"on": False}, f"Hand control is already off, {a}.")
             await loop.run_in_executor(None, ctl.stop)
             return ToolResult(True, {"on": False}, f"Hand control off, {a}.")
+        if x.action:
+            try:
+                await loop.run_in_executor(None, ctl.act, x.action)
+            except GestureError as e:
+                return fail(e)
+            return ToolResult(True, {"action": x.action}, f"{x.action.replace('_', ' ').capitalize()}, {a}.")
+        if x.mode:
+            ctl.set_mode(x.mode)
+        if ctl.running:
+            if x.mode:
+                return ToolResult(True, {"on": True, "mode": x.mode}, f"{'Mouse' if x.mode == 'pointer' else 'Window'} mode, {a}.")
+            return ToolResult(True, {"on": True}, f"Hand control is already on, {a}.")
         try:
             name = await loop.run_in_executor(None, ctl.start)
         except GestureError as e:
-            return ToolResult(False, {"error": e.message}, f"{e.message[0].upper()}{e.message[1:]}, {a}.")
-        return ToolResult(True, {"on": True, "camera": name},
-                          f"Hand control on with {name}, {a}. Pinch over a window to grab it, open your fingers "
-                          "to drop it, and pinch with both hands to resize.")
+            return fail(e)
+        if ctl.desk_route == "pointer":
+            how = ("Point to move the cursor, pinch to click, hold the pinch to drag, pinch with your middle finger "
+                   "to right-click, pinch with your other hand and move it to scroll, and hold a fist to pause.")
+        else:
+            how = "Pinch over a window to grab it, open your fingers to drop it, and pinch with both hands to resize."
+        return ToolResult(True, {"on": True, "camera": name, "mode": x.mode or ""},
+                          f"Hand control on with {name}, {a}. {how}")
 
     reg.register(Tool("hand_control", "Turn hand control on or off: the user moves and resizes windows by "
                       "pinching in front of their camera (their phone through Camo).", A.HandControl, hand_control))

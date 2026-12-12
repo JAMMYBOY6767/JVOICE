@@ -1895,7 +1895,10 @@ class Assistant:
         h = self.cfg.hands
         root = self.root if self.root is not None else Path(".")
         self.hands = HandControl(root / "data" / "models" / MODEL_FILE, camera=h.camera, mirror=h.mirror,
-                                 margin=h.margin)
+                                 margin=h.margin, mode=h.mode)
+        from jammyvoice.brain.fastpath import set_hand_pointer
+
+        set_hand_pointer(lambda: self.hands.running and self.hands.route == "pointer")
         register_hand_control(self.registry, self.hands, self.cfg.brain.address)
 
     def _register_holodeck(self) -> None:

@@ -20,3 +20,26 @@ def test_holodeck_open_and_close_phrases():
     set_holodeck_open(lambda: False)
     nxt = match("next one", set())
     assert nxt is None or nxt.tool != "holodeck"
+
+
+def test_hand_control_modes_and_clicks():
+    from jammyvoice.brain.fastpath import FastIntent, match, set_hand_pointer, set_holodeck_open
+
+    set_holodeck_open(lambda: False)
+    set_hand_pointer(lambda: False)
+    assert match("window mode", set()) == FastIntent("hand_control", {"on": True, "mode": "windows"})
+    assert match("hand control window mode", set()) == FastIntent("hand_control", {"on": True, "mode": "windows"})
+    assert match("mouse mode", set()) == FastIntent("hand_control", {"on": True, "mode": "pointer"})
+    assert match("hand control mouse mode", set()) == FastIntent("hand_control", {"on": True, "mode": "pointer"})
+    # clicking by voice only means anything while the hand is the mouse
+    m = match("click", set())
+    assert m is None or m.tool != "hand_control"
+    set_hand_pointer(lambda: True)
+    for said, action in (("click", "click"), ("left click", "click"), ("double click", "double_click"),
+                         ("right click", "right_click"), ("scroll down", "scroll_down"), ("scroll up", "scroll_up")):
+        assert match(said, set()) == FastIntent("hand_control", {"on": True, "action": action}), said
+    set_holodeck_open(lambda: True)  # the Holodeck has the hands
+    m = match("click", set())
+    assert m is None or m.tool != "hand_control"
+    set_holodeck_open(lambda: False)
+    set_hand_pointer(lambda: False)

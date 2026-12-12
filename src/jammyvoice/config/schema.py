@@ -269,6 +269,7 @@ class HandsConfig(_S):
     camera: str = "camo"  # part of the camera's name; Camo is your phone through Camo Studio
     mirror: bool = True  # the camera faces you, so your right is its left
     margin: float = 0.15  # the middle of the picture covers the whole screen
+    mode: Literal["pointer", "windows"] = "pointer"  # pointer: the hand is the mouse. windows: pinch moves windows
 
 
 class LearningConfig(_S):

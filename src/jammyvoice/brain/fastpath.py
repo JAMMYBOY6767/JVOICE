@@ -429,6 +429,41 @@ _HOLO_OPEN: list[tuple[re.Pattern, Callable[[re.Match], dict]]] = []  # only whi
 _holo_open: Callable[[], bool] = lambda: False
 
 
+# hand control: modes, and (only while the hand is the mouse) clicks by voice
+_HAND_MODE: list[tuple[re.Pattern, dict]] = [
+    (re.compile(r"(?:hand|hands|gesture) (?:control )?(?:window|windows) mode|(?:window|windows) (?:grab )?mode"
+                r"|(?:hand|hands|gesture) control (?:to )?(?:window|windows) mode"), {"on": True, "mode": "windows"}),
+    (re.compile(r"(?:hand|hands|gesture) (?:control )?(?:mouse|pointer|cursor) mode|(?:mouse|pointer|cursor) mode"
+                r"|(?:hand|hands|gesture) control (?:to )?(?:mouse|pointer|cursor) mode"),
+     {"on": True, "mode": "pointer"}),
+]
+_HAND_CLICK: list[tuple[re.Pattern, str]] = [
+    (re.compile(r"(?:left )?click(?: it| there| here)?(?: please)?"), "click"),
+    (re.compile(r"double ?click(?: it| there| here)?|click twice"), "double_click"),
+    (re.compile(r"right ?click(?: it| there| here)?|context menu"), "right_click"),
+    (re.compile(r"scroll up(?: a bit| please)?"), "scroll_up"),
+    (re.compile(r"scroll down(?: a bit| please)?"), "scroll_down"),
+]
+_hand_pointer: Callable[[], bool] = lambda: False
+
+
+def set_hand_pointer(fn: Callable[[], bool]) -> None:
+    """The assistant says whether hand control is on in mouse mode: only then do click phrases apply."""
+    global _hand_pointer
+    _hand_pointer = fn
+
+
+def _hands(t: str) -> FastIntent | None:
+    for rx, args in _HAND_MODE:
+        if rx.fullmatch(t):
+            return FastIntent("hand_control", dict(args))
+    if _hand_pointer():
+        for rx, action in _HAND_CLICK:
+            if rx.fullmatch(t):
+                return FastIntent("hand_control", {"on": True, "action": action})
+    return None
+
+
 def set_holodeck_open(fn: Callable[[], bool]) -> None:
     """The assistant says whether the Holodeck is open: its own phrases only apply then."""
     global _holo_open
@@ -456,6 +491,10 @@ def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
     holo = _holodeck(t)
     if holo is not None:
         return holo
+    if not _holo_open():  # with the Holodeck open the hands are its, not the mouse's
+        hand = _hands(t)
+        if hand is not None:
+            return hand
     made = _shortcut(text) or _tutorial(text) or _fun(t) or _fun(" ".join(re.sub(r"[^a-z0-9' ]+", " ", strip_wake(text).lower()).split()))
     if made is not None:
         return made

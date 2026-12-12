@@ -157,7 +157,7 @@ class HolodeckController:
         h = self.hands
         if h is None:
             return "Hand control isn't set up"
-        h.route = target
+        h.route = "holodeck" if target == "holodeck" else getattr(h, "desk_route", "desktop")
         return "Hands in the Holodeck" if target == "holodeck" else "Hands on the desktop"
 
     async def recalibrate(self) -> str:

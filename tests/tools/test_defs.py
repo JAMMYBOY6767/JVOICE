@@ -375,3 +375,31 @@ def test_web_tools_are_safe_in_shipped_policy():
     pol = Policy.from_config(load_config(SHIPPED_CONFIG).safety)
     for t in ("read_webpage", "news", "weather"):
         assert pol.class_of(t) is SafetyClass.SAFE
+
+
+async def test_weather_for_a_home_with_county_and_country_finds_the_right_town():
+    """The geocoder only knows the town's name: the county and country choose which Gainsborough."""
+    from tests.tools.test_web import FORECAST, GAINS
+
+    from jammyvoice.tools.web import WebError
+
+    calls = []
+
+    def fetch(url):
+        calls.append(url)
+        if "geocoding" in url:
+            return url, "application/json", GAINS
+        if "forecast" in url:
+            return url, "application/json", FORECAST
+        raise WebError("no")
+
+    r = Registry()
+    register_all(r, FakePlatform(), AppConfig(web={"home": "Gainsborough, Lincolnshire, England", "locale": "en-GB"}),
+                 run=direct, fetch=fetch)
+    res = await call((r, None), "weather")
+    assert res.ok and "Gainsborough" in res.say
+    geo = [c for c in calls if "geocoding" in c][0]
+    assert "name=Gainsborough&" in geo and "Lincolnshire" not in geo  # only the town's name goes to the geocoder
+    assert any("latitude=53.4" in c and "longitude=-0.77" in c for c in calls if "forecast" in c)
+    await call((r, None), "weather", {"place": "gainsborough", "day": "tomorrow"})  # just the name: still the home one
+    assert sum("geocoding" in c for c in calls) == 1

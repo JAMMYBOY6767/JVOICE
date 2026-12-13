@@ -104,3 +104,13 @@ def test_only_a_pointing_hand_can_pick_a_tab_by_hovering():
     assert len(f["points"]) == 1  # the pointing hand's index fingertip, not the open palm's
     assert run(HudGestures(), [[hand(0.3, 0.5), hand(0.7, 0.5)]])[0]["points"] == []  # palms out: nothing hovers
     assert run(HudGestures(), [[hand(pose="fist")]])[0]["points"] == []
+
+
+def test_a_held_pinch_reports_where_it_is_so_a_window_can_be_dragged():
+    g = HudGestures()
+    out = run(g, [[hand(0.4, 0.5, "relaxed")]] * 2 + [[hand(0.4, 0.5, "pinch")]] * 4 + [[hand(0.6, 0.5, "pinch")]] * 3
+              + [[hand(0.6, 0.5, "relaxed")]] * 3)
+    held = [f["pinches"] for f in out]
+    assert held[0] == [] and held[-1] == []
+    assert all(len(p) == 1 for p in held[4:9])
+    assert held[8][0][0] > held[4][0][0] + 0.1  # it moved right with the hand

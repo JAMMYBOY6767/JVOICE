@@ -466,8 +466,8 @@ def missing_parts(model: Path) -> list[str]:
 
 
 # ---------- the running loop ----------
-def small_jpeg(frame, width: int = 320, quality: int = 60) -> bytes | None:
-    """The camera picture shrunk for the hand camera view's page."""
+def small_jpeg(frame, width: int = 960, quality: int = 78) -> bytes | None:
+    """The camera picture, at most 960 across, for the hand camera view's page."""
     import cv2
 
     h, w = frame.shape[:2]
@@ -564,6 +564,7 @@ class HandControl:
         self.hud_sink: Callable[[dict, bytes | None], None] | None = None
         self.holo_box: tuple[float, float, float, float] | None = None
         self.skip_pids: set[int] = set()
+        self.capture = (640, 480)  # what the camera is asked for; the hand camera view asks for more
         self._recording: list[Point] | None = None
 
     @property
@@ -622,8 +623,8 @@ class HandControl:
         if not cap.isOpened():
             cap.release()
             raise GestureError(f"{name} wouldn't open. Is another app using it?")
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.capture[0])
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.capture[1])
         tracker = Tracker(self.model)
         self.camera_name, self.problem = name, ""
         self._stop.clear()
@@ -791,14 +792,14 @@ class HandControl:
                         self.problem = f"{self.camera_name} stopped sending pictures"
                         break
                     continue
+                if self.route == "hud" and self.hud_sink is not None:
+                    st.jpeg = small_jpeg(frame)  # the full picture, for the camera view only: held in memory, sent to the local page, never saved
                 h, w = frame.shape[:2]
                 if w > 640:
-                    frame = cv2.resize(frame, (640, round(h * 640 / w)))
+                    frame = cv2.resize(frame, (640, round(h * 640 / w)))  # hand tracking works on a smaller one
                     h, w = frame.shape[:2]
                 t0 = time.monotonic()
                 rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                if self.route == "hud" and self.hud_sink is not None:
-                    st.jpeg = small_jpeg(frame)  # for the camera view only: held in memory, sent to the local page, never saved
                 del frame
                 found = tracker.hands(rgb)
                 del rgb

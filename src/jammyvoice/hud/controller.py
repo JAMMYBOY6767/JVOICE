@@ -122,6 +122,7 @@ class HudController:
         if not h.running:
             from jammyvoice.tools.gesture import GestureError
 
+            h.capture = (1280, 720)  # a sharp picture to look at; tracking works on a downsized copy
             try:
                 await self._run(h.start)
             except GestureError as e:
@@ -133,7 +134,7 @@ class HudController:
         if h is None or prev is None:
             return
         was_running, route = prev
-        h.route, h.hud_sink, h.skip_pids = route, None, set()
+        h.route, h.hud_sink, h.skip_pids, h.capture = route, None, set(), (640, 480)
         if h.running and not was_running:
             await self._run(h.stop)
         self._prev = None

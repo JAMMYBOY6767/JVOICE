@@ -25,13 +25,14 @@ let ws = null;
 let bitmap = null;
 let hands = [];
 let points = []; // fingertips of hands that are pointing: the only ones that pick a tab by hovering
+let pinches = []; // where hands that are pinching right now hold on: how a window is dragged
 let mirror = true;
 let W = 0, H = 0;
 let lastDraw = 0;
 
-const menu = { open: false, x: 0, y: 0, since: 0, hover: -1, dwellStart: 0, dwellDone: false, active: -1 };
-let pcTimer = 0;
-let clockTimer = 0;
+const menu = { open: false, x: 0, y: 0, since: 0, hover: -1, dwellStart: 0, dwellDone: false };
+const windows = new Map(); // tab id -> { el, body, note, timer }: each tab is a window you can drag
+let grab = null; // { id, dx, dy } while a pinch (or the mouse) holds a window
 
 function send(msg) {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
@@ -132,7 +133,7 @@ function drawMenu(now) {
   TABS.forEach((tab, i) => {
     const a0 = START + i * SPAN + gap, a1 = START + (i + 1) * SPAN - gap;
     arcPath(R_IN, R_OUT, a0, a1);
-    const on = i === menu.hover, active = i === menu.active;
+    const on = i === menu.hover, active = windows.has(tab.id);
     ctx.fillStyle = on ? "rgba(205, 240, 255, 0.40)" : active ? "rgba(190, 232, 255, 0.30)" : "rgba(150, 212, 250, 0.18)";
     ctx.fill();
     ctx.lineWidth = active || on ? 2 : 1;
@@ -158,7 +159,7 @@ function drawMenu(now) {
   ctx.fillStyle = "rgba(240, 251, 255, 0.95)";
   ctx.font = "300 15px 'Segoe UI Variable Display', 'Segoe UI', sans-serif";
   ctx.textAlign = "center";
-  ctx.fillText(menu.active >= 0 ? TABS[menu.active].label : "Menu", menu.x, menu.y + 5);
+  ctx.fillText(menu.hover >= 0 ? TABS[menu.hover].label : "Menu", menu.x, menu.y + 5);
   if (menu.hover >= 0 && menu.dwellStart && !menu.dwellDone) {
     const p = Math.min(1, (now - menu.dwellStart) / dwellFor(menu.hover));
     ctx.beginPath();
@@ -181,23 +182,20 @@ function placeMenu(cx, cy, f) {
   menu.hover = -1;
   menu.dwellStart = 0;
   setHint();
-  placePanel();
 }
 
-function closeMenu() {
+function closeMenu() { // the windows stay where they are
   menu.open = false;
-  menu.active = -1;
   menu.hover = -1;
   menu.dwellStart = 0;
-  hidePanel();
   setHint();
 }
 
 function pick(i) {
   const tab = TABS[i];
   if (tab.id === "exit") { send({ type: "exit" }); return; }
-  menu.active = i;
-  showTab(tab.id);
+  if (windows.has(tab.id)) closeWindow(tab.id); // picking an open tab shuts its window
+  else openWindow(tab.id);
 }
 
 function dwellFor(i) {
@@ -222,30 +220,122 @@ function hoverStep(f, now) {
   }
 }
 
-// ---------- the panel ----------
-function placePanel() {
-  const p = $("panel");
-  const w = 340;
-  const right = menu.x + R_OUT + 36 + w < W;
-  p.style.left = `${right ? menu.x + R_OUT + 36 : Math.max(12, menu.x - R_OUT - 36 - w)}px`;
-  const h = p.hidden ? 300 : p.offsetHeight;
-  p.style.top = `${Math.max(12, Math.min(H - h - 12, menu.y - 120))}px`; // never off the bottom
+// ---------- the windows ----------
+const WIN_W = 340;
+
+function spot() {
+  // beside the ring (the right if there's room), each new one a little lower so they don't hide each other
+  const n = windows.size;
+  const right = menu.x + R_OUT + 36 + WIN_W < W;
+  const x = right ? menu.x + R_OUT + 36 : menu.x - R_OUT - 36 - WIN_W;
+  return [x + (right ? 1 : -1) * n * 24, menu.y - 120 + n * 36];
+}
+
+function moveWindow(id, x, y) {
+  const w = windows.get(id);
+  if (!w) return;
+  const r = w.el.getBoundingClientRect();
+  w.el.style.left = `${Math.max(8, Math.min(W - r.width - 8, x))}px`;
+  w.el.style.top = `${Math.max(8, Math.min(H - Math.min(r.height, H - 16) - 8, y))}px`;
+}
+
+function windowAt(x, y) {
+  let hit = null;
+  for (const [id, w] of windows) { // later windows are on top
+    const r = w.el.getBoundingClientRect();
+    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) hit = id;
+  }
+  return hit;
+}
+
+function closeHit(x, y) {
+  for (const [id, w] of windows) {
+    const r = w.el.querySelector(".x").getBoundingClientRect();
+    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return id;
+  }
+  return null;
+}
+
+function openWindow(id) {
+  const el = document.createElement("section");
+  el.className = "window glass";
+  const head = document.createElement("div");
+  head.className = "head";
+  const title = document.createElement("h2");
+  title.textContent = TABS.find((t) => t.id === id).label;
+  const x = document.createElement("button");
+  x.className = "x";
+  x.type = "button";
+  x.textContent = "\u2715";
+  x.setAttribute("aria-label", `Close ${title.textContent}`);
+  head.append(title, x);
+  const body = document.createElement("div");
+  const note = document.createElement("p");
+  note.className = "note";
+  el.append(head, body, note);
+  const w = { el, body, note, title, timer: 0 };
+  windows.set(id, w);
+  $("windows").append(el);
+  const [px, py] = spot();
+  moveWindow(id, px, py);
+  // the mouse drags it by the title and closes it with the cross
+  x.addEventListener("click", (e) => { e.stopPropagation(); closeWindow(id); });
+  head.addEventListener("pointerdown", (e) => {
+    if (e.target === x) return;
+    const r = el.getBoundingClientRect();
+    grab = { id, dx: e.clientX - r.left, dy: e.clientY - r.top, mouse: true };
+    el.classList.add("held");
+    head.setPointerCapture(e.pointerId);
+  });
+  head.addEventListener("pointermove", (e) => { if (grab && grab.mouse && grab.id === id) moveWindow(id, e.clientX - grab.dx, e.clientY - grab.dy); });
+  head.addEventListener("pointerup", () => { if (grab && grab.mouse) letGo(); });
+  if (id === "clock") fillClock(w);
+  else {
+    w.note.textContent = "Loading";
+    send({ type: "tab", id });
+    if (id === "pc") w.timer = setInterval(() => send({ type: "tab", id: "pc" }), 3000);
+  }
   setHint();
 }
 
-function hidePanel() {
-  $("panel").hidden = true;
+function closeWindow(id) {
+  const w = windows.get(id);
+  if (!w) return;
+  clearInterval(w.timer);
+  w.el.remove();
+  windows.delete(id);
+  if (grab && grab.id === id) grab = null;
   setHint();
-  clearInterval(pcTimer);
-  clearInterval(clockTimer);
-  pcTimer = clockTimer = 0;
 }
 
-function fillPanel(title, rows, note) {
-  const body = $("panel-body");
-  body.className = "";
-  body.replaceChildren();
-  $("panel-title").textContent = title;
+function letGo() {
+  if (grab && windows.has(grab.id)) windows.get(grab.id).el.classList.remove("held");
+  grab = null;
+}
+
+// a pinch picks up the window under it and carries it until the fingers open
+function dragStep(f) {
+  if (grab && grab.mouse) return;
+  if (!pinches.length) { if (grab) letGo(); return; }
+  const [x, y] = toScreen(pinches[0], f);
+  if (!grab) {
+    if (menu.open && sectorAt(x, y) >= 0) return; // a pinch on the ring picks a tab, not a window
+    const id = windowAt(x, y);
+    if (!id || closeHit(x, y)) return;
+    const r = windows.get(id).el.getBoundingClientRect();
+    grab = { id, dx: x - r.left, dy: y - r.top, mouse: false };
+    windows.get(id).el.classList.add("held");
+    $("windows").append(windows.get(id).el); // on top
+  }
+  moveWindow(grab.id, x - grab.dx, y - grab.dy);
+}
+
+function fillWindow(id, title, rows, note) {
+  const w = windows.get(id);
+  if (!w) return;
+  w.title.textContent = title;
+  w.body.className = "";
+  w.body.replaceChildren();
   for (const r of rows) {
     const row = document.createElement("div");
     row.className = "row";
@@ -264,51 +354,32 @@ function fillPanel(title, rows, note) {
       bar.append(fill);
       row.append(bar);
     }
-    body.append(row);
+    w.body.append(row);
   }
-  $("panel-note").textContent = note || "";
-  $("panel").hidden = false;
-  placePanel();
+  w.note.textContent = note || "";
 }
 
-function showClock() {
-  const body = $("panel-body");
-  $("panel-title").textContent = "Clock";
-  $("panel-note").textContent = "";
-  body.className = "clock";
+function fillClock(w) {
+  w.body.className = "clock";
   const time = document.createElement("div");
   const date = document.createElement("div");
   time.className = "time";
   date.className = "date";
-  body.replaceChildren(time, date);
+  w.body.replaceChildren(time, date);
+  w.note.textContent = "";
   const tick = () => {
     const d = new Date();
     time.textContent = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
     date.textContent = d.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", year: "numeric" });
   };
   tick();
-  clockTimer = setInterval(tick, 1000);
-  $("panel").hidden = false;
-  placePanel();
-}
-
-function showTab(id) {
-  clearInterval(pcTimer);
-  clearInterval(clockTimer);
-  pcTimer = clockTimer = 0;
-  placePanel();
-  if (id === "clock") { showClock(); return; }
-  const title = TABS.find((t) => t.id === id).label;
-  fillPanel(title, [], "Loading");
-  send({ type: "tab", id });
-  if (id === "pc") pcTimer = setInterval(() => send({ type: "tab", id: "pc" }), 3000);
+  w.timer = setInterval(tick, 1000);
 }
 
 function onData(m) {
-  const tab = menu.active >= 0 ? TABS[menu.active].id : null;
-  if (!menu.open || m.id !== tab) return; // an old answer for a tab that's no longer showing
-  if (m.error) fillPanel(m.title || tab, [], m.error);
-  else fillPanel(m.title || tab, m.rows || [], m.rows && m.rows.length ? "" : "Nothing to show");
+  if (!windows.has(m.id)) return; // an old answer for a window that's been closed
+  if (m.error) fillWindow(m.id, m.title || m.id, [], m.error);
+  else fillWindow(m.id, m.title || m.id, m.rows || [], m.rows && m.rows.length ? "" : "Nothing to show");
 }
 
 // ---------- banner, toast, hints ----------
@@ -339,10 +410,11 @@ function toast(text) {
 }
 
 function setHint() {
-  $("hint").hidden = !$("panel").hidden; // the panel needs the room
   $("hint").textContent = menu.open
     ? "Point a fingertip at a tab and hold, or pinch it. Make a fist to close the menu."
-    : "Hold out both hands to open the menu.";
+    : windows.size
+      ? "Pinch a window and move your hand to drag it. Hold out both hands for the menu."
+      : "Hold out both hands to open the menu.";
 }
 
 function status(text, on) {
@@ -356,10 +428,12 @@ function onEvents(events) {
   for (const ev of events || []) {
     if (ev.type === "palms") placeMenu(ev.x, ev.y, f);
     else if (ev.type === "fist" && menu.open) closeMenu();
-    else if (ev.type === "tap" && menu.open) {
+    else if (ev.type === "tap") {
       const [x, y] = toScreen([ev.x, ev.y], f);
-      const s = sectorAt(x, y);
-      if (s >= 0) pick(s);
+      const cross = closeHit(x, y);
+      const s = menu.open ? sectorAt(x, y) : -1;
+      if (cross) closeWindow(cross);
+      else if (s >= 0) pick(s);
     }
   }
 }
@@ -370,6 +444,7 @@ function onBinary(buf) {
   try { head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n))); } catch { return; }
   hands = head.hands || [];
   points = head.points || [];
+  pinches = head.pinches || [];
   mirror = head.mirror !== false;
   if (buf.byteLength > 4 + n) {
     createImageBitmap(new Blob([buf.slice(4 + n)], { type: "image/jpeg" })).then((b) => {
@@ -418,6 +493,7 @@ canvas.addEventListener("click", (e) => {
 window.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if (menu.open) closeMenu();
+  else if (windows.size) closeWindow([...windows.keys()].pop());
   else send({ type: "exit" });
 });
 window.addEventListener("beforeunload", () => send({ type: "closing" }));
@@ -429,6 +505,7 @@ function frame(now) {
   lastDraw = now;
   const f = fit();
   hoverStep(f, now);
+  dragStep(f);
   drawCamera(f);
   drawHands(f);
   drawMenu(now);

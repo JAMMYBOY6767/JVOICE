@@ -300,14 +300,18 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
                           show="\n".join(h.title for h in items[:5]))
 
     async def weather(x: A.Weather) -> ToolResult:
-        town = x.place or get_home()
+        home = get_home()
+        town = x.place or home
+        if x.place and home and web.split_place(home)[0].lower() == x.place.strip().lower():
+            town = home  # "weather in Gainsborough" means the one the user lives in, county and all
         if not town:
             return ToolResult(False, {"error": "no town"},
                               f"Which town, {a}? You can set your home town in Settings.")
         key = town.strip().lower()
         try:
             if key not in places:
-                place = web.parse_geocode((await get(web.geocode_url(town)))[2])
+                name, hints = web.split_place(town)
+                place = web.parse_geocode((await get(web.geocode_url(name, 10 if hints else 1)))[2], hints)
                 if place is None:
                     return ToolResult(False, {"error": "unknown place"}, f"I don't know where {town} is, {a}.")
                 places[key] = place

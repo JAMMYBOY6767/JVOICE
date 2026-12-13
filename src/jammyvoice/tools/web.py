@@ -239,18 +239,34 @@ class Place:
     lon: float
 
 
-def geocode_url(name: str) -> str:
+def split_place(town: str) -> tuple[str, list[str]]:
+    """"Gainsborough, Lincolnshire, England" -> ("Gainsborough", ["lincolnshire", "england"]): the geocoder
+    only understands the town's name; the rest says which one of the many towns of that name is meant."""
+    parts = [p.strip() for p in town.split(",") if p.strip()]
+    return (parts[0] if parts else town.strip()), [p.lower() for p in parts[1:]]
+
+
+def geocode_url(name: str, count: int = 1) -> str:
     return "https://geocoding-api.open-meteo.com/v1/search?" + urllib.parse.urlencode(
-        {"name": name, "count": 1, "language": "en", "format": "json"})
+        {"name": name, "count": count, "language": "en", "format": "json"})
 
 
-def parse_geocode(body: bytes) -> Place | None:
+def parse_geocode(body: bytes, hints: list[str] | None = None) -> Place | None:
+    """The first result, or with hints (county, country...) the one that matches the most of them."""
     try:
-        r = (json.loads(body).get("results") or [None])[0]
+        results = [r for r in (json.loads(body).get("results") or []) if isinstance(r, dict)]
     except (ValueError, AttributeError):
         return None
-    if not r:
+    if not results:
         return None
+    r = results[0]
+    if hints:
+        def score(res: dict) -> int:
+            where = " ".join(str(res.get(k) or "") for k in
+                             ("admin1", "admin2", "admin3", "admin4", "country", "country_code")).lower()
+            return sum(1 for h in hints if h in where)
+
+        r = max(results, key=score)  # max keeps the first of equals: the geocoder lists bigger places first
     # two decimals is about a kilometre: enough for weather, no more precise than that
     return Place(r.get("name", ""), round(float(r["latitude"]), 2), round(float(r["longitude"]), 2))
 

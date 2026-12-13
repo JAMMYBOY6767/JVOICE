@@ -197,3 +197,22 @@ async def test_ask_web_reads_the_top_page_and_marks_it_untrusted():
     assert res.ok and res.data["page"]["site"] == "beebom.com" and "Treasure Hunters" in res.data["page"]["text"]
     assert r.get("ask_web").untrusted_output
     assert not [c for c in p.calls if c[0] == "launch"]  # the browser stays shut
+
+
+GAINS = (b'{"results": ['
+         b'{"name": "Gainsborough", "latitude": 50.1, "longitude": -105.0, "admin1": "Saskatchewan", "country": "Canada"},'
+         b'{"name": "Gainsborough", "latitude": 53.4, "longitude": -0.77, "admin1": "England", "admin2": "Lincolnshire",'
+         b' "country": "United Kingdom"}]}')
+
+
+def test_split_place_keeps_the_name_and_the_clues():
+    assert web.split_place("Gainsborough, Lincolnshire, England") == ("Gainsborough", ["lincolnshire", "england"])
+    assert web.split_place("  Manchester ") == ("Manchester", [])
+
+
+def test_geocode_uses_the_county_and_country_to_pick_the_right_town():
+    assert web.parse_geocode(GAINS) == web.Place("Gainsborough", 50.1, -105.0)  # no clues: the first
+    right = web.parse_geocode(GAINS, ["lincolnshire", "england"])
+    assert (right.lat, right.lon) == (53.4, -0.77)
+    assert web.parse_geocode(GAINS, ["narnia"]).lat == 50.1  # clues that match nothing: still the first
+    assert "count=10" in web.geocode_url("Gainsborough", 10) and "count=1&" in web.geocode_url("X")

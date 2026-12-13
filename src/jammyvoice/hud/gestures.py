@@ -7,7 +7,8 @@ before any mirroring: the page flips them.
 Events (each frame also carries the points to draw):
   palms   both open palms held PALMS_S: open (or move) the ring menu at x, y (between the hands)
   tap     a pinch begins: x, y is the index fingertip
-  (and "points": the index fingertips of hands that are pointing: only those pick a tab by hovering)
+  (and "points": the index fingertips of hands that are pointing: only those pick a tab by hovering;
+   "pinches": where each hand that is pinching right now holds on, which is how a window is dragged)
   fist    one fist held FIST_S (cancel / close the menu)
   clap    the hands, at least CLAP_FAR apart a moment ago, meet near the middle of the picture
 """
@@ -17,7 +18,7 @@ from collections import deque
 from collections.abc import Sequence
 
 from jammyvoice.holodeck.gestures import FINGERS, MIDDLE_MCP, curled, extended, is_fist, is_open_palm
-from jammyvoice.tools.gesture import INDEX_TIP, Pinch, pinch_ratio
+from jammyvoice.tools.gesture import INDEX_TIP, Pinch, pinch_point, pinch_ratio
 
 Point = tuple[float, float]
 
@@ -111,5 +112,7 @@ class HudGestures:
             events.append({"type": "clap"})
 
         points = [[round(h[INDEX_TIP][0], 3), round(h[INDEX_TIP][1], 3)] for h in hands if is_pointing(h)]
+        pinches = [[round(pinch_point(h)[0], 3), round(pinch_point(h)[1], 3)]
+                   for i, h in enumerate(hands) if self._was_pinched[i]]
         return {"hands": [[[round(x, 3), round(y, 3)] for x, y in h] for h in found], "points": points,
-                "events": events}
+                "pinches": pinches, "events": events}

@@ -292,3 +292,13 @@ async def test_a_failing_tab_says_so_instead_of_staying_blank():
 
 async def _bad():
     return ToolResult(False, {"error": "x"}, "I couldn't get the weather: no network, sir.")
+
+
+async def test_the_view_asks_for_a_sharp_picture_and_gives_it_back():
+    hands = FakeHands()
+    hands.capture = (640, 480)
+    c, _, _ = make(hands)
+    await c.open()
+    assert hands.capture == (1280, 720)
+    await c.close()
+    assert hands.capture == (640, 480)

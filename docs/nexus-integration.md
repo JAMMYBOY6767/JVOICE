@@ -292,7 +292,26 @@ No implementation is planned yet. When NEXUS has a stable first slice, this orde
      folder and are rebuilt from the vault, so deleting them loses nothing and Obsidian never sees them.
    - Both programs read the vault path from their own config, defaulting to the same folder.
 
-**Still open:**
+5. **AUTOPILOT's limits** (chosen by Claude on your instruction "do what is best"):
+   - **Free to work, without asking,** only inside its own workspace folder (proposed: `Documents/NEXUS/workspace`)
+     and inside a project folder you name for that job ("work on JVOICE" grants that repo, for that job only).
+   - **Always on its own git branch** (`nexus/<job>`). It commits there freely, but never merges, never pushes,
+     never force-pushes and never touches `main`. You review and merge, which makes every change undoable.
+   - **May run** the project's own tests, linters and build, and install packages into the *project's* virtual
+     environment. It never installs anything system-wide: that goes through JARVIS's `install_software`, which
+     always asks.
+   - **Never:** delete outside its workspace, read or write `.env` or other secret files, change system
+     settings, or send messages and email (the same hard blocks as JARVIS).
+   - **Network:** package registries and reading GitHub and documentation. Publishing anything asks first.
+   - **Spending limits per job:** a time limit and a model-call budget, after which it stops in
+     `waiting_for_user`.
+6. **Spoken updates** (chosen the same way):
+   - **Spoken:** finished (one short line, with "shall I read it?"), failed (one line saying why), and
+     needs-you (always, because the job is stuck until you answer).
+   - **Silent, on screen only:** queued, started and progress.
+   - Never spoken over a conversation, a game or music you are actively using: queued until idle. Several at once
+     are merged into one line ("Two NEXUS jobs have finished").
+   - "Jarvis, quiet NEXUS" mutes finished and failed until you ask again; needs-you still shows on screen.
 
-5. **Autonomy limits for AUTOPILOT:** which directories and tools may it use without asking each time?
-6. **Spoken updates:** which events deserve speech (finished, failed, needs you) and which stay silent?
+All questions are now answered. The design can move to the build order in section 9 when NEXUS has a first
+working slice.

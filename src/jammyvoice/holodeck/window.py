@@ -1,4 +1,4 @@
-"""The Holodeck's window: a Chromium browser (Edge, Brave, Chrome) in app mode with its own profile (never the user's browsing profile).
+"""The Holodeck's window: the default Chromium browser (Edge, Brave, Chrome...) in app mode with its own profile (never the user's browsing profile).
 
 Full screen, or Hybrid: a floating, always-on-top window over the right 45% of the screen.
 """
@@ -46,8 +46,36 @@ def _app_path(exe: str) -> Path | None:
     return None
 
 
+def default_browser() -> Path | None:
+    """The program Windows opens web links with, when it is a Chromium browser (the only kind that does --app)."""
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"SOFTWARE\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice") as k:
+            prog = winreg.QueryValueEx(k, "ProgId")[0]
+        with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, rf"{prog}\shell\open\command") as k:
+            cmd = winreg.QueryValue(k, None)
+    except (ImportError, OSError):
+        return None
+    return browser_from_command(cmd)
+
+
+def browser_from_command(cmd: str) -> Path | None:
+    """'"C:\\...\\brave.exe" --single-argument %1' -> that exe, if it is one of the Chromium browsers we know."""
+    cmd = cmd.strip()
+    exe = cmd[1:cmd.index('"', 1)] if cmd.startswith('"') and '"' in cmd[1:] else cmd.split(" ")[0]
+    p = Path(exe)
+    if p.name.lower() in {b[0] for b in BROWSERS} and p.is_file():
+        return p
+    return None
+
+
 def find_browser() -> Path | None:
-    """Edge first, then Brave, Chrome, Vivaldi: the first one installed."""
+    """The user's own default browser if it is a Chromium one, else the first of Edge, Brave, Chrome, Vivaldi installed."""
+    d = default_browser()
+    if d is not None:
+        return d
     for exe, places in BROWSERS:
         p = _app_path(exe)
         if p is not None:

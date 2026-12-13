@@ -83,3 +83,15 @@ def test_close_sends_wm_close(tmp_path):
     w.open("http://127.0.0.1:8768/#c", "full")
     w.close()
     assert wins.closed == [77] and not w.is_open()
+
+
+def test_browser_from_the_default_handler_command(tmp_path):
+    from jammyvoice.holodeck.window import browser_from_command
+
+    brave = tmp_path / "brave.exe"
+    brave.write_text("x")
+    ff = tmp_path / "firefox.exe"
+    ff.write_text("x")
+    assert browser_from_command(f'"{brave}" --single-argument %1') == brave
+    assert browser_from_command(f'"{ff}" -osint -url "%1"') is None  # not Chromium: no --app mode
+    assert browser_from_command('"C:\\nope\\brave.exe" %1') is None  # not there

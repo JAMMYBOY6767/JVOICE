@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JARVIS Hand View</title>
+<link rel="stylesheet" href="/static/style.css">
+<script type="module" src="/static/hud.js"></script>
+</head>
+<body>
+<canvas id="view" aria-label="Your camera with your hands drawn on it"></canvas>
+
+<section id="panel" class="glass" hidden>
+  <h2 id="panel-title"></h2>
+  <div id="panel-body"></div>
+  <p id="panel-note"></p>
+</section>
+
+<div id="banner" class="glass" hidden role="alert"><span id="banner-text"></span><i id="banner-bar"></i></div>
+<div id="toast" class="glass" hidden></div>
+
+<p id="hint"></p>
+<p id="status"><span id="status-dot"></span><span id="status-text">Connecting</span></p>
+
+<section id="offline" class="glass" hidden>
+  <h2>Jarvis isn't connected</h2>
+  <p>Trying again every two seconds. If this stays, say "show the hand camera" to open it again.</p>
+</section>
+</body>
+</html>

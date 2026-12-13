@@ -250,6 +250,7 @@ class Assistant:
         self._register_cad()
         self._register_hands()
         self._register_holodeck()
+        self._register_hud()
         self._register_phone()
         self._register_install()
         self.tutor = Tutor(cfg.tutorial, cfg.brain.address, self._tutor_fingerprint, self._tutor_look,
@@ -1982,6 +1983,38 @@ class Assistant:
                                                            lookup=lookup)
         set_holodeck_open(lambda: self.holodeck.is_open)
         register_holodeck(self.registry, self.holodeck, self.cfg.brain.address, notices)
+
+    def _register_hud(self) -> None:
+        """The hand camera view: the camera with your hand skeleton and a ring menu. Its server starts when it opens."""
+        from jammyvoice.brain.fastpath import set_hud_open
+        from jammyvoice.holodeck.server import HoloServer
+        from jammyvoice.holodeck.window import BrowserWindow
+        from jammyvoice.hud.controller import HudController, clean_event
+        from jammyvoice.hud.tool import register_hud
+
+        root = self.root if self.root is not None else Path(".")
+        data = root / "data" / "hud"
+        notices: list[str] = []
+        holder: dict = {}
+        server = HoloServer(Path(__file__).parents[1] / "hud" / "web", data / "unused", self.cfg.hud.port,
+                            lambda ev: holder["ctl"].on_page_event(ev), clean=clean_event)
+
+        def notice(text: str) -> None:
+            pass  # the view shows everything itself (the confirm banner, what was closed); nothing is queued to be spoken
+
+        async def close_holodeck() -> None:
+            if self.holodeck.is_open:
+                await self.holodeck.close()
+
+        async def close_hud() -> None:
+            if self.hud.is_open:
+                await self.hud.close()
+
+        self.hud = holder["ctl"] = HudController(self.cfg.hud, server, BrowserWindow(data / "browser", title="JARVIS Hand View"),
+                                                 self.hands, notice, registry=self.registry, rival=close_holodeck)
+        self.holodeck.rival = close_hud
+        set_hud_open(lambda: self.hud.is_open)
+        register_hud(self.registry, self.hud, self.cfg.brain.address, notices)
 
     def _register_install(self) -> None:
         from jammyvoice.tools.install import register_install

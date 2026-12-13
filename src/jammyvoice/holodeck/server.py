@@ -68,9 +68,11 @@ def inside(base: Path, rel: str) -> Path | None:
 
 class HoloServer:
     def __init__(self, web_dir: Path, models_dir: Path, port: int, on_event: Callable[[dict], None],
-                 now: Callable[[], float] = time.monotonic):
+                 now: Callable[[], float] = time.monotonic,
+                 clean: Callable[[object], dict | None] | None = None):
         self.web, self.models, self.port = Path(web_dir), Path(models_dir), port
         self.on_event, self._now = on_event, now
+        self._clean = clean or clean_event  # what this page may say (the hand camera page says other things)
         self._codes: dict[str, float] = {}
         self._session: str | None = None
         self._server = None
@@ -124,6 +126,16 @@ class HoloServer:
             return False
         try:
             await link.send(json.dumps(msg))
+            return True
+        except Exception:  # noqa: BLE001 -- the page went away
+            return False
+
+    async def send_bytes(self, data: bytes) -> bool:
+        link = self._link
+        if link is None:
+            return False
+        try:
+            await link.send(data)
             return True
         except Exception:  # noqa: BLE001 -- the page went away
             return False
@@ -183,7 +195,7 @@ class HoloServer:
         try:
             async for raw in conn:
                 try:
-                    ev = clean_event(json.loads(raw))
+                    ev = self._clean(json.loads(raw))
                 except ValueError:
                     continue
                 if ev is not None:

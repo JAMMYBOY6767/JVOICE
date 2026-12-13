@@ -53,6 +53,7 @@ class HolodeckController:
         self._watch_s = watch_s
         self._started = False
         self._open = False
+        self.rival = None  # async: closes whatever else wants the hands (the hand camera view)
         self.mode: Mode = "full"
         self._prev_hands: tuple[bool, str] | None = None
         self._watch: asyncio.Task | None = None
@@ -84,6 +85,8 @@ class HolodeckController:
             if mode != self.mode:
                 return await self.set_mode(mode)
             return "The Holodeck is already open"
+        if self.rival is not None:
+            await self.rival()
         await self._open_window(mode)
         self._open = True
         await self._hands_in()

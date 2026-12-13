@@ -452,6 +452,15 @@ _HOLO_OPEN: list[tuple[re.Pattern, Callable[[re.Match], dict]]] = [  # only whil
 ]
 _holo_open: Callable[[], bool] = lambda: False
 
+# the hand camera view
+_HUD_ON = re.compile(r"(?:show|open|start|turn on|activate|bring up|launch)(?: me)?(?: the)? hand (?:camera|hud|menu|view)"
+                     r"(?: view)?(?: please)?|hand (?:camera|hud|menu|view)(?: view)?(?: on)?(?: please)?"
+                     r"|(?:show|open|start)(?: me)?(?: the)? camera view(?: please)?")
+_HUD_OFF = re.compile(r"(?:close|hide|stop|turn off|exit|end|leave|shut)(?: down)?(?: the)? hand (?:camera|hud|menu|view)"
+                      r"(?: view)?(?: please)?|hand (?:camera|hud|menu|view)(?: view)? off")
+_HUD_OFF_OPEN = re.compile(r"(?:close|hide|stop|turn off|exit|end|leave)(?: the)? (?:camera|hud|menu|view|camera view)(?: please)?")
+_hud_open: Callable[[], bool] = lambda: False
+
 
 # hand control: modes, and (only while the hand is the mouse) clicks by voice
 _HAND_MODE: list[tuple[re.Pattern, dict]] = [
@@ -494,6 +503,20 @@ def set_holodeck_open(fn: Callable[[], bool]) -> None:
     _holo_open = fn
 
 
+def set_hud_open(fn: Callable[[], bool]) -> None:
+    """The assistant says whether the hand camera view is open: "close the camera" only means it then."""
+    global _hud_open
+    _hud_open = fn
+
+
+def _hud(t: str) -> FastIntent | None:
+    if _HUD_OFF.fullmatch(t) or (_hud_open() and _HUD_OFF_OPEN.fullmatch(t)):
+        return FastIntent("hand_hud", {"on": False})
+    if _HUD_ON.fullmatch(t):
+        return FastIntent("hand_hud", {"on": True})
+    return None
+
+
 def _holodeck(t: str) -> FastIntent | None:
     if _holo_open():
         for rx, make in _HOLO_OPEN:
@@ -519,6 +542,9 @@ def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
     holo = _holodeck(t)
     if holo is not None:
         return holo
+    hud = _hud(t)
+    if hud is not None:
+        return hud
     if not _holo_open():  # with the Holodeck open the hands are its, not the mouse's
         hand = _hands(t)
         if hand is not None:

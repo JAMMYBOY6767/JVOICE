@@ -161,6 +161,8 @@ safety:
     model_3d_edit: SAFE      # changes the last 3D model as a new file beside it
     hand_control: SAFE       # moves and resizes windows by pinching at the camera; frames stay in memory
     holodeck: SAFE           # 3D models from Sketchfab in Edge (this PC only); downloads only when you ask
+    hand_hud: SAFE           # the camera with your hand skeleton and a ring menu (News, PC, Clock, Weather)
+    close_all_apps: CONFIRM  # politely closes every open app; a double clap in the hand camera view asks too
     phone_open_music: SAFE   # Jammy Mobile: opens YouTube Music / Amazon Music on the phone at a search
     pair_phone: CONFIRM      # shows a 6-digit code that lets a phone connect
     phones_forget: CONFIRM   # unpairs every phone

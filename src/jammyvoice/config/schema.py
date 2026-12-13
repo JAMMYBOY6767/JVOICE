@@ -287,6 +287,14 @@ class HolodeckConfig(_S):
     calibration: list[float] | None = None  # "recalibrate hands": [x0, y0, x1, y1] of the camera picture
 
 
+class HudConfig(_S):
+    """The hand camera view: the camera with your hand skeleton and a ring menu, on this PC only."""
+    port: int = 8769  # its own server on 127.0.0.1; never forwarded to phones
+    # apps a clap never closes (Jarvis itself, the HUD and the desktop shell are always kept)
+    keep: list[str] = ["explorer.exe", "claude.exe", "searchhost.exe", "startmenuexperiencehost.exe",
+                       "shellexperiencehost.exe", "textinputhost.exe"]
+
+
 class AppConfig(_S):
     audio: AudioConfig = AudioConfig()
     wake: WakeConfig = WakeConfig()
@@ -301,6 +309,7 @@ class AppConfig(_S):
     commands: CommandsConfig = CommandsConfig()
     safety: SafetyConfig = SafetyConfig()
     ui: UiConfig = UiConfig()
+    hud: HudConfig = HudConfig()
     api: ApiConfig = ApiConfig()
     spotify: SpotifyConfig = SpotifyConfig()
     tutorial: TutorialConfig = TutorialConfig()

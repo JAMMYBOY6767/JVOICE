@@ -466,6 +466,16 @@ def missing_parts(model: Path) -> list[str]:
 
 
 # ---------- the running loop ----------
+def small_jpeg(frame, width: int = 320, quality: int = 60) -> bytes | None:
+    """The camera picture shrunk for the hand camera view's page."""
+    import cv2
+
+    h, w = frame.shape[:2]
+    small = cv2.resize(frame, (width, max(1, round(h * width / w)))) if w > width else frame
+    ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, quality])
+    return buf.tobytes() if ok else None
+
+
 class NewestFrame:
     """Reads the camera on its own thread and keeps only the newest picture.
 
@@ -546,10 +556,12 @@ class HandControl:
         # what the hands do: "pointer" is the mouse, "desktop" grabs windows (window mode), "holodeck" is the
         # Holodeck's. desk_route is the one on the desktop, which the Holodeck hands back to.
         self.desk_route: Literal["pointer", "desktop"] = "pointer" if mode != "windows" else "desktop"
-        self.route: Literal["pointer", "desktop", "holodeck"] = self.desk_route
+        self.route: Literal["pointer", "desktop", "holodeck", "hud"] = self.desk_route
         self._mouse = mouse
         self._pointer = None
         self.holo_sink: Callable[[dict], None] | None = None
+        # the hand camera view: (frame with the hands' points and events, a small JPEG of the camera or None)
+        self.hud_sink: Callable[[dict, bytes | None], None] | None = None
         self.holo_box: tuple[float, float, float, float] | None = None
         self.skip_pids: set[int] = set()
         self._recording: list[Point] | None = None
@@ -634,7 +646,7 @@ class HandControl:
             other=ScreenMap(*scr, mirror=self.mirror, margin=self.margin),
             grab=Grabber(wins), pa=Pinch(), pb=Pinch(), pr=Pinch(), last_main=None, last_seen=time.monotonic(),
             pointer=Pointer(self._mouse or RealMouse()),
-            holo=None, holo_box=None, hands_seen=0)
+            holo=None, holo_box=None, hands_seen=0, hud=None, jpeg=None)
 
     def _process(self, st: SimpleNamespace, found, w: int, h: int, now: float) -> None:
         """One camera picture's worth of hands."""
@@ -642,6 +654,9 @@ class HandControl:
             st.pointer.release()  # the mouse button never stays down when the hands go elsewhere
         if self.route == "holodeck" and self.holo_sink is not None:
             self._to_holodeck(st, found, w / h, now)
+            return
+        if self.route == "hud" and self.hud_sink is not None:
+            self._to_hud(st, found, w / h, now)
             return
         if self.route == "pointer":
             self._pointer_step(st, found, w / h, now)
@@ -715,6 +730,25 @@ class HandControl:
         st.pointer.update(PointerHand(pos, left, right, fist), other, now)
         self.cursor(pos[0], pos[1], PINCHED if left else OPEN)
 
+    def _to_hud(self, st: SimpleNamespace, found, aspect: float, now: float) -> None:
+        from jammyvoice.hud.gestures import HudGestures
+
+        if st.grab.holding:
+            st.grab.drop()
+        if st.hud is None:
+            st.hud = HudGestures()
+            self.cursor(0, 0, NO_HAND)  # the desktop dot hides while the camera view has the hands
+        if found:
+            st.hands_seen += 1
+            st.last_seen = now
+        try:
+            frame = st.hud.update(found, aspect, now)
+            frame["mirror"] = self.mirror
+            self.hud_sink(frame, st.jpeg)
+        except Exception:  # noqa: BLE001 -- a sink problem mustn't stop the camera
+            log.exception("hand camera frame failed")
+        st.jpeg = None
+
     def _to_holodeck(self, st: SimpleNamespace, found, aspect: float, now: float) -> None:
         from jammyvoice.holodeck.gestures import HoloGestures
 
@@ -763,6 +797,8 @@ class HandControl:
                     h, w = frame.shape[:2]
                 t0 = time.monotonic()
                 rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                if self.route == "hud" and self.hud_sink is not None:
+                    st.jpeg = small_jpeg(frame)  # for the camera view only: held in memory, sent to the local page, never saved
                 del frame
                 found = tracker.hands(rgb)
                 del rgb

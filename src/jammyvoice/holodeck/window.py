@@ -105,8 +105,9 @@ class Win32:
 
 class BrowserWindow:
     def __init__(self, profile_dir: Path, edge: Path | None = None, run: Callable = subprocess.Popen,
-                 wins=None, wait_s: float = 8.0):
+                 wins=None, wait_s: float = 8.0, title: str = TITLE):
         self.profile = Path(profile_dir)
+        self.title = title  # the page's <title>; the window is found by it
         self.edge = edge
         self._run, self._wins, self._wait = run, wins, wait_s
         self.hwnd: int | None = None
@@ -135,7 +136,7 @@ class BrowserWindow:
         self.mode = mode
         deadline = time.monotonic() + self._wait
         while time.monotonic() < deadline:
-            self.hwnd = self.wins.find(TITLE)
+            self.hwnd = self.wins.find(self.title)
             if self.hwnd is not None:
                 break
             time.sleep(0.1)

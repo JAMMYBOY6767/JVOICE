@@ -169,6 +169,11 @@ class Holodeck(_A):
         return self
 
 
+class HandHud(_A):
+    on: bool = Field(True, description="true to show the hand camera view (the camera with the hand skeleton and a "
+                                       "menu of News, PC, Clock and Weather when both hands are held out), false to hide it")
+
+
 class SpotifyLike(_A):
     on: bool = Field(True, description="false = remove it from Liked Songs")
 
@@ -390,6 +395,8 @@ ARG_MODELS: dict[str, type[BaseModel]] = {
     "spotify_save_playlist": SpotifySavePlaylist,
     "hand_control": HandControl,
     "holodeck": Holodeck,
+    "hand_hud": HandHud,
+    "close_all_apps": NoArgs,
     "spotify_queue": SpotifyQueue,
     "spotify_shuffle": SpotifyShuffle,
     "weather": Weather,

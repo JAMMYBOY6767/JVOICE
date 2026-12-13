@@ -169,6 +169,39 @@ class Holodeck(_A):
         return self
 
 
+Capability = Literal["scout", "atlas", "autopilot", "overwatch", "mentor"]
+
+
+class NexusDelegate(_A):
+    objective: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=2000)] = Field(
+        description="What NEXUS should do, in the user's own words, complete enough to work on alone")
+    capability: Capability = Field("scout", description=(
+        "scout: research the web or GitHub and write it up; atlas: organise or look through long-term notes; "
+        "autopilot: write, fix or test code; overwatch: plan a desktop automation; mentor: make a learning plan"))
+    folders: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]] = Field(
+        [], max_length=10, description="Only for autopilot: the project folders the user named for this job")
+
+
+class NexusJob(_A):
+    job: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = Field(
+        "", description="Which job, in a few of the user's words ('the camera report'); empty = the latest one")
+
+
+class NexusAnswer(_A):
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)] = Field(
+        description="The user's answer to the question NEXUS asked, in their words")
+    job: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ""
+
+
+class NexusQuiet(_A):
+    on: bool = Field(True, description="true: stop announcing finished and failed NEXUS jobs; false: announce them again")
+
+
+class NexusRecall(_A):
+    query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=300)] = Field(
+        description="What to look up in the long-term notes (ATLAS)")
+
+
 class HandHud(_A):
     on: bool = Field(True, description="true to show the hand camera view (the camera with the hand skeleton and a "
                                        "menu of News, PC, Clock and Weather when both hands are held out), false to hide it")
@@ -396,6 +429,13 @@ ARG_MODELS: dict[str, type[BaseModel]] = {
     "hand_control": HandControl,
     "holodeck": Holodeck,
     "hand_hud": HandHud,
+    "nexus_delegate": NexusDelegate,
+    "nexus_jobs": NoArgs,
+    "nexus_result": NexusJob,
+    "nexus_cancel": NexusJob,
+    "nexus_answer": NexusAnswer,
+    "nexus_quiet": NexusQuiet,
+    "nexus_recall": NexusRecall,
     "close_all_apps": NoArgs,
     "spotify_queue": SpotifyQueue,
     "spotify_shuffle": SpotifyShuffle,

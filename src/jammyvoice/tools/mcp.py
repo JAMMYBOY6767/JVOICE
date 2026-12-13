@@ -499,6 +499,27 @@ class McpManager:
         return run
 
 
+async def call_json(manager: "McpManager", server: str, tool: str, args: dict) -> dict:
+    """Call one tool and get its whole JSON answer, for code that speaks a contract with the server (NEXUS)
+    rather than handing the text to the model. Raises McpError with the server's own sentence on a refusal."""
+    c = manager.connections.get(server)
+    if c is None or c.status != "connected" or c.transport is None:
+        raise McpError(f"the {server} connection isn't working ({c.detail or c.status if c else 'not set up'})")
+    res = await c.rpc("tools/call", {"name": tool, "arguments": args}, manager.call_timeout)
+    text = _content_text(res.get("content"))
+    if res.get("isError"):
+        raise McpError(_clean(text or "it reported a problem", 300))
+    out = res.get("structuredContent")
+    if out is None:
+        try:
+            out = json.loads(text)
+        except ValueError:
+            raise McpError(f"{tool} didn't answer in JSON") from None
+    if not isinstance(out, dict):
+        raise McpError(f"{tool} didn't answer with a JSON object")
+    return out
+
+
 SPOKEN_MAX = 40  # a value read aloud in the readback; longer ones (code, documents) are described instead
 
 

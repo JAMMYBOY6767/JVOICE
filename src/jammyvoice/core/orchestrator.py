@@ -251,6 +251,7 @@ class Assistant:
         self._register_hands()
         self._register_holodeck()
         self._register_hud()
+        self._register_nexus()
         self._register_phone()
         self._register_install()
         self.tutor = Tutor(cfg.tutorial, cfg.brain.address, self._tutor_fingerprint, self._tutor_look,
@@ -348,6 +349,8 @@ class Assistant:
             self._ticker = asyncio.ensure_future(self._tick_scheduler())
         if self.cfg.mcp.servers:  # in the background: a slow server never holds up the wake word
             self._mcp_task = asyncio.ensure_future(self.mcp.start(self.cfg.mcp))
+        if self.nexus is not None:  # the same: NEXUS being slow or absent never holds anything up
+            self._nexus_task = asyncio.ensure_future(self._nexus_start())
         if self.spotify_link is not None:
             try:
                 await self.spotify_link.start()
@@ -383,6 +386,10 @@ class Assistant:
         await self.client.aclose()
         if getattr(self, "_mcp_task", None) is not None:
             self._mcp_task.cancel()
+        if getattr(self, "_nexus_task", None) is not None:
+            self._nexus_task.cancel()
+        if getattr(self, "_nexus_mcp", None) is not None:
+            await self._nexus_mcp.aclose()
         if getattr(self, "mcp", None) is not None:
             await self.mcp.aclose()
         if self.vision is not None:
@@ -1943,6 +1950,59 @@ class Assistant:
         set_hand_pointer(lambda: self.hands.running and self.hands.route == "pointer")
         register_hand_control(self.registry, self.hands, self.cfg.brain.address)
 
+    def _register_nexus(self) -> None:
+        """NEXUS (docs/nexus-integration.md): only when switched on. Its MCP connection is private: its raw
+        tools never reach the model, only the nexus_* tools do."""
+        self.nexus = None
+        if not self.cfg.nexus.enabled:
+            return
+        import time as _time
+
+        from jammyvoice.core.logging import add_secrets
+        from jammyvoice.nexus.context import build_packet
+        from jammyvoice.nexus.ledger import Ledger
+        from jammyvoice.nexus.port import McpPort
+        from jammyvoice.nexus.service import NexusService
+        from jammyvoice.nexus.tool import register_nexus
+        from jammyvoice.tools.longmemory import _words
+        from jammyvoice.tools.mcp import McpManager
+
+        nc, a = self.cfg.nexus, self.cfg.brain.address
+        self._nexus_mcp = McpManager(Registry(), Policy({}), a, env_values=self._env_values, on_secrets=add_secrets)
+        ledger = Ledger(self.root / "data" / "delegations.json" if self.root is not None else None, _time.time)
+        self.nexus = NexusService(McpPort(self._nexus_mcp), ledger, nc, a,
+                                  emit=lambda type_, **d: self.emit(type_, None, **d), speak=self._announce_if_free)
+
+        def packet_for(objective: str) -> dict:
+            facts = []
+            if nc.share_facts and self.long_memory is not None and _words(objective):
+                facts = [f.text for f in self.long_memory.find(objective)]
+            return build_packet(objective, self.memory.recent(), facts, nc.context_chars)
+
+        register_nexus(self.registry, self.nexus, a, packet_for)
+
+    async def _nexus_start(self) -> None:
+        from jammyvoice.config.schema import McpConfig
+
+        nc = self.cfg.nexus
+        mcfg = McpConfig(servers={"nexus": nc.server}, connect_timeout_s=nc.connect_timeout_s,
+                         call_timeout_s=nc.call_timeout_s)
+
+        async def reopen() -> None:
+            # only when the connection itself is down (NEXUS not started yet, or it stopped): a NEXUS that
+            # answers but refuses (a version mismatch) is left alone rather than restarted again and again
+            if self._nexus_mcp.status()[0]["status"] != "connected":
+                await self._nexus_mcp.reload(mcfg)
+
+        try:
+            await self._nexus_mcp.start(mcfg)
+            self.nexus.reopen = reopen
+            await self.nexus.run()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("nexus stopped")
+
     def _register_holodeck(self) -> None:
         """The Holodeck: 3D models in a browser window, by voice and hands. Its server starts when it opens."""
         from jammyvoice.brain.fastpath import set_holodeck_open
@@ -2245,6 +2305,16 @@ class Assistant:
                         lines.append(f"{a.capitalize()}, a reminder: {i.text}")
                     self.emit("action", None, tool=i.kind, result="ok", detail=lines[-1])
                 await self._announce(lines)
+
+    async def _announce_if_free(self, lines: list[str]) -> bool:
+        """Speak unprompted news only at a quiet moment: not during a turn, a confirm, listening, or a game.
+        False means 'not now': the caller keeps the news and tries again later."""
+        if self.state not in (S.IDLE, S.FOLLOWUP) or self._turn_id is not None:
+            return False
+        if getattr(self, "arcade", None) is not None and self.arcade.active:
+            return False
+        await self._announce(lines)
+        return True
 
     async def _announce(self, lines: list[str], followup: bool = True) -> None:
         """Speak without being asked (timer done, shutdown cancelled). A real turn, so the

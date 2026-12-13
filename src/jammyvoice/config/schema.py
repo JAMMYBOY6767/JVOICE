@@ -295,6 +295,30 @@ class HudConfig(_S):
                        "shellexperiencehost.exe", "textinputhost.exe"]
 
 
+class NexusConfig(_S):
+    """NEXUS, the deeper-intelligence service (docs/nexus-integration.md). Off unless switched on; JARVIS
+    works the same without it. Its connection is an MCP server whose tools are kept away from the model:
+    only the nexus_* tools use it."""
+    enabled: bool = False
+    server: McpServer | None = None
+    connect_timeout_s: float = Field(30.0, ge=1, le=300)
+    call_timeout_s: float = Field(20.0, ge=1, le=120)  # every contract call returns at once; jobs run on
+    poll_s: float = Field(5.0, ge=1, le=60)  # how often open jobs are checked
+    poll_max_s: float = Field(15.0, ge=1, le=300)  # backed off to this while nothing changes
+    job_minutes: int = Field(60, ge=1, le=1440)  # a job's time limit unless asked otherwise
+    context_chars: int = Field(4000, ge=0, le=20000)  # most context sent with a job
+    share_facts: bool = True  # include the few remembered facts that match the objective
+    announce: bool = True  # say when a job finishes or fails (a job that needs you is always shown)
+
+    @model_validator(mode="after")
+    def _needs_a_server(self) -> "NexusConfig":
+        if self.enabled and self.server is None:
+            raise ValueError("server: say how to reach NEXUS (command or url) before turning it on")
+        if self.poll_max_s < self.poll_s:
+            raise ValueError("poll_max_s can't be shorter than poll_s")
+        return self
+
+
 class AppConfig(_S):
     audio: AudioConfig = AudioConfig()
     wake: WakeConfig = WakeConfig()
@@ -319,4 +343,5 @@ class AppConfig(_S):
     hands: HandsConfig = HandsConfig()
     holodeck: HolodeckConfig = HolodeckConfig()
     mcp: McpConfig = McpConfig()
+    nexus: NexusConfig = NexusConfig()
     routines: dict[str, Routine] = {}

@@ -25,7 +25,7 @@ import sys
 import time
 import uuid
 
-VERSION = "0.1.0"  # contract version (semver)
+VERSION = "0.2.0"  # contract version (semver)
 PROTOCOL = "2025-06-18"
 CAPABILITIES = ["scout", "atlas", "autopilot", "overwatch", "mentor"]
 FINAL = {"succeeded", "failed", "cancelled", "expired"}
@@ -64,6 +64,10 @@ TOOLS = [
                      "properties": {"job_id": _JOB_ID, "text": {"type": "string", "minLength": 1, "maxLength": 2000}}}},
     {"name": "list", "description": "Every job that hasn't finished, for reconciling after a restart.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+    {"name": "recall", "description": "Look something up in the long-term notes (ATLAS).",
+     "inputSchema": {"type": "object", "additionalProperties": False, "required": ["query"],
+                     "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 300},
+                                    "limit": {"type": "integer", "minimum": 1, "maximum": 20}}}},
 ]
 
 
@@ -195,6 +199,18 @@ def call(jobs: dict, name: str, args: dict) -> dict:
         j["answer"] = args["text"][:2000]
         j.update(state="running", note="carrying on", updated=now(), seen=now())
         return view(j)
+    if name == "recall":
+        # the fake's "long-term notes" are the jobs it finished: a note per job, found by shared words
+        want = {w for w in args["query"].lower().split() if len(w) > 2}
+        hits = []
+        for j in jobs.values():
+            advance(j)
+            words = set(j["objective"].lower().split())
+            if j["state"] == "succeeded" and want & words:
+                hits.append((len(want & words), j))
+        hits.sort(key=lambda h: -h[0])
+        return {"snippets": [{"text": f"(fake) Notes on {j['objective'][:200]}", "source": f"ATLAS/fake-{j['id']}.md"}
+                             for _, j in hits[:int(args.get("limit") or 5)]]}
     if name == "list":
         for j in jobs.values():
             advance(j)

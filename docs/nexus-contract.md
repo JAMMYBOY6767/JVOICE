@@ -1,4 +1,4 @@
-# The JARVIS–NEXUS contract, version 0.1.0
+# The JARVIS–NEXUS contract, version 0.2.0
 
 The only thing JARVIS and NEXUS share. Neither imports the other's code. Why it looks like this:
 [nexus-integration.md](nexus-integration.md), section 6. A working stand-in that speaks it:
@@ -22,6 +22,7 @@ error (`isError: true`) with one plain sentence; it is never a crash or a protoc
 | `cancel` | `job_id` | a job view. Cancelling a finished job changes nothing and is not an error. |
 | `answer` | `job_id`, `text` (1–2000 chars) | a job view. Refused unless the job is `waiting_for_user`. |
 | `list` | none | `{jobs: [job view]}`: every job not yet finished, for reconciling after a restart |
+| `recall` *(optional, 0.2.0)* | `query` (1–300 chars), `limit` (1–20, default 5) | `{snippets: [{text, source}]}`: short passages from the long-term notes (ATLAS), with the note each came from. JARVIS only offers recall when NEXUS lists this tool. |
 
 A **job view** is `{job_id, state, capability, progress (0..1), note (one line), created, updated}`. Times are
 Unix seconds.
@@ -51,3 +52,8 @@ running / waiting_for_user / queued ─► failed | cancelled | expired
 6. **Secrets never cross.** No API keys or tokens in `context`, results or notes.
 7. **Versioning.** `discover().version` is semver. A minor version only adds optional fields or tools; both sides
    ignore fields they don't know. A different major version means JARVIS turns the connection off with a plain message.
+
+## History
+
+- 0.1.0: the job tools.
+- 0.2.0: optional `recall`.

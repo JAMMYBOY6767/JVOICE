@@ -240,22 +240,39 @@ The rule is simple: **the boundary adds no new way to do things on this PC.**
 - **Kill switches.** The existing "stop" and Ctrl+Alt+Q also cancel delegated jobs started by the current
   turn, and Settings gets one switch to disconnect NEXUS completely.
 
-## 9. Suggested order of work (when you are ready)
+## 9. Build status (2026-12-13)
 
-No implementation is planned yet. When NEXUS has a stable first slice, this order keeps risk low:
+JARVIS's side is built, tested and off by default (`nexus.enabled: false`).
 
-1. **Write the contract** (section 6) as a short spec shared by both repos, with JSON schemas.
-   *Done 2026-12-13: [nexus-contract.md](nexus-contract.md), version 0.1.0.*
-2. **Build a fake NEXUS** (a tiny MCP server that fakes jobs and progress). It lets JARVIS's side be built and
-   tested with no real NEXUS, and doubles as the contract test for the real one.
-   *Done 2026-12-13: [`fake_nexus/`](../fake_nexus/README.md), 9 tests through JARVIS's real MCP client.*
-3. **Spike with no JARVIS changes:** add the fake as an MCP server in `config.yaml`, and see how `submit` and
-   `status` feel by voice. This validates the polling model for free.
-4. Add the job ledger and the deferral-aware announcer (section 3, items 1 and 2).
-5. Add the `delegate` tool, the `nexus` origin and the config block.
-6. Add the context-packet builder and `recall`.
-7. Add the jobs view, then push events if polling is too coarse.
-8. Move overlapping behaviour one capability at a time (section 5 table), starting with SCOUT, the least risky.
+| Step | Status |
+|---|---|
+| 1. The contract | Done: [nexus-contract.md](nexus-contract.md), now 0.2.0 (adds optional `recall`). |
+| 2. A fake NEXUS | Done: [`fake_nexus/`](../fake_nexus/README.md). |
+| 3. Spike by voice | Ready: set `nexus.enabled: true` with the fake's command and try it. |
+| 4. Job ledger and quiet-moment announcer | Done: `nexus/ledger.py` (`data/delegations.json`) and `_announce_if_free` in the orchestrator. |
+| 5. Delegation tools and config | Done: `nexus/tool.py` (`nexus_delegate`, `nexus_jobs`, `nexus_result`, `nexus_cancel`, `nexus_answer`, `nexus_quiet`, `nexus_recall`), `nexus:` in config, safety levels in `safety.tools`. |
+| 6. Context packet and recall | Done: `nexus/context.py`; `recall` is offered only when NEXUS lists it. |
+| 7. Jobs view and push events | Partly: every change is published as a `nexus` event on the bus (the hub and overlay can show it), but no hub card is drawn yet. Polling is used; push isn't needed yet. |
+| 8. Moving overlapping behaviour | Waits for the real NEXUS. |
+
+How it is put together: `nexus/port.py` (the contract as code; `McpPort` over a **private** MCP connection whose
+raw tools never reach the model), `nexus/service.py` (connect, reconcile, poll, announce), `nexus/ledger.py`,
+`nexus/context.py`, `nexus/tool.py`; wired in `Assistant._register_nexus` and `_nexus_start`. Tests:
+`tests/nexus/` (the service against an in-memory NEXUS, the tools, the real fake through the real MCP client,
+and the assistant's own start-up).
+
+Choices made while building (each easy to change):
+
+- **No `nexus` turn origin yet.** It only matters for the reverse channel (NEXUS asking JARVIS to act), which
+  isn't built: NEXUS asks for things through `waiting_for_user`, which JARVIS turns into an ordinary question.
+- **No separate router outcome for delegation.** The model chooses `nexus_delegate` from its description, and
+  the read-back before every hand-over catches a wrong choice. Cost if wrong: a big request gets a quick answer
+  instead of being handed over; say "ask NEXUS" to be explicit.
+- **"Quiet moment" means** no turn, no confirm, not listening, and no game. Music playing does not hold news back,
+  the same as timers. Cost if wrong: news spoken over a song; "quiet NEXUS" mutes it.
+- **A NEXUS that stops answering** for 10 minutes has its open jobs marked failed ("I lost contact"), said once.
+- **Reconnecting:** if the connection drops, it is set up again on the next try; a NEXUS that answers but refuses
+  (another major contract version) is not restarted over and over.
 
 ## 10. Decisions and open questions
 

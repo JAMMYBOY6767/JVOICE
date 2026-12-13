@@ -92,6 +92,22 @@ Nemotron) and, if you chose it, the ElevenLabs voice. How it fits together is in
 - Ask it to add or remove a genre you love or hate.
 - "Clear my music taste profile" asks first.
 
+## NEXUS (big jobs in the background)
+
+Off until NEXUS is set up (`nexus:` in `config.yaml`; design in [docs/nexus-integration.md](docs/nexus-integration.md)).
+
+- **Hand a job over:** "ask NEXUS to research the best local vision models", "get NEXUS to fix the failing test
+  in my JVOICE folder". Jarvis reads back what it's handing over and asks first. You can carry on talking.
+- **Check on it:** "what's NEXUS doing?" says each job and how far along it is.
+- **When it's done:** Jarvis says so at the next quiet moment (never over a conversation or a game), one line
+  for several jobs at once. "Read it" gives the summary; the full report and sources go on screen.
+- **Questions:** if a job needs you, Jarvis asks; just answer ("under 100 pounds").
+- **Cancel / quiet:** "cancel the NEXUS job", "quiet NEXUS" (finished jobs stay on screen, unspoken).
+- **Notes:** "what do my notes say about the camera research?" looks in NEXUS's long-term notes.
+- **Safety:** what NEXUS sends back is treated as outside text, so it can never start an action without a yes.
+  Only research is read-only by default; coding and desktop jobs say which folder they may touch. Your secrets,
+  web pages and files are never sent with a job, and the screen never is.
+
 ## Local API (for JammyHub or your own scripts)
 
 The API listens on `127.0.0.1:8767` only. The token is `JAMMYVOICE_API_TOKEN` in `.env`.

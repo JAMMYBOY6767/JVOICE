@@ -32,6 +32,10 @@ class SessionMemory:
     def clear(self) -> None:
         self._msgs.clear()
 
+    def recent(self) -> list[Msg]:
+        """A copy of the conversation so far (not the system prompt)."""
+        return list(self._msgs)
+
     def _turns(self) -> list[list[Msg]]:
         turns: list[list[Msg]] = []
         for m in self._msgs:

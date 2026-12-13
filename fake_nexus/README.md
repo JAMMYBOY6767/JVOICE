@@ -6,21 +6,17 @@ against the same rules. Standard library only; it shares no code with JammyVoice
 
 ## Try it with JARVIS
 
-Not switched on by default. To try it, add this under `mcp: servers:` in `config.yaml` (or add it in
-Settings, Connections), then restart Jarvis:
+Not switched on by default. To try it, set the `nexus:` block in `config.yaml` like this, then restart Jarvis:
 
 ```yaml
-    "nexus":
-      command: ["uv", "run", "python", "-I", "fake_nexus/server.py"]
-      enabled: true
-      tools: {discover: SAFE, status: SAFE, result: SAFE, list: SAFE}
+nexus:
+  enabled: true
+  server: {command: ["uv", "run", "python", "-I", "fake_nexus/server.py"]}
 ```
 
-`submit`, `cancel` and `answer` stay CONFIRM, so Jarvis asks before each. Then try:
-"ask NEXUS to research local vision models", "what's the NEXUS job doing?", "get the NEXUS result".
-
-This is the spike in step 3 of the build order: it shows how the job pattern feels by voice before any JARVIS
-code is written for NEXUS. Remove the block (or set `enabled: false`) to turn it off.
+Then try: "ask NEXUS to research local vision models" (Jarvis asks first), "what's NEXUS doing?", and about
+20 seconds later Jarvis says it has finished: "read it", "cancel the NEXUS job", "quiet NEXUS". Set
+`enabled: false` to turn it off. The answers are made up: it's a stand-in until the real NEXUS exists.
 
 ## Making a job behave a certain way
 

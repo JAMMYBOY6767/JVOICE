@@ -163,6 +163,13 @@ safety:
     holodeck: SAFE           # 3D models from Sketchfab in Edge (this PC only); downloads only when you ask
     hand_hud: SAFE           # the camera with your hand skeleton and a ring menu (News, PC, Clock, Weather)
     close_all_apps: CONFIRM  # politely closes every open app; a double clap in the hand camera view asks too
+    nexus_delegate: CONFIRM  # hands a job to NEXUS (only when nexus.enabled); says what and where first
+    nexus_jobs: SAFE         # what NEXUS is working on
+    nexus_result: SAFE       # reads a finished job's result (treated as outside text)
+    nexus_cancel: SAFE       # stops a NEXUS job
+    nexus_answer: SAFE       # passes your answer to a job that asked you something
+    nexus_quiet: SAFE        # stop or start announcing finished NEXUS jobs
+    nexus_recall: SAFE       # looks things up in NEXUS's long-term notes (treated as outside text)
     phone_open_music: SAFE   # Jammy Mobile: opens YouTube Music / Amazon Music on the phone at a search
     pair_phone: CONFIRM      # shows a 6-digit code that lets a phone connect
     phones_forget: CONFIRM   # unpairs every phone
@@ -201,6 +208,16 @@ mcp:                        # MCP connections: their tools become Jarvis's tools
   #   myremote:
   #     url: "https://example.com/mcp"
   #     headers: {Authorization: MY_REMOTE_TOKEN}   # header -> .env key holding "Bearer ..."
+
+nexus:                      # NEXUS, the deeper-intelligence service (docs/nexus-integration.md). Off: JARVIS
+  enabled: false            # works the same without it. Turn on and say how to reach it:
+  server: null              # e.g. {command: ["uv", "run", "python", "-I", "fake_nexus/server.py"]}
+                            # (the fake, for trying it) or {url: "http://127.0.0.1:PORT/mcp"}
+  poll_s: 5                 # how often running jobs are checked
+  job_minutes: 60           # a job's time limit
+  context_chars: 4000       # most context sent with a job (your recent words, matching facts; never secrets)
+  share_facts: true         # include remembered facts that match the job
+  announce: true            # say when a job finishes or fails ("Jarvis, quiet NEXUS" mutes it)
 
 spotify:
   client_id: null           # set it in Settings > Spotify

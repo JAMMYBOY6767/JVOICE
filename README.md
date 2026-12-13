@@ -78,6 +78,9 @@ Say **"Hey Jarvis"**, or hold **Ctrl** and talk. "Jarvis, stop" or **Ctrl+Alt+Q*
 - **ElevenLabs voice:** put `ELEVENLABS_API_KEY` in `.env` and set `tts.engine: elevenlabs` in `config.yaml`.
   Without it the free local Kokoro voice is used.
 - **Spotify:** connect it from the Settings screen.
+- **NEXUS (planned companion app):** JARVIS can hand big jobs (research, coding, notes) to NEXUS and tell you
+  when they're done. Off until NEXUS exists; a stand-in for trying it is in [fake_nexus/](fake_nexus/README.md).
+  NEXUS uses its own NVIDIA key in its own `.env`, never JARVIS's.
 
 ## Safety
 

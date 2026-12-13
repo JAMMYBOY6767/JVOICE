@@ -268,11 +268,14 @@ No implementation is planned yet. When NEXUS has a stable first slice, this orde
    needs no Tailscale route, and a single machine's clock and filesystem can be assumed. If NEXUS ever moves to
    another machine, only the endpoint and token handling change.
 
+3. **Separate NVIDIA keys.** NEXUS gets its own NVIDIA key and rate limit, so a long research job never makes
+   the voice assistant wait. JARVIS keeps `NVIDIA_API_KEY`; NEXUS keeps its own in its own `.env`. JARVIS never
+   holds NEXUS's key, and `NVIDIA_API_KEY` is already on the list of secrets never passed to an MCP server's
+   process, so NEXUS cannot inherit it by accident.
+
 **Still open:**
 
-3. **ATLAS storage:** the Obsidian vault format, or its own database? Decides whether the vault is the shared
+4. **ATLAS storage:** the Obsidian vault format, or its own database? Decides whether the vault is the shared
    store or just an export.
-4. **Autonomy limits for AUTOPILOT:** which directories and tools may it use without asking each time?
-5. **Spoken updates:** which events deserve speech (finished, failed, needs you) and which stay silent?
-6. **Cost:** NEXUS also runs on Nemotron. Share one NVIDIA key and rate limit with JARVIS, or use separate
-   keys so a long research job never makes the voice assistant wait? (Recommendation: separate keys.)
+5. **Autonomy limits for AUTOPILOT:** which directories and tools may it use without asking each time?
+6. **Spoken updates:** which events deserve speech (finished, failed, needs you) and which stay silent?

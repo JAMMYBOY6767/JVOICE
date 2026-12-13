@@ -273,9 +273,26 @@ No implementation is planned yet. When NEXUS has a stable first slice, this orde
    holds NEXUS's key, and `NVIDIA_API_KEY` is already on the list of secrets never passed to an MCP server's
    process, so NEXUS cannot inherit it by accident.
 
+4. **ATLAS uses the vault.** ATLAS reads and writes the same Obsidian vault JARVIS already keeps
+   (`visualize.vault`, default `Documents/Jarvis`), in the same plain-markdown format with aliases. So section 4
+   becomes concrete:
+   - The vault is the **shared store**. Neither program needs the other to read it, and you can open and edit it
+     in Obsidian whenever you like.
+   - The vault's rules are the common rules: **one note per thing**, exact-name and alias matches merge,
+     look-alikes are only candidates, and contradictions are never auto-resolved but go to `Reports/Review Queue`
+     for you. ATLAS must follow them, or reuse the same dedupe code (`tools/knowledge.py`) rather than copy it.
+   - **Two writers on one folder** is the new risk. Rules: write whole notes atomically (temp file then rename),
+     never touch a note whose file changed since it was read (re-read and merge instead), keep each program's
+     machine-written parts in clearly marked sections or in its own subfolder (JARVIS keeps `Reports/`; ATLAS
+     gets e.g. `ATLAS/`), and add a `source: jarvis | nexus` field to each note's front matter so provenance and
+     review are possible.
+   - **Proposals still go through you.** ATLAS may write new notes and add to ones it created, but changes to
+     notes you or JARVIS wrote, and anything contradicting them, land in the Review Queue.
+   - **No hidden state in the vault's own files.** ATLAS's indexes (search, embeddings) live in NEXUS's own data
+     folder and are rebuilt from the vault, so deleting them loses nothing and Obsidian never sees them.
+   - Both programs read the vault path from their own config, defaulting to the same folder.
+
 **Still open:**
 
-4. **ATLAS storage:** the Obsidian vault format, or its own database? Decides whether the vault is the shared
-   store or just an export.
 5. **Autonomy limits for AUTOPILOT:** which directories and tools may it use without asking each time?
 6. **Spoken updates:** which events deserve speech (finished, failed, needs you) and which stay silent?

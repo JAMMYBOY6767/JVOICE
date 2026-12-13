@@ -30,7 +30,7 @@ PAGE_EVENTS = {"ready", "loaded", "selected", "failed", "closing", "step"}
 
 def csp(port: int) -> str:
     return ("default-src 'self'; img-src 'self' blob: data: https://media.sketchfab.com; "
-            f"connect-src 'self' ws://127.0.0.1:{port}; script-src 'self' 'wasm-unsafe-eval'; "
+            f"connect-src 'self' blob: data: ws://127.0.0.1:{port}; script-src 'self' 'wasm-unsafe-eval'; "
             "style-src 'self' 'unsafe-inline'; worker-src 'self' blob:")
 
 

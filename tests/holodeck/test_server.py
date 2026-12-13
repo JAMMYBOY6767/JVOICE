@@ -126,3 +126,6 @@ async def test_model_file_served_with_type(holo):
         assert st == 200 and h["Content-Type"] == ctype
     st, h, body = await aget(f"{holo.url}/", None)
     assert st == 200 and "default-src 'self'" in h["Content-Security-Policy"] and b"Holodeck" in body
+    # glTF textures inside a .glb are read back from blob: and data: addresses: blocking them leaves models white
+    connect = [d for d in h["Content-Security-Policy"].split(";") if d.strip().startswith("connect-src")][0]
+    assert "blob:" in connect and "data:" in connect and "https:" not in connect and "http:" not in connect

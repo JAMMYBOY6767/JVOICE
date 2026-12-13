@@ -62,3 +62,24 @@ def test_holodeck_show_phrases():
     set_holodeck_open(lambda: False)
     m = match("next one", set())
     assert m is None or m.tool != "holodeck"
+
+
+def test_holodeck_add_and_remove_phrases():
+    from jammyvoice.brain.fastpath import FastIntent, match, set_holodeck_open
+
+    add = lambda q: FastIntent("holodeck", {"action": "add", "query": q})
+    rem = lambda q: FastIntent("holodeck", {"action": "remove", "query": q})
+    set_holodeck_open(lambda: True)
+    for said, q in [("add a brain", "brain"), ("add a brain next to it", "brain"), ("bring up a skeleton next to it", "skeleton"),
+                    ("put the skeleton beside the heart", "skeleton"), ("show me a brain next to it", "brain"),
+                    ("also show a skeleton", "skeleton"), ("and add a rtx 5090 please", "rtx 5090")]:
+        assert match(said, set()) == add(q), said
+    assert match("show me a brain", set()) == FastIntent("holodeck", {"action": "show", "query": "brain"})  # alone: replaces
+    assert match("add milk to my shopping list", set()) != add("milk")
+    assert match("remove the brain", set()) == rem("brain")
+    assert match("get rid of the skeleton", set()) == rem("skeleton")
+    assert match("clear the stage", set()) == rem("all")
+    set_holodeck_open(lambda: False)
+    for said in ("add a brain", "remove the brain", "clear the stage"):
+        m = match(said, set())
+        assert m is None or m.tool != "holodeck", said

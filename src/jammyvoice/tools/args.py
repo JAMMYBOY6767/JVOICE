@@ -142,23 +142,25 @@ class HandControl(_A):
 
 
 HoloAction = Literal["activate", "close", "hybrid", "full", "show", "next", "previous", "explode", "assemble",
-                     "select", "explain", "xray", "compare", "library", "reset", "recalibrate", "hands"]
+                     "select", "explain", "xray", "compare", "library", "reset", "recalibrate", "hands", "add", "remove"]
 
 
 class Holodeck(_A):
     action: HoloAction = Field(description="activate/close the Holodeck, hybrid = in a window, full = full screen, "
                                "show = find and show a 3D model, next/previous = other search results, explode/"
                                "assemble = take apart/put back, select = pick a part, explain = explain the selected "
-                               "part, xray, compare = a second model beside it, library = models already downloaded, "
+                               "part, xray, add (or compare) = put another model next to what's already shown, e.g. a brain next to the "
+                               "heart, remove = take one model off, library = models already downloaded, "
                                "reset, recalibrate = re-fit the hands, hands = hands on the holodeck or desktop")
-    query: str | None = Field(None, max_length=120, description="for show/compare: what to find, e.g. 'RTX 5090'")
+    query: str | None = Field(None, max_length=120, description="for show/add/compare: what to find, e.g. 'RTX 5090'; for remove: which "
+                       "model (empty = the newest, 'all' = everything)")
     part: str | None = Field(None, max_length=80, description="for select: the part's name")
     on: bool | None = Field(None, description="for xray: on or off")
     target: Literal["holodeck", "desktop"] | None = Field(None, description="for hands")
 
     @model_validator(mode="after")
     def _needs(self):
-        if self.action in ("show", "compare") and not (self.query or "").strip():
+        if self.action in ("show", "compare", "add") and not (self.query or "").strip():
             raise ValueError("say what to show")
         if self.action == "select" and not (self.part or "").strip():
             raise ValueError("say which part")

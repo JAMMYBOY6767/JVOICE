@@ -182,3 +182,102 @@ async def test_the_tool_opens_the_holodeck_for_show_and_says_who_made_it(tmp_pat
     assert not res.ok and res.say == f"{NO_KEY}, sir." and c2.is_open
     await c.close()
     await c2.close()
+
+
+def by_query(table):
+    """A source whose search results depend on the words searched for."""
+    class S(FakeSource):
+        def search(self, query):
+            self.searches.append(query)
+            return list(table[query])
+
+    return S
+
+
+async def test_add_puts_a_second_model_next_to_the_first(tmp_path):
+    c, source, cache = make(tmp_path)
+    source.search = lambda q: (source.searches.append(q), {"heart": [cand(1, "Heart")], "brain": [cand(2, "Brain")]}[q])[1]
+    await c.activate()
+    await c.show("heart")
+    line = await c.show("a brain", add=True)
+    assert line[0] == "Added the Brain"
+    shows = sent(c, "scene.show")
+    assert [(m["id"], m["how"]) for m in shows] == [(cand(1).uid, "set"), (cand(2).uid, "add")]
+    assert [s["name"] for s in c._shown] == ["Heart", "Brain"]
+    await c.close()
+
+
+async def test_add_with_nothing_there_is_just_show(tmp_path):
+    c, _, _ = make(tmp_path)
+    await c.activate()
+    await c.show("jet engine", add=True)
+    assert sent(c, "scene.show")[0]["how"] == "set"
+    await c.close()
+
+
+async def test_add_skips_what_is_already_on_the_stage_and_says_so(tmp_path):
+    c, _, _ = make(tmp_path)  # every search returns the same three models
+    await c.activate()
+    await c.show("jet engine")
+    assert (await c.show("jet engine", add=True))[0] == "Added the Jet Engine 2"  # not the one already there
+    assert (await c.show("jet engine", add=True))[0] == "Added the Jet Engine 3"
+    try:
+        await c.show("jet engine", add=True)
+    except HoloError as e:
+        assert e.message == "That one is already on the stage"
+    else:
+        raise AssertionError("nothing new was left to add")
+    await c.close()
+
+
+async def test_the_stage_holds_four(tmp_path):
+    c, _, _ = make(tmp_path, results=[cand(n) for n in range(1, 8)])
+    await c.activate()
+    await c.show("jet engine")
+    for _ in range(3):
+        await c.show("jet engine", add=True)
+    try:
+        await c.show("jet engine", add=True)
+    except HoloError as e:
+        assert "stage is full" in e.message and "remove" in e.message
+    else:
+        raise AssertionError("a fifth model would not fit")
+    assert len(c._shown) == 4
+    await c.close()
+
+
+async def test_next_swaps_only_the_newest_when_there_are_two(tmp_path):
+    c, _, _ = make(tmp_path)
+    await c.activate()
+    await c.show("jet engine")            # Jet Engine 1
+    await c.show("jet engine", add=True)  # Jet Engine 2 beside it
+    assert (await c.step(1))[0] == "Here's the Jet Engine 3"
+    last = sent(c, "scene.show")[-1]
+    assert last["how"] == "swap" and last["swap"] == cand(2).uid
+    assert [s["name"] for s in c._shown] == ["Jet Engine 1", "Jet Engine 3"]
+    await c.close()
+
+
+async def test_remove_by_name_newest_or_all(tmp_path):
+    c, _, _ = make(tmp_path, results=[cand(1, "Heart"), cand(2, "Brain"), cand(3, "Skeleton")])
+    await c.activate()
+    assert await c.remove("the brain") == "There's nothing on the stage to remove"
+    await c.show("x")
+    await c.show("x", add=True)
+    await c.show("x", add=True)
+    assert [s["name"] for s in c._shown] == ["Heart", "Brain", "Skeleton"]
+    assert await c.remove("the brain") == "Removed the Brain"
+    assert sent(c, "scene.remove")[-1]["ids"] == [cand(2).uid]
+    assert await c.remove("the unicorn") == "I don't see that on the stage"
+    assert await c.remove(None) == "Removed the Skeleton"  # no name: the newest
+    assert await c.remove("everything") == "The stage is clear"
+    assert c._shown == []
+    await c.close()
+
+
+async def test_closing_forgets_the_stage(tmp_path):
+    c, _, _ = make(tmp_path)
+    await c.activate()
+    await c.show("jet engine")
+    await c.close()
+    assert c._shown == []

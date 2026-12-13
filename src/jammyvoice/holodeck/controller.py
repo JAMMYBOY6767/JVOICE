@@ -18,6 +18,7 @@ log = logging.getLogger(__name__)
 
 Mode = Literal["full", "hybrid"]
 _ARTICLES = {"a", "an", "the", "some"}
+MAX_ON_STAGE = 4
 NOTHING_YET = "I haven't shown anything yet. Say show me, and what you'd like to see"
 
 
@@ -46,6 +47,7 @@ class HolodeckController:
         self._idx = 0
         self._searched = False
         self._gen = 0  # which show the specs on the way belong to
+        self._shown: list[dict] = []  # what's on the stage now, in order: {"uid", "name"}
         self.server, self.window, self.hands = server, window, hands
         self.say_notice = say_notice
         self._watch_s = watch_s
@@ -114,6 +116,7 @@ class HolodeckController:
         self.server.end_session()
         await self._hands_out()
         self.state = {"object": None, "name": "", "parts": [], "selected": None}
+        self._shown = []
         log.info("holodeck closed")
         return "Holodeck closed"
 
@@ -210,14 +213,21 @@ class HolodeckController:
     async def _notice(self, text: str) -> None:
         await self.server.send({"type": "notice", "text": text})
 
-    async def show(self, query: str) -> tuple[str, str]:
-        """Find a model (what's already downloaded first), download it if needed and put it on the plinth."""
+    async def show(self, query: str, add: bool = False) -> tuple[str, str]:
+        """Find a model (what's already downloaded first), download it if needed and put it on the plinth.
+        With add, it goes next to what's already there instead of replacing it."""
+        if add and not self._shown:
+            add = False  # nothing to put it next to
+        if add and len(self._shown) >= MAX_ON_STAGE:
+            raise HoloError(f"The stage is full with {MAX_ON_STAGE} models. Tell me which to remove first")
         if self.source is None or self.cache is None:
             raise HoloError("Models aren't set up yet")
         q = clean_query(query)
         if not q:
             raise HoloError("Tell me what you'd like to see")
         cached = await self._run(self.cache.find, q)
+        if add and cached is not None and any(s["uid"] == cached.uid for s in self._shown):
+            cached = None  # "another heart": what's saved for those words is already up, so look for a different one
         if cached is not None:
             results, searched = [self._candidate(cached)], False
         else:
@@ -228,7 +238,14 @@ class HolodeckController:
             await self._notice(f"Looking for {q}")
             results, searched = await self._run(self.source.search, q), True
         self._query, self._results, self._idx, self._searched = q, results, 0, searched
-        return await self._present(results[0])
+        if not add:
+            return await self._present(results[0])
+        here = {s["uid"] for s in self._shown}
+        fresh = [i for i, c in enumerate(results) if c.uid not in here]
+        if not fresh:
+            raise HoloError("That one is already on the stage")
+        self._idx = fresh[0]
+        return await self._present(results[fresh[0]], "add")
 
     @staticmethod
     def _candidate(m):
@@ -236,7 +253,14 @@ class HolodeckController:
 
         return Candidate(m.uid, m.name, m.author, m.license, 0, m.size_mb, "", m.page)
 
-    async def _present(self, c) -> tuple[str, str]:
+    async def _present(self, c, how: str | None = None) -> tuple[str, str]:
+        """how: "set" replaces the stage, "add" puts it next to the others, "swap" replaces the newest one.
+        Left out, it follows what's there: next and previous swap the newest model."""
+        if how is None:
+            how = "swap" if len(self._shown) > 1 else "set"
+        if any(s["uid"] == c.uid for s in self._shown[:-1] if how == "swap") or \
+                (how == "add" and any(s["uid"] == c.uid for s in self._shown)):
+            raise HoloError("That one is already on the stage")
         m = self.cache.get(c.uid)
         if m is None:
             if not self.source.has_key():
@@ -250,13 +274,38 @@ class HolodeckController:
         else:
             await self._run(self.cache.touch, c.uid)
         self._gen += 1
+        swap = self._shown[-1]["uid"] if how == "swap" and self._shown else None
+        item = {"uid": m.uid, "name": m.name}
+        self._shown = [item] if how == "set" else self._shown[:-1] + [item] if how == "swap" else self._shown + [item]
         self.state.update(name=m.name)
-        await self.server.send({"type": "scene.show", "id": m.uid, "url": f"/models/{m.uid}/{m.entry}",
+        await self.server.send({"type": "scene.show", "id": m.uid, "url": f"/models/{m.uid}/{m.entry}", "how": how,
+                                "swap": swap,
                                 "meta": {"name": m.name, "author": m.author, "license": m.license, "page": m.page}})
         await self.server.send({"type": "panel.specs", "rows": [], "source": None})
         asyncio.ensure_future(self._specs(self._query, self._gen))
         credit = ", ".join(p for p in (f"Model by {m.author}" if m.author else "", m.license) if p)
-        return f"Here's the {m.name}", (credit + "." if credit else "")
+        return (f"Added the {m.name}" if how == "add" else f"Here's the {m.name}"), (credit + "." if credit else "")
+
+    async def remove(self, query: str | None) -> str:
+        """Take one model off the stage by name (or all of them), leaving the others where they are."""
+        if not self._shown:
+            return "There's nothing on the stage to remove"
+        q = " ".join((query or "").lower().split())
+        q = " ".join(w for w in q.split() if w not in _ARTICLES)
+        if q in ("all", "everything", "them", "all of them", "all models"):
+            gone = list(self._shown)
+        elif not q or q in ("it", "that", "this", "last", "that one", "this one"):
+            gone = [self._shown[-1]]
+        else:
+            gone = [s for s in self._shown if q in s["name"].lower() or s["name"].lower() in q]
+        if not gone:
+            return "I don't see that on the stage"
+        ids = [s["uid"] for s in gone]
+        self._shown = [s for s in self._shown if s["uid"] not in ids]
+        self._results, self._idx = [], 0
+        await self.server.send({"type": "scene.remove", "ids": ids})
+        names = " and ".join(s["name"] for s in gone)
+        return f"Removed the {names}" if self._shown else "The stage is clear"
 
     async def _specs(self, query: str, gen: int) -> None:
         if self.lookup is None:
@@ -305,10 +354,12 @@ class HolodeckController:
             return await self.set_hands(x.target)
         if x.action == "recalibrate":
             return await self.recalibrate()
-        if x.action == "show":
+        if x.action in ("show", "add", "compare"):
             if not self._open:
                 await self.activate("full")  # the Holodeck opens even if the model can't be found
-            return await self.show(x.query)
+            return await self.show(x.query, add=x.action != "show")
+        if x.action == "remove":
+            return await self.remove(x.query) if self._open else "The Holodeck isn't open"
         if x.action in ("next", "previous"):
             return await self.step(1 if x.action == "next" else -1) if self._open else "The Holodeck isn't open"
         if x.action == "library":

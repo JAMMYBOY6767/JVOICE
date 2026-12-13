@@ -37,12 +37,17 @@ export class Scene {
 
     this._floor();
 
-    // holder: what the hands move, turn and scale. model: what was loaded, centred and fitted inside it.
-    this.holder = new THREE.Group();
-    this.holder.position.set(0, 1.05, 0);
-    this.scene.add(this.holder);
-    this.model = null;
-    this.parts = [];
+    // items: the models on the stage, side by side. Each has a holder (what the hands move, turn and scale)
+    // with the loaded model centred and fitted inside it. active: the one the hands and mouse act on.
+    this.items = [];
+    this.active = null;
+    this.parts = []; // every part of every model
+    this.marker = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.68, 64),
+      new THREE.MeshBasicMaterial({ color: CYAN, transparent: true, opacity: 0.7, side: THREE.DoubleSide }));
+    this.marker.rotation.x = -Math.PI / 2;
+    this.marker.position.y = 0.01;
+    this.marker.visible = false;
+    this.scene.add(this.marker);
     this.id = null;
     this.selected = null;
     this.hovered = null;
@@ -90,6 +95,7 @@ export class Scene {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this._frame();
   }
 
   _tick() {
@@ -98,9 +104,11 @@ export class Scene {
     const dt = Math.min((now - this.last) / 1000, 0.1);
     this.last = now;
     this.plinthTicks.rotation.z += dt * IDLE_SPIN * 0.5;
-    if (this.model && performance.now() - this.touchedAt > IDLE_AFTER_MS) {
-      this.holder.rotation.y += dt * IDLE_SPIN;
+    if (performance.now() - this.touchedAt > IDLE_AFTER_MS) {
+      for (const it of this.items) it.holder.rotation.y += dt * IDLE_SPIN;
     }
+    this.marker.visible = this.items.length > 1 && !!this.active; // which model the hands are on
+    if (this.active) this.marker.position.x = this.active.holder.position.x;
     if (this.onFrame) this.onFrame(dt);
     this.renderer.render(this.scene, this.camera);
   }
@@ -108,10 +116,9 @@ export class Scene {
   touch() { this.touchedAt = performance.now(); }
 
   // ---------- what's shown ----------
-  _clear() {
-    if (!this.model) return;
-    this.holder.remove(this.model);
-    this.model.traverse((o) => {
+  _dispose(item) {
+    this.scene.remove(item.holder);
+    item.holder.traverse((o) => {
       if (o.isMesh) {
         o.geometry.dispose();
         for (const m of [].concat(o.material)) {
@@ -120,13 +127,60 @@ export class Scene {
         }
       }
     });
-    this.model = null;
+  }
+
+  _clear() {
+    for (const it of this.items) this._dispose(it);
+    this.items = [];
+    this.active = null;
     this.parts = [];
     this.selected = this.hovered = null;
   }
 
-  _place(root, id) {
-    this._clear();
+  // take one model off the stage; the rest close up
+  remove(id) {
+    const it = this.items.find((i) => i.id === id);
+    if (!it) return false;
+    if (this.selected && it.parts.includes(this.selected)) this.selected = null;
+    if (this.hovered && it.parts.includes(this.hovered)) this.hovered = null;
+    this._dispose(it);
+    this.items = this.items.filter((i) => i !== it);
+    this.parts = this.items.flatMap((i) => i.parts);
+    if (this.active === it) this.active = this.items[this.items.length - 1] || null;
+    this._layout();
+    return true;
+  }
+
+  _spec(n) {
+    return { spacing: [0, 0, 2.8, 2.4, 1.9][Math.min(n, 4)], k: [1, 1, 0.9, 0.78, 0.6][Math.min(n, 4)] };
+  }
+
+  // back the camera off until the whole row fits the window, whatever its shape
+  _frame() {
+    const n = this.items.length;
+    const { spacing, k } = this._spec(n);
+    const half = ((Math.max(n, 1) - 1) / 2) * spacing + (FIT * k * 1.15) / 2;
+    const need = half / (Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * this.camera.aspect);
+    const z = Math.max(5.6, need);
+    this.camera.position.set(0, 1.5 + (z - 5.6) * 0.25, z);
+    this.camera.lookAt(0, 0.9, 0);
+  }
+
+  _layout() {
+    const n = this.items.length;
+    const { spacing, k } = this._spec(n);
+    this._frame();
+    this.items.forEach((it, i) => {
+      it.holder.position.set((i - (n - 1) / 2) * spacing, 1.05, 0);
+      it.holder.scale.setScalar(k);
+      it.slot = [it.holder.position.x, k];
+    });
+    this.touch();
+  }
+
+  _place(root, id, how = "set", swap = null) {
+    if (how === "set") this._clear();
+    if (how === "swap" && swap) this.remove(swap);
     // centre it and fit it to the plinth
     const box = new THREE.Box3().setFromObject(root);
     const size = box.getSize(new THREE.Vector3());
@@ -135,9 +189,12 @@ export class Scene {
     root.position.sub(box.getCenter(new THREE.Vector3()));
     fit.add(root);
     fit.scale.setScalar(FIT / largest);
-    this.model = fit;
-    this.holder.add(fit);
-    this.resetView();
+    const holder = new THREE.Group();
+    holder.add(fit);
+    this.scene.add(holder);
+    const item = { id, holder, parts: [], slot: [0, 1] };
+    this.items.push(item);
+    this.active = item;
     this.id = id;
 
     // name the parts so voice and Jarvis can talk about them; repeats get a number
@@ -158,16 +215,16 @@ export class Scene {
       if (n > 1) name = `${name} ${n}`;
       o.userData.part = name;
       o.userData.meshes = [o];
-      this.parts.push(o);
+      item.parts.push(o);
     });
+    this.parts = this.items.flatMap((i) => i.parts);
+    this._layout();
     return this.parts.map((o) => o.userData.part);
   }
 
   resetView() {
-    this.holder.rotation.set(0, 0, 0);
-    this.holder.position.set(0, 1.05, 0);
-    this.holder.scale.setScalar(1);
-    this.touch();
+    for (const it of this.items) it.holder.rotation.set(0, 0, 0);
+    this._layout();
   }
 
   showTest() {
@@ -203,11 +260,11 @@ export class Scene {
     return { parts: this._place(g, "test"), name: "Test assembly" };
   }
 
-  load(url, id) {
+  load(url, id, how = "set", swap = null) {
     return new Promise((resolve, reject) => {
       this.loader.load(url, (gltf) => {
         try {
-          resolve(this._place(gltf.scene, id));
+          resolve(this._place(gltf.scene, id, how, swap));
         } catch (e) {
           reject(e);
         }
@@ -249,34 +306,51 @@ export class Scene {
     if (o && o !== this.selected) this._tint(o, BLUE, 0.35);
   }
 
+  // the model a tap or a click lands on becomes the one the hands move
+  activateAt(nx, ny) {
+    const part = this.partAt(nx, ny);
+    const it = part && this.items.find((i) => i.parts.includes(part));
+    if (it) this.active = it;
+    return part;
+  }
+
   select(o) {
     if (this.selected) this._tint(this.selected, 0x000000, 0);
     this.selected = o;
+    const it = o && this.items.find((i) => i.parts.includes(o));
+    if (it) this.active = it;
     if (o) this._tint(o, CYAN, 0.8);
     return o ? o.userData.part : null;
   }
 
   // ---------- moving it ----------
   turn(dx, dy) {
-    this.holder.rotation.y += dx;
-    this.holder.rotation.x = THREE.MathUtils.clamp(this.holder.rotation.x + dy, -1.3, 1.3);
+    const h = this.active && this.active.holder;
+    if (!h) return;
+    h.rotation.y += dx;
+    h.rotation.x = THREE.MathUtils.clamp(h.rotation.x + dy, -1.3, 1.3);
     this.touch();
   }
 
   roll(d) {
-    this.holder.rotation.z = THREE.MathUtils.clamp(this.holder.rotation.z + d, -1.2, 1.2);
+    const h = this.active && this.active.holder;
+    if (!h) return;
+    h.rotation.z = THREE.MathUtils.clamp(h.rotation.z + d, -1.2, 1.2);
     this.touch();
   }
 
   scaleBy(f) {
-    const s = THREE.MathUtils.clamp(this.holder.scale.x * f, MIN_SCALE, MAX_SCALE);
-    this.holder.scale.setScalar(s);
+    const h = this.active && this.active.holder;
+    if (!h) return;
+    h.scale.setScalar(THREE.MathUtils.clamp(h.scale.x * f, MIN_SCALE, MAX_SCALE));
     this.touch();
   }
 
   moveBy(dx, dy) {
-    this.holder.position.x = THREE.MathUtils.clamp(this.holder.position.x + dx, -3, 3);
-    this.holder.position.y = THREE.MathUtils.clamp(this.holder.position.y + dy, 0.2, 3);
+    const h = this.active && this.active.holder;
+    if (!h) return;
+    h.position.x = THREE.MathUtils.clamp(h.position.x + dx, -4.5, 4.5);
+    h.position.y = THREE.MathUtils.clamp(h.position.y + dy, 0.2, 3);
     this.touch();
   }
 }

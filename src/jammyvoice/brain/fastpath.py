@@ -431,8 +431,19 @@ _HOLO_SHOW_ALWAYS: list[re.Pattern] = [
     re.compile(rf"{_SHOW} (?:in|on) (?:the )?holo ?deck(?: please)?"),
     re.compile(rf"(?:activate|open|start|launch) (?:the )?holo ?deck and {_SHOW}(?: please)?"),
 ]
+_NEXT_TO = r"(?: (?:next to|beside|alongside|with|by|near) (?:it|that|this|them|the (?:\w+ )?(?:model|one|heart|object)))?"
 _HOLO_OPEN: list[tuple[re.Pattern, Callable[[re.Match], dict]]] = [  # only while it's open
-    (re.compile(rf"{_SHOW}(?: please)?"), lambda m: {"action": "show", "query": m["q"][:120]}),
+    # a second (third...) model on the same stage; these go before "show me" so "next to it" isn't part of the name
+    (re.compile(rf"(?:add|bring up|bring in|put|place|pull up|also show|also add|and add|and show)"
+                rf" {_ART}(?P<q>(?:(?! to )[a-z0-9' -])+?){_NEXT_TO}(?: please)?"),
+     lambda m: {"action": "add", "query": m["q"][:120]}),
+    (re.compile(rf"show me {_ART}(?P<q>[a-z0-9' -]+?) (?:next to|beside|alongside|with|by|near) "
+                r"(?:it|that|this|them|the (?:\w+ )?(?:model|one|heart|object))(?: please)?"),
+     lambda m: {"action": "add", "query": m["q"][:120]}),
+    (re.compile(r"(?:remove|take (?:away|off|out)|get rid of) (?:the )?(?P<q>(?!.* (?:file|folder|email)).+?)"
+                r"(?: (?:from|off|from) (?:the )?(?:stage|scene|playground|holodeck|screen))?(?: please)?"),
+     lambda m: {"action": "remove", "query": m["q"][:120]}),
+    (re.compile(r"(?:clear|empty) (?:the )?(?:stage|scene|playground)"), lambda m: {"action": "remove", "query": "all"}),    (re.compile(rf"{_SHOW}(?: please)?"), lambda m: {"action": "show", "query": m["q"][:120]}),
     (re.compile(r"(?:the )?next(?: one| model| result)?(?: please)?"), lambda m: {"action": "next"}),
     (re.compile(r"(?:the )?(?:previous|last|go back)(?: one| model| result)?(?: please)?"),
      lambda m: {"action": "previous"}),

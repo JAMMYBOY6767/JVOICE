@@ -5,9 +5,10 @@ from jammyvoice.tools.registry import Registry
 def test_voice_phrases_for_the_hand_camera():
     on, off = FastIntent("hand_hud", {"on": True}), FastIntent("hand_hud", {"on": False})
     for said in ("show the hand camera", "open hand hud", "hand camera", "hand menu", "show camera view", "show me the hand view",
-                 "activate the hand hud"):
+                 "activate the hand hud", "activate hand cam", "open the hand to camera", "reopen the hand camera",
+                 "start the hand cam again", "hand cam"):
         assert match(said, set()) == on, said
-    for said in ("close the hand camera", "hide the hand hud", "turn off hand camera", "hand camera off"):
+    for said in ("close the hand camera", "hide the hand hud", "turn off hand camera", "hand camera off", "close the hand cam", "shut down the hand to camera"):
         assert match(said, set()) == off, said
     set_hud_open(lambda: False)
     m = match("close the camera", set())

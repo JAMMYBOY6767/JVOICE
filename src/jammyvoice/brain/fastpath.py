@@ -453,12 +453,13 @@ _HOLO_OPEN: list[tuple[re.Pattern, Callable[[re.Match], dict]]] = [  # only whil
 _holo_open: Callable[[], bool] = lambda: False
 
 # the hand camera view
-_HUD_ON = re.compile(r"(?:show|open|start|turn on|activate|bring up|launch)(?: me)?(?: the)? hand (?:camera|hud|menu|view)"
-                     r"(?: view)?(?: please)?|hand (?:camera|hud|menu|view)(?: view)?(?: on)?(?: please)?"
-                     r"|(?:show|open|start)(?: me)?(?: the)? camera view(?: please)?")
-_HUD_OFF = re.compile(r"(?:close|hide|stop|turn off|exit|end|leave|shut)(?: down)?(?: the)? hand (?:camera|hud|menu|view)"
-                      r"(?: view)?(?: please)?|hand (?:camera|hud|menu|view)(?: view)? off")
-_HUD_OFF_OPEN = re.compile(r"(?:close|hide|stop|turn off|exit|end|leave)(?: the)? (?:camera|hud|menu|view|camera view)(?: please)?")
+_HAND_CAM = r"hands?(?: to)?[ -](?:cam(?:era)?|hud|menu|view)(?: view)?"  # "hand cam", and what the mic makes of it
+_OPEN_V = r"(?:show|open|start|turn on|activate|bring up|launch|reopen|enable)"
+_CLOSE_V = r"(?:close|hide|stop|turn off|exit|end|leave|shut|disable)(?: down)?"
+_HUD_ON = re.compile(rf"{_OPEN_V}(?: me)?(?: the)? {_HAND_CAM}(?: again)?(?: please)?|{_HAND_CAM}(?: on)?(?: please)?"
+                     rf"|(?:show|open|start)(?: me)?(?: the)? camera view(?: please)?")
+_HUD_OFF = re.compile(rf"{_CLOSE_V}(?: the)? {_HAND_CAM}(?: please)?|{_HAND_CAM} off")
+_HUD_OFF_OPEN = re.compile(rf"{_CLOSE_V}(?: the)? (?:camera|hud|menu|view|camera view|it)(?: please)?")
 _hud_open: Callable[[], bool] = lambda: False
 
 

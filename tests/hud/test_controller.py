@@ -302,3 +302,22 @@ async def test_the_view_asks_for_a_sharp_picture_and_gives_it_back():
     assert hands.capture == (1280, 720)
     await c.close()
     assert hands.capture == (640, 480)
+
+
+async def test_it_opens_again_after_being_closed_even_by_the_page_or_the_window():
+    c, _, _ = make()
+    for how in ("close", "exit", "window"):
+        assert await c.open() == "Hand camera on"
+        if how == "close":
+            await c.close()
+        elif how == "exit":  # the Exit tab
+            c.on_page_event({"type": "exit"})
+            await asyncio.sleep(0.05)
+        else:  # Alt+F4
+            c.window.alive = False
+            await asyncio.sleep(0.1)
+        assert not c.is_open and c.hands.route == "pointer" and c.hands.hud_sink is None
+        c.window.alive = True
+    assert c.server.started == 1 and len(c.window.opened) == 3
+    assert await c.open() == "Hand camera on"
+    await c.close()

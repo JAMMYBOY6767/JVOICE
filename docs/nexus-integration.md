@@ -245,8 +245,10 @@ The rule is simple: **the boundary adds no new way to do things on this PC.**
 No implementation is planned yet. When NEXUS has a stable first slice, this order keeps risk low:
 
 1. **Write the contract** (section 6) as a short spec shared by both repos, with JSON schemas.
+   *Done 2026-12-13: [nexus-contract.md](nexus-contract.md), version 0.1.0.*
 2. **Build a fake NEXUS** (a tiny MCP server that fakes jobs and progress). It lets JARVIS's side be built and
    tested with no real NEXUS, and doubles as the contract test for the real one.
+   *Done 2026-12-13: [`fake_nexus/`](../fake_nexus/README.md), 9 tests through JARVIS's real MCP client.*
 3. **Spike with no JARVIS changes:** add the fake as an MCP server in `config.yaml`, and see how `submit` and
    `status` feel by voice. This validates the polling model for free.
 4. Add the job ledger and the deferral-aware announcer (section 3, items 1 and 2).

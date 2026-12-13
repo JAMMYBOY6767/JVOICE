@@ -44,9 +44,6 @@ p { margin: 0; }
 .quiet { color: var(--quiet); }
 .small { font-size: 13px; margin-top: 8px; }
 
-/* the object, top left: the one big piece of type */
-#object { position: fixed; top: 28px; left: 32px; max-width: 34ch; }
-#object-credit { margin-top: 4px; }
 
 /* specs and explanations, right */
 #side {
@@ -103,7 +100,6 @@ p { margin: 0; }
 
 /* hybrid: a narrower window beside the desktop */
 body.hybrid { font-size: 14px; }
-body.hybrid #object { top: 16px; left: 18px; }
 body.hybrid h1 { font-size: 22px; }
 body.hybrid #side { top: auto; bottom: 64px; right: 16px; left: 16px; width: auto; max-height: 45%; }
 body.hybrid #status { left: 18px; bottom: 16px; }

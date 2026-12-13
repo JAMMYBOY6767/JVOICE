@@ -13,20 +13,8 @@ function send(msg) {
 const hands = new Hands(scene, panels, send);
 scene.onFrame = () => hands.tick();
 
-// what's on the stage, in order: {id, name, author, license}
-let metas = [];
-
-function describe() {
-  if (!metas.length) return null;
-  if (metas.length === 1) return metas[0];
-  const credit = (m) => [m.author && `${m.name} by ${m.author}`, m.license].filter(Boolean).join(", ");
-  return { name: metas.map((m) => m.name).join(" + "), author: "", license: metas.map(credit).join("; ") };
-}
-
 function showTest() {
-  metas = [];
   const t = scene.showTest();
-  panels.object({ name: t.name, hint: "Say “show me” and a thing to bring up a real model." });
   panels.clearInfo();
   send({ type: "loaded", id: "test", parts: t.parts });
 }
@@ -37,10 +25,6 @@ async function show(msg) {
   try {
     const how = ["add", "swap"].includes(msg.how) ? msg.how : "set";
     const parts = await scene.load(msg.url, msg.id, how, msg.swap || null);
-    const mine = { id: msg.id, name: meta.name, author: meta.author, license: meta.license };
-    if (how === "set") metas = [mine];
-    else metas = [...metas.filter((m) => m.id !== msg.swap && m.id !== msg.id), mine];
-    panels.object(describe());
     panels.clearInfo();
     send({ type: "loaded", id: msg.id, parts });
   } catch (e) {
@@ -55,10 +39,8 @@ const handlers = {
   "scene.reset": () => scene.resetView(),
   "scene.remove": (m) => {
     for (const id of m.ids || []) scene.remove(id);
-    metas = metas.filter((x) => (m.ids || []).indexOf(x.id) < 0);
     panels.selection(scene.selected ? scene.selected.userData.part : null);
     if (!scene.items.length) showTest();
-    else panels.object(describe());
     send({ type: "loaded", id: scene.id, parts: scene.parts.map((o) => o.userData.part) });
   },
   "scene.test": showTest,

@@ -5,18 +5,6 @@ const $ = (id) => document.getElementById(id);
 let noticeTimer = 0;
 
 export const panels = {
-  object(meta) {
-    if (!meta) {
-      $("object").hidden = true;
-      return;
-    }
-    $("object-name").textContent = meta.name || "";
-    const credit = [meta.author && `by ${meta.author}`, meta.license].filter(Boolean).join(", ");
-    $("object-credit").textContent = credit;
-    $("object-hint").textContent = meta.hint || "";
-    $("object").hidden = false;
-  },
-
   specs(rows, source) {
     const dl = $("specs-rows");
     dl.replaceChildren();

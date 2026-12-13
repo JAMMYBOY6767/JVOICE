@@ -199,6 +199,47 @@ Glass {
             }
             Hint { text: "How Jarvis plays music on this PC: through the Spotify app (needs its extension), through your account, or by opening a search for you to press play." }
 
+            // ---------- holodeck ----------
+            Section { text: "Holodeck" }
+            Hint { text: page.s.sketchfab_key_set ? "Your Sketchfab key is saved. Say “show me” and a thing, in the Holodeck, to bring up a 3D model." : "To show real 3D models, Jarvis needs a free Sketchfab key: sign in at sketchfab.com, open Settings > Password & API, copy the API token and paste it here." }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+                Label { text: "Sketchfab key" }
+                TextField {
+                    id: sfKey
+                    Layout.fillWidth: true
+                    enabled: page.ready
+                    echoMode: TextInput.Password
+                    placeholderText: page.s.sketchfab_key_set ? "Saved. Paste a new one to replace it" : "Paste your API token"
+                    font.family: Theme.ui; font.pixelSize: Theme.body
+                    color: Theme.frost; placeholderTextColor: Theme.haze
+                    onAccepted: saveKey.clicked()
+                    Accessible.name: "Sketchfab key"
+                    background: Rectangle { radius: 8; color: Qt.rgba(1, 1, 1, 0.04); border.width: sfKey.activeFocus ? 2 : 1; border.color: sfKey.activeFocus ? Theme.cyan : Theme.edge }
+                }
+                Button {
+                    id: saveKey
+                    text: "Save key"
+                    enabled: page.ready && sfKey.text.length > 0
+                    onClicked: { hub.setSetting("sketchfab_key", sfKey.text); sfKey.text = "" }
+                    Accessible.name: "Save the Sketchfab key"
+                    contentItem: Text { text: saveKey.text; font.family: Theme.ui; font.pixelSize: Theme.body; color: Theme.frost; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; opacity: saveKey.enabled ? 1 : 0.5 }
+                    background: Rectangle { implicitWidth: 92; implicitHeight: 36; radius: 18; color: saveKey.down ? Qt.rgba(1, 1, 1, 0.08) : "transparent"; border.width: saveKey.visualFocus ? 2 : 1; border.color: saveKey.visualFocus ? Theme.cyan : Theme.edgeHi }
+                }
+                Button {
+                    id: clearKey
+                    text: "Remove"
+                    visible: page.s.sketchfab_key_set === true
+                    enabled: page.ready
+                    onClicked: hub.setSetting("sketchfab_key", "")
+                    Accessible.name: "Remove the Sketchfab key"
+                    contentItem: Text { text: clearKey.text; font.family: Theme.ui; font.pixelSize: Theme.body; color: Theme.frost; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                    background: Rectangle { implicitWidth: 80; implicitHeight: 36; radius: 18; color: clearKey.down ? Qt.rgba(1, 1, 1, 0.08) : "transparent"; border.width: clearKey.visualFocus ? 2 : 1; border.color: clearKey.visualFocus ? Theme.cyan : Theme.edgeHi }
+                }
+            }
+            Hint { text: "The key stays on this PC, in the .env file. It's only used to download models from Sketchfab." }
+
             // ---------- windows ----------
             Section { text: "Windows" }
             Toggle {

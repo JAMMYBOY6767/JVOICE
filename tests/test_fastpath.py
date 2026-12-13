@@ -43,3 +43,22 @@ def test_hand_control_modes_and_clicks():
     assert m is None or m.tool != "hand_control"
     set_holodeck_open(lambda: False)
     set_hand_pointer(lambda: False)
+
+
+def test_holodeck_show_phrases():
+    from jammyvoice.brain.fastpath import FastIntent, match, set_holodeck_open
+
+    show = lambda q: FastIntent("holodeck", {"action": "show", "query": q})
+    set_holodeck_open(lambda: False)
+    assert match("show me a jet engine in the holodeck", set()) == show("jet engine")
+    assert match("activate holodeck and show me the rtx 5090", set()) == show("rtx 5090")
+    assert match("show me a jet engine", set()) != show("jet engine")  # closed: not ours
+    set_holodeck_open(lambda: True)
+    assert match("show me a jet engine", set()) == show("jet engine")
+    assert match("show me the rtx 5090", set()) == show("rtx 5090")
+    assert match("next one", set()) == FastIntent("holodeck", {"action": "next"})
+    assert match("previous one", set()) == FastIntent("holodeck", {"action": "previous"})
+    assert match("show my holodeck library", set()) == FastIntent("holodeck", {"action": "library"})
+    set_holodeck_open(lambda: False)
+    m = match("next one", set())
+    assert m is None or m.tool != "holodeck"

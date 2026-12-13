@@ -84,6 +84,34 @@ def set_tool_class(path: Path, tool: str, klass: str) -> None:
     os.replace(tmp, path)
 
 
+def set_env(path: Path, key: str, value: str) -> None:
+    """Set KEY=value in a .env file, keeping every other line and the file's line endings; an empty
+    value removes the key. The value is never logged or put in an error."""
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key or "") or any(c in value for c in "\r\n\0"):
+        raise ValueError("not a valid .env entry")
+    p = Path(path)
+    text = p.read_bytes().decode("utf-8") if p.exists() else ""
+    nl = "\r\n" if "\r\n" in text else "\n"
+    lines = text.split(nl) if text else []
+    if lines and lines[-1] == "":
+        lines.pop()
+    mine = re.compile(r"\s*(?:export\s+)?" + re.escape(key) + r"\s*=")
+    kept: list[str] = []
+    done = False
+    for ln in lines:
+        if mine.match(ln):
+            if value and not done:
+                kept.append(f"{key}={value}")
+                done = True
+            continue
+        kept.append(ln)
+    if value and not done:
+        kept.append(f"{key}={value}")
+    tmp = Path(str(p) + ".tmp")
+    tmp.write_bytes((nl.join(kept) + nl if kept else "").encode("utf-8"))
+    os.replace(tmp, p)
+
+
 def ensure_section(path: Path, section: str) -> None:
     """Add an empty top-level section at the end of config.yaml if it isn't there."""
     text = Path(path).read_bytes().decode("utf-8")

@@ -425,7 +425,20 @@ _HOLO_ALWAYS: list[tuple[re.Pattern, dict]] = [
     (re.compile(rf"full ?screen(?: the)? {_HD}|(?:make |put )?(?:the )?{_HD} (?:back )?(?:to )?full ?screen"),
      {"action": "full"}),
 ]
-_HOLO_OPEN: list[tuple[re.Pattern, Callable[[re.Match], dict]]] = []  # only while it's open
+_ART = r"(?:(?:an?|the|some) )?"
+_SHOW = rf"show me {_ART}(?P<q>.+?)"
+_HOLO_SHOW_ALWAYS: list[re.Pattern] = [
+    re.compile(rf"{_SHOW} (?:in|on) (?:the )?holo ?deck(?: please)?"),
+    re.compile(rf"(?:activate|open|start|launch) (?:the )?holo ?deck and {_SHOW}(?: please)?"),
+]
+_HOLO_OPEN: list[tuple[re.Pattern, Callable[[re.Match], dict]]] = [  # only while it's open
+    (re.compile(rf"{_SHOW}(?: please)?"), lambda m: {"action": "show", "query": m["q"][:120]}),
+    (re.compile(r"(?:the )?next(?: one| model| result)?(?: please)?"), lambda m: {"action": "next"}),
+    (re.compile(r"(?:the )?(?:previous|last|go back)(?: one| model| result)?(?: please)?"),
+     lambda m: {"action": "previous"}),
+    (re.compile(r"show (?:me )?(?:my )?(?:the )?holo ?deck library|(?:my )?holo ?deck library"),
+     lambda m: {"action": "library"}),
+]
 _holo_open: Callable[[], bool] = lambda: False
 
 
@@ -476,6 +489,10 @@ def _holodeck(t: str) -> FastIntent | None:
             mo = rx.fullmatch(t)
             if mo:
                 return FastIntent("holodeck", make(mo))
+    for rx in _HOLO_SHOW_ALWAYS:
+        mo = rx.fullmatch(t)
+        if mo:
+            return FastIntent("holodeck", {"action": "show", "query": mo["q"][:120]})
     for rx, args in _HOLO_ALWAYS:
         if rx.fullmatch(t):
             return FastIntent("holodeck", dict(args))

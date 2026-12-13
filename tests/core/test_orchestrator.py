@@ -1161,3 +1161,24 @@ async def test_now_playing_card_and_its_buttons():
     assert a.media_key("eject") == "unknown button"
     a.policy.set("media", "CONFIRM")
     assert "Permissions" in a.media_key("play_pause")
+
+
+async def test_sketchfab_key_is_saved_never_echoed_and_never_logged(tmp_path, monkeypatch, caplog):
+    import logging
+
+    monkeypatch.delenv("SKETCHFAB_API_TOKEN", raising=False)
+    a = make()
+    a.root = tmp_path
+    (tmp_path / ".env").write_text("NVIDIA_API_KEY=x\n")
+    assert a.settings()["sketchfab_key_set"] is False
+    key = "0123456789abcdef0123456789abcdef"
+    with caplog.at_level(logging.DEBUG):
+        assert a.change_setting("sketchfab_key", f"  {key}  ") is None
+        assert a.change_setting("sketchfab_key", "not a key!") == "that doesn't look like a Sketchfab key"
+    assert f"SKETCHFAB_API_TOKEN={key}" in (tmp_path / ".env").read_text()
+    s = a.settings()
+    assert s["sketchfab_key_set"] is True and key not in str(s)
+    assert key not in caplog.text
+    assert a.change_setting("sketchfab_key", "") is None  # clears it
+    assert a.settings()["sketchfab_key_set"] is False
+    assert "SKETCHFAB" not in (tmp_path / ".env").read_text()

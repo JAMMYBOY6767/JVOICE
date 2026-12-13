@@ -44,6 +44,8 @@ class Candidate:
 
 
 class ModelSource(Protocol):
+    def has_key(self) -> bool: ...
+
     def search(self, query: str) -> list[Candidate]: ...
 
     def download(self, c: Candidate, dest: Path) -> Path: ...
@@ -107,6 +109,9 @@ class Sketchfab:
                  max_faces: int = 500_000, max_download_mb: int = 60):
         self.token, self.http, self.stream = token, http, stream
         self.max_faces, self.max_mb = max_faces, max_download_mb
+
+    def has_key(self) -> bool:
+        return bool(self.token())
 
     def _size(self, archives: dict) -> int | None:
         sizes = [(archives.get(k) or {}).get("size") for k in ("glb", "gltf")]

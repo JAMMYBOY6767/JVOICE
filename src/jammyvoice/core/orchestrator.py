@@ -820,7 +820,7 @@ class Assistant:
                 "inputs": ins, "outputs": outs, "speed": self.speed, "speak": self.speak,
                 "home": self.web_home or "", "hearing": hearing_of(self.stt_cfg),
                 "spotify_control": self.spotify_control, "spotify_connected": bool(sp is not None and sp.connected),
-                "startup": startup}
+                "startup": startup, "sketchfab_key_set": bool(self.sketchfab_key())}
 
     def change_setting(self, key: str, value) -> str | None:
         """Loop thread. From the app's Settings page: applied now and saved. None = done (or started)."""
@@ -863,6 +863,10 @@ class Assistant:
             except Exception:  # noqa: BLE001
                 log.warning("start with windows failed", exc_info=True)
                 return "couldn't change start with Windows"
+        elif key == "sketchfab_key":
+            why = self._set_sketchfab_key(value)
+            if why:
+                return why
         elif key == "hearing":
             async def swap() -> None:
                 why = await self._loop.run_in_executor(None, self.set_hearing, str(value))
@@ -873,6 +877,43 @@ class Assistant:
             return "unknown setting"
         log.info("setting changed", extra={"key": key})
         done()
+        return None
+
+    def sketchfab_key(self) -> str | None:
+        """The Sketchfab key, from the environment or .env. Only the Holodeck's downloads ever see it."""
+        import os
+
+        if os.environ.get("SKETCHFAB_API_TOKEN"):
+            return os.environ["SKETCHFAB_API_TOKEN"]
+        if self.root is None or not (self.root / ".env").exists():
+            return None
+        from dotenv import dotenv_values
+
+        return dotenv_values(self.root / ".env").get("SKETCHFAB_API_TOKEN") or None
+
+    def _set_sketchfab_key(self, value) -> str | None:
+        """From Settings: saved to .env (never to config.yaml), used at once. Empty clears it."""
+        import os
+        import re
+
+        from jammyvoice.config.edit import set_env
+
+        if value is not None and not isinstance(value, str):
+            return "that doesn't look like a Sketchfab key"
+        key = (value or "").strip()
+        if key and not re.fullmatch(r"[A-Za-z0-9]{16,64}", key):
+            return "that doesn't look like a Sketchfab key"
+        if self.root is None:
+            return "I can't save a key here"
+        try:
+            set_env(self.root / ".env", "SKETCHFAB_API_TOKEN", key)
+        except (OSError, ValueError):
+            log.warning("couldn't save the Sketchfab key")
+            return "couldn't save the key"
+        if key:
+            os.environ["SKETCHFAB_API_TOKEN"] = key
+        else:
+            os.environ.pop("SKETCHFAB_API_TOKEN", None)
         return None
 
     def set_permission(self, tool: str, klass: str) -> str | None:
@@ -1920,8 +1961,25 @@ class Assistant:
             notices.append(text)
             asyncio.ensure_future(server.send({"type": "notice", "text": text}))
 
-        self.holodeck = holder["ctl"] = HolodeckController(self.cfg.holodeck, self.root, server,
-                                                           BrowserWindow(data / "browser"), self.hands, notice)
+        from jammyvoice.holodeck.cache import ModelCache
+        from jammyvoice.holodeck.source import Sketchfab
+        from jammyvoice.tools import args as A
+
+        hc = self.cfg.holodeck
+        cache = ModelCache(data, hc.max_unpacked_mb, hc.cache_gb)
+        source = Sketchfab(self.sketchfab_key, max_faces=hc.max_faces, max_download_mb=hc.max_download_mb)
+
+        async def lookup(query: str):
+            """The Wikipedia summary for a thing, from the same lookup tool Jarvis uses by voice."""
+            tool = self.registry.get("lookup")
+            res = await tool.run(A.Lookup(query=query)) if tool is not None else None
+            if res is None or not res.ok or not res.data.get("summary"):
+                return None
+            return res.data["summary"], res.data.get("source", "Wikipedia")
+
+        self.holodeck = holder["ctl"] = HolodeckController(hc, self.root, server, BrowserWindow(data / "browser"),
+                                                           self.hands, notice, source=source, cache=cache,
+                                                           lookup=lookup)
         set_holodeck_open(lambda: self.holodeck.is_open)
         register_holodeck(self.registry, self.holodeck, self.cfg.brain.address, notices)
 

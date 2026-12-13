@@ -6,7 +6,8 @@ Lines it returns are spoken with ", sir." (or the user's address) added by the t
 
 import asyncio
 import logging
-from collections.abc import Callable
+import re
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Literal
 
@@ -16,12 +17,35 @@ from jammyvoice.holodeck import HoloError
 log = logging.getLogger(__name__)
 
 Mode = Literal["full", "hybrid"]
+_ARTICLES = {"a", "an", "the", "some"}
+NOTHING_YET = "I haven't shown anything yet. Say show me, and what you'd like to see"
+
+
+def clean_query(q: str) -> str:
+    words = " ".join(str(q).split()).split(" ")
+    while len(words) > 1 and words[0].lower() in _ARTICLES:
+        words.pop(0)
+    return " ".join(words)[:120]
+
+
+def spec_rows(text: str) -> list[list[str]]:
+    """A web page's summary as up to six short plain-text rows. Nothing that could be markup survives."""
+    cleaned = re.sub(r"[<>\x00-\x1f]+", " ", str(text))
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", " ".join(cleaned.split())) if s.strip()][:6]
+    return [["Overview" if i == 0 else "Detail", s if len(s) <= 160 else s[:160] + "…"] for i, s in enumerate(sentences)]
 
 
 class HolodeckController:
     def __init__(self, cfg: HolodeckConfig, root: Path | None, server, window, hands,
-                 say_notice: Callable[[str], None], watch_s: float = 2.0):
+                 say_notice: Callable[[str], None], watch_s: float = 2.0, source=None, cache=None,
+                 lookup: Callable[[str], Awaitable[tuple[str, str] | None]] | None = None):
         self.cfg, self.root = cfg, root
+        self.source, self.cache, self.lookup = source, cache, lookup
+        self._query = ""
+        self._results: list = []
+        self._idx = 0
+        self._searched = False
+        self._gen = 0  # which show the specs on the way belong to
         self.server, self.window, self.hands = server, window, hands
         self.say_notice = say_notice
         self._watch_s = watch_s
@@ -182,12 +206,113 @@ class HolodeckController:
             await self._run(set_values, path, "holodeck", {"calibration": list(box)})
         return "Calibrated"
 
-    async def handle(self, x) -> str:
+    # ---------- models ----------
+    async def _notice(self, text: str) -> None:
+        await self.server.send({"type": "notice", "text": text})
+
+    async def show(self, query: str) -> tuple[str, str]:
+        """Find a model (what's already downloaded first), download it if needed and put it on the plinth."""
+        if self.source is None or self.cache is None:
+            raise HoloError("Models aren't set up yet")
+        q = clean_query(query)
+        if not q:
+            raise HoloError("Tell me what you'd like to see")
+        cached = await self._run(self.cache.find, q)
+        if cached is not None:
+            results, searched = [self._candidate(cached)], False
+        else:
+            if not self.source.has_key():
+                from jammyvoice.holodeck.source import NO_KEY
+
+                raise HoloError(NO_KEY)
+            await self._notice(f"Looking for {q}")
+            results, searched = await self._run(self.source.search, q), True
+        self._query, self._results, self._idx, self._searched = q, results, 0, searched
+        return await self._present(results[0])
+
+    @staticmethod
+    def _candidate(m):
+        from jammyvoice.holodeck.source import Candidate
+
+        return Candidate(m.uid, m.name, m.author, m.license, 0, m.size_mb, "", m.page)
+
+    async def _present(self, c) -> tuple[str, str]:
+        m = self.cache.get(c.uid)
+        if m is None:
+            if not self.source.has_key():
+                from jammyvoice.holodeck.source import NO_KEY
+
+                raise HoloError(NO_KEY)
+            await self._notice(f"Downloading {c.name}")
+            archive = await self._run(self.source.download, c, self.cache.root / "incoming")
+            m = await self._run(self.cache.add, c, archive, self._query)
+            await self._run(self.cache.prune)
+        else:
+            await self._run(self.cache.touch, c.uid)
+        self._gen += 1
+        self.state.update(name=m.name)
+        await self.server.send({"type": "scene.show", "id": m.uid, "url": f"/models/{m.uid}/{m.entry}",
+                                "meta": {"name": m.name, "author": m.author, "license": m.license, "page": m.page}})
+        await self.server.send({"type": "panel.specs", "rows": [], "source": None})
+        asyncio.ensure_future(self._specs(self._query, self._gen))
+        credit = ", ".join(p for p in (f"Model by {m.author}" if m.author else "", m.license) if p)
+        return f"Here's the {m.name}", (credit + "." if credit else "")
+
+    async def _specs(self, query: str, gen: int) -> None:
+        if self.lookup is None:
+            return
+        try:
+            got = await self.lookup(query)
+        except Exception:  # noqa: BLE001 -- no specs is fine
+            log.info("holodeck specs lookup failed")
+            return
+        if not got or gen != self._gen or not self._open:
+            return
+        text, source = got
+        rows = spec_rows(text)
+        if rows:
+            await self.server.send({"type": "panel.specs", "rows": rows, "source": str(source)[:80]})
+
+    async def step(self, delta: int) -> str | tuple[str, str]:
+        """The next or previous model from the last search."""
+        if not self._results:
+            return NOTHING_YET
+        i = self._idx + delta
+        if i >= len(self._results) and not self._searched and self.source is not None and self.source.has_key():
+            have = {c.uid for c in self._results}  # the shown model came from the library: look for others now
+            more = await self._run(self.source.search, self._query)
+            self._results += [c for c in more if c.uid not in have]
+            self._searched = True
+        if i >= len(self._results):
+            return "That's the last one I found"
+        if i < 0:
+            return "That's the first one I found"
+        self._idx = i
+        return await self._present(self._results[i])
+
+    async def library(self) -> str:
+        names = [m.name for m in (self.cache.entries() if self.cache else [])]
+        if not names:
+            return "Your library is empty so far"
+        shown = names[:5]
+        listed = shown[0] if len(shown) == 1 else ", ".join(shown[:-1]) + " and " + shown[-1]
+        more = f", and {len(names) - 5} more" if len(names) > 5 else ""
+        return f"You have {len(names)} model{'s' if len(names) != 1 else ''}: {listed}{more}"
+
+    async def handle(self, x) -> str | tuple[str, str]:
         """The actions beyond open, close and the window mode."""
         if x.action == "hands":
             return await self.set_hands(x.target)
         if x.action == "recalibrate":
             return await self.recalibrate()
+        if x.action == "show":
+            if not self._open:
+                await self.activate("full")  # the Holodeck opens even if the model can't be found
+            return await self.show(x.query)
+        if x.action in ("next", "previous"):
+            return await self.step(1 if x.action == "next" else -1) if self._open else "The Holodeck isn't open"
+        if x.action == "library":
+            return await self.library()
         if not self._open:
             return "Open the Holodeck first"
         return "That part of the Holodeck isn't built yet"

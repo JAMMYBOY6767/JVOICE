@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "JARVIS-style local voice assistant for Windows"
 readme = "README.md"
 authors = [
-    { name = "jammy67", email = "daydream.song03@gmail.com" }
+    { name = "JAMMYBOY6767" }
 ]
 requires-python = ">=3.12,<3.13"
 dependencies = [

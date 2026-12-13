@@ -255,14 +255,24 @@ No implementation is planned yet. When NEXUS has a stable first slice, this orde
 7. Add the jobs view, then push events if polling is too coarse.
 8. Move overlapping behaviour one capability at a time (section 5 table), starting with SCOUT, the least risky.
 
-## 10. Open questions for you
+## 10. Decisions and open questions
 
-1. **Transport:** is NEXUS going to be an MCP server, or its own HTTP service? (MCP first is recommended.)
-2. **Where will it run?** Same PC always, or sometimes on another machine (the new desktop with the 9060 XT,
-   for example)? That decides whether the reverse channel and Tailscale-style access are needed.
-3. **ATLAS storage:** will it use the Obsidian vault format, or its own database? That decides whether the vault
-   is the shared store or just an export.
-4. **Autonomy limits for AUTOPILOT:** which directories and which tools may it use without asking each time?
+**Decided (2026-12-13):**
+
+1. **Transport: MCP.** Your call was "I don't know", so this is the recommendation taken as the default:
+   JARVIS already is an MCP client, and NEXUS then also works with any other MCP client. NEXUS exposes the five
+   commands of section 6 as an MCP server (stdio is simplest when JARVIS starts it, or a localhost HTTP
+   endpoint if NEXUS runs on its own). A plain HTTP version of the same contract stays a fallback only. Cheap
+   to reverse, since the adapter hides the transport.
+2. **Same PC, always.** So no remote access is needed: both services bind to `127.0.0.1`, the reverse channel
+   needs no Tailscale route, and a single machine's clock and filesystem can be assumed. If NEXUS ever moves to
+   another machine, only the endpoint and token handling change.
+
+**Still open:**
+
+3. **ATLAS storage:** the Obsidian vault format, or its own database? Decides whether the vault is the shared
+   store or just an export.
+4. **Autonomy limits for AUTOPILOT:** which directories and tools may it use without asking each time?
 5. **Spoken updates:** which events deserve speech (finished, failed, needs you) and which stay silent?
-6. **Cost:** NEXUS also runs on Nemotron. Should JARVIS and NEXUS share one NVIDIA key and rate limit, or use
-   separate keys so a long research job never makes the voice assistant wait?
+6. **Cost:** NEXUS also runs on Nemotron. Share one NVIDIA key and rate limit with JARVIS, or use separate
+   keys so a long research job never makes the voice assistant wait? (Recommendation: separate keys.)

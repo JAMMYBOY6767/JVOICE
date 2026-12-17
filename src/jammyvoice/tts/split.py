@@ -14,6 +14,21 @@ def clean_for_speech(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+FIRST_MAX = 60  # a first sentence longer than this is cut at its first comma
+
+
+def split_for_speech(text: str) -> list[str]:
+    """A whole reply, in the pieces it is voiced in: sentence by sentence, and a long first sentence cut at its
+    first comma. The voice is made one piece at a time, so the first piece plays while the rest is made."""
+    sp = SentenceSplitter()
+    pieces = sp.feed(text + " ") + sp.flush()
+    if pieces and len(pieces[0]) > FIRST_MAX:
+        cut = pieces[0].find(", ", 12)
+        if cut != -1 and cut < len(pieces[0]) - 12:
+            pieces[:1] = [pieces[0][:cut + 1], pieces[0][cut + 2:]]
+    return pieces
+
+
 class SentenceSplitter:
     def __init__(self) -> None:
         self._buf = ""

@@ -170,6 +170,8 @@ safety:
     nexus_answer: SAFE       # passes your answer to a job that asked you something
     nexus_quiet: SAFE        # stop or start announcing finished NEXUS jobs
     nexus_recall: SAFE       # looks things up in NEXUS's long-term notes (treated as outside text)
+    updates_pause: SAFE      # "no updates for an hour": pauses what I mention unprompted
+    updates_recent: SAFE     # "what did I miss?"
     phone_open_music: SAFE   # Jammy Mobile: opens YouTube Music / Amazon Music on the phone at a search
     pair_phone: CONFIRM      # shows a 6-digit code that lets a phone connect
     phones_forget: CONFIRM   # unpairs every phone
@@ -218,6 +220,20 @@ nexus:                      # NEXUS, the deeper-intelligence service (docs/nexus
   context_chars: 4000       # most context sent with a job (your recent words, matching facts; never secrets)
   share_facts: true         # include remembered facts that match the job
   announce: true            # say when a job finishes or fails ("Jarvis, quiet NEXUS" mutes it)
+
+proactive:                  # I speak first about what this PC can see, at a quiet moment, never over you
+  enabled: true
+  quiet_from: 23            # quiet hours (24-hour clock): only a battery about to die is said
+  quiet_until: 8
+  battery_low: 20           # percent; 0 = off
+  battery_critical: 10
+  disk_low_pct: 10          # main drive free space; 0 = off
+  busy_pct: 90              # memory or processor this busy for 2 minutes (I name the app); 0 = off
+  downloads: true           # "your download's finished"
+  break_after_min: 120      # suggest a break after this long at the keyboard; 0 = off
+  rain_likely: 60           # morning rain warning from this chance; 0 = off
+  min_gap_s: 120            # at least this long between unprompted tellings
+  away_after_s: 300         # no keyboard or mouse this long = away: news waits for "Welcome back"
 
 spotify:
   client_id: null           # set it in Settings > Spotify

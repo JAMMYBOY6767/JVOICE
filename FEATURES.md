@@ -108,6 +108,18 @@ Off until NEXUS is set up (`nexus:` in `config.yaml`; design in [docs/nexus-inte
   Only research is read-only by default; coding and desktop jobs say which folder they may touch. Your secrets,
   web pages and files are never sent with a job, and the screen never is.
 
+## Speaking first (proactive)
+
+JARVIS keeps an eye on this PC and tells you things at a quiet moment, never over a conversation:
+battery low (and about to die), main drive nearly full, memory or processor maxed out for two minutes
+(naming the app), a download finished, two hours at the keyboard without a break, and rain likely this
+morning. Quiet hours 23:00-08:00 (only a dying battery is said). Away from the keyboard? News waits and
+you get "Welcome back, sir." Say "no updates for an hour" to pause, or "what did I miss?". Settings: the
+`proactive:` block in config.yaml.
+
+Faster replies: speech is made sentence by sentence (the first plays while the rest is made), lines said
+before are reused, and an action slower than a second says "One moment, sir." straight away.
+
 ## Local API (for JammyHub or your own scripts)
 
 The API listens on `127.0.0.1:8767` only. The token is `JAMMYVOICE_API_TOKEN` in `.env`.

@@ -295,6 +295,29 @@ class HudConfig(_S):
                        "shellexperiencehost.exe", "textinputhost.exe"]
 
 
+class ProactiveConfig(_S):
+    """JARVIS speaking first about what this PC can see (core/proactive.py). 0 turns a watcher off."""
+    enabled: bool = True
+    quiet_from: int = Field(23, ge=0, le=23)  # quiet hours, 24-hour clock: only an urgent battery warning
+    quiet_until: int = Field(8, ge=0, le=23)
+    battery_low: int = Field(20, ge=0, le=90)
+    battery_critical: int = Field(10, ge=0, le=50)
+    disk_low_pct: float = Field(10, ge=0, le=50)
+    busy_pct: float = Field(90, ge=0, le=100)  # memory or processor this busy for two minutes
+    downloads: bool = True
+    downloads_dir: str = ""  # empty = your Downloads folder
+    break_after_min: int = Field(120, ge=0, le=600)
+    rain_likely: int = Field(60, ge=0, le=100)  # morning rain warning from this chance
+    min_gap_s: float = Field(120, ge=0, le=3600)  # at least this long between unprompted tellings
+    away_after_s: float = Field(300, ge=30, le=7200)  # no keyboard or mouse this long: you're away
+
+    @model_validator(mode="after")
+    def _critical_below_low(self) -> "ProactiveConfig":
+        if self.battery_low and self.battery_critical >= self.battery_low:
+            raise ValueError("battery_critical must be below battery_low")
+        return self
+
+
 class NexusConfig(_S):
     """NEXUS, the deeper-intelligence service (docs/nexus-integration.md). Off unless switched on; JARVIS
     works the same without it. Its connection is an MCP server whose tools are kept away from the model:
@@ -344,4 +367,5 @@ class AppConfig(_S):
     holodeck: HolodeckConfig = HolodeckConfig()
     mcp: McpConfig = McpConfig()
     nexus: NexusConfig = NexusConfig()
+    proactive: ProactiveConfig = ProactiveConfig()
     routines: dict[str, Routine] = {}

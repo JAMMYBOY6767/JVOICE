@@ -17,8 +17,8 @@ import re
 import time
 import uuid
 from dataclasses import replace
-from collections import deque
-from collections.abc import AsyncIterator
+from collections import OrderedDict, deque
+from collections.abc import AsyncIterator, Callable
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -62,7 +62,7 @@ from jammyvoice.tools.scheduler import Scheduler
 from jammyvoice.tools import args as A
 from jammyvoice.tools.registry import Registry, Tool, ToolArgError, ToolResult
 from jammyvoice.tts.eleven import make_tts
-from jammyvoice.tts.split import clean_for_speech
+from jammyvoice.tts.split import clean_for_speech, split_for_speech
 from jammyvoice.vad.silero import SileroVAD
 from jammyvoice.wake.oww import OwwWake
 
@@ -84,6 +84,8 @@ COMMON_NAMES = ("Spotify", "Minecraft", "Fortnite", "Roblox", "Steam", "Discord"
 
 FRAME_MS = 32  # 512 samples at 16 kHz
 ACK_WAIT_S = 0.6  # quiet this long after "hey jarvis" -> say "Sir?"; a comma pause is ~0.4 s
+VOICED_KEEP, VOICED_CHARS = 64, 120  # short lines kept voiced in memory (about 8 MB at most)
+HOLD_S = 0.8  # an action slower than this says "One moment, sir." first (the line is made at start)
 ACK_TAIL_S = 0.15  # mic stays shut this long after our ack ends
 REPLY_TAIL_S = 0.30  # ...and this long after a reply ends (room echo, output buffer)
 # said during tutorial mode: "look again and tell me what's next" (otherwise "next" skips a song)
@@ -252,6 +254,7 @@ class Assistant:
         self._register_holodeck()
         self._register_hud()
         self._register_nexus()
+        self._register_proactive()
         self._register_phone()
         self._register_install()
         self.tutor = Tutor(cfg.tutorial, cfg.brain.address, self._tutor_fingerprint, self._tutor_look,
@@ -284,6 +287,9 @@ class Assistant:
         if long_memory is not None:
             self.agent.notes = long_memory.prompt_block
         self._ack: list[np.ndarray] = []
+        self._holds: list[str] = []  # "One moment, sir.": said at once when an action is slow
+        self._canned: dict[str, np.ndarray] = {}  # those lines, made once at start
+        self._voiced: OrderedDict[tuple[int, str], np.ndarray] = OrderedDict()  # recent short lines, said again at once
         self._pending_wake = False
         self._loop: asyncio.AbstractEventLoop | None = None
         self._audio_pool = ThreadPoolExecutor(1, thread_name_prefix="jv-audio")
@@ -351,6 +357,8 @@ class Assistant:
             self._mcp_task = asyncio.ensure_future(self.mcp.start(self.cfg.mcp))
         if self.nexus is not None:  # the same: NEXUS being slow or absent never holds anything up
             self._nexus_task = asyncio.ensure_future(self._nexus_start())
+        if self.proactive is not None:
+            self._proactive_task = asyncio.ensure_future(self.proactive.run())
         if self.spotify_link is not None:
             try:
                 await self.spotify_link.start()
@@ -373,6 +381,12 @@ class Assistant:
             self.tts = make_tts(self.cfg.tts, key.get_secret_value() if key else None, self.root / "models")
             log.info("voice", extra={"tts": getattr(self.tts, "name", "piper")})
         self._ack = [self.tts.synthesize(p) for p in self.cfg.brain.ack_phrases]  # pre-rendered once
+        self._load_holds()
+
+    def _load_holds(self) -> None:
+        a = self.cfg.brain.address
+        self._holds = [f"One moment, {a}.", f"Right away, {a}.", f"Just a moment, {a}."]
+        self._canned = {h: self.tts.synthesize(h) for h in self._holds}
 
     async def aclose(self) -> None:
         if getattr(self, "_ticker", None):
@@ -388,6 +402,8 @@ class Assistant:
             self._mcp_task.cancel()
         if getattr(self, "_nexus_task", None) is not None:
             self._nexus_task.cancel()
+        if getattr(self, "_proactive_task", None) is not None:
+            self._proactive_task.cancel()
         if getattr(self, "_nexus_mcp", None) is not None:
             await self._nexus_mcp.aclose()
         if getattr(self, "mcp", None) is not None:
@@ -1211,7 +1227,8 @@ class Assistant:
         log_action(tid, text, tool, args, result, detail, tainted, origin)
         self.emit("action", tid, tool=tool, result=result, detail=detail)
 
-    async def _run_fast(self, tid: str, text: str, intent: FastIntent, origin: str) -> str:
+    async def _run_fast(self, tid: str, text: str, intent: FastIntent, origin: str,
+                        on_slow: Callable[[], None] | None = None) -> str:
         """A grammar hit: validate, gate, run. No LLM. Returns the line to speak."""
         a = self.cfg.brain.address
         if origin == "phone":
@@ -1232,8 +1249,16 @@ class Assistant:
         if isinstance(decision, NeedConfirm) and not await self._confirm(decision.readback):
             self._action(tid, text, intent.tool, args, "declined", "", False, origin)
             return f"Cancelled, {a}."
+        run = asyncio.ensure_future(self.registry.get(intent.tool).run(args))
         try:
-            res = await self.registry.get(intent.tool).run(args)
+            if on_slow is not None:
+                done, _ = await asyncio.wait({run}, timeout=HOLD_S)
+                if not done:
+                    on_slow()  # "One moment, sir.": the camera, a download or an app is taking its time
+            res = await run
+        except asyncio.CancelledError:
+            run.cancel()
+            raise
         except Exception as e:
             log.exception("tool crashed", extra={"tool": intent.tool})
             self._action(tid, text, intent.tool, args, "failed", type(e).__name__, False, origin)
@@ -1259,6 +1284,7 @@ class Assistant:
         """Loop thread. 0.5 (slow) .. 2.0 (fast). Takes effect from the next sentence."""
         speed = round(max(0.5, min(2.0, speed)), 2)
         self.speed = speed
+        self._voiced.clear()  # made at the old speed
         if self.tts is not None and hasattr(self.tts, "set_speed"):
             self.tts.set_speed(speed)
             asyncio.ensure_future(self._rerender_acks())
@@ -1269,6 +1295,7 @@ class Assistant:
     async def _rerender_acks(self) -> None:
         tts = self.tts
         self._ack = await self._loop.run_in_executor(None, lambda: [tts.synthesize(p) for p in self.cfg.brain.ack_phrases])
+        await self._loop.run_in_executor(None, self._load_holds)
 
     def set_speak(self, on: bool, save: bool = True) -> None:
         """Loop thread. False: answers on screen only."""
@@ -1950,6 +1977,47 @@ class Assistant:
         set_hand_pointer(lambda: self.hands.running and self.hands.route == "pointer")
         register_hand_control(self.registry, self.hands, self.cfg.brain.address)
 
+    def _register_proactive(self) -> None:
+        """Speaking first about what this PC can see (core/proactive.py). The voice tools are always there, so
+        "no updates for an hour" works whether or not it's switched on."""
+        from jammyvoice.core.proactive import Proactive, real_probes
+
+        pc, a = self.cfg.proactive, self.cfg.brain.address
+        self.proactive = None
+        if pc.enabled:
+            async def weather_today() -> dict | None:
+                res = await self.registry.get("weather").run(A.Weather())
+                return res.data if res.ok else None
+
+            folder = Path(pc.downloads_dir).expanduser() if pc.downloads_dir else Path.home() / "Downloads"
+            self.proactive = Proactive(pc, a, real_probes(folder, weather_today), self._announce_if_free,
+                                       emit=lambda type_, **d: self.emit(type_, None, **d))
+
+        async def pause(x: A.UpdatesPause) -> ToolResult:
+            if self.proactive is None:
+                return ToolResult(False, {"error": "off"}, f"I'm not set to tell you things unprompted, {a}.")
+            self.proactive.pause(x.minutes)
+            if x.minutes == 0:
+                return ToolResult(True, {"paused_min": 0}, f"I'll let you know about things again, {a}.")
+            span = f"{x.minutes} minutes" if x.minutes < 120 else f"{round(x.minutes / 60, 1):g} hours"
+            return ToolResult(True, {"paused_min": x.minutes}, f"I'll keep things to myself for {span}, {a}.")
+
+        async def recent(_: A.NoArgs) -> ToolResult:
+            told = self.proactive.told[-5:] if self.proactive is not None else []
+            waiting = self.proactive.pending if self.proactive is not None else []
+            items = [t.text for t in told] + [n.text for n in waiting]
+            if not items:
+                return ToolResult(True, {"items": []}, f"Nothing to report, {a}.")
+            return ToolResult(True, {"items": items[-6:]},
+                              " ".join(i[0].upper() + i[1:] for i in items[-3:]),
+                              show="\n".join(i[0].upper() + i[1:] for i in items[-6:]))
+
+        self.registry.register(Tool("updates_pause", "Stop (for some minutes) or restart the things you mention "
+                                    "unprompted: battery, downloads finished, breaks, rain, a busy PC.",
+                                    A.UpdatesPause, pause))
+        self.registry.register(Tool("updates_recent", "What you told the user unprompted lately (battery, downloads, "
+                                    "breaks, rain, a busy PC): for 'what did I miss?'.", A.NoArgs, recent))
+
     def _register_nexus(self) -> None:
         """NEXUS (docs/nexus-integration.md): only when switched on. Its MCP connection is private: its raw
         tools never reach the model, only the nexus_* tools do."""
@@ -2367,6 +2435,11 @@ class Assistant:
                     put(f"I'm afraid I didn't quite catch that, {a}.")
                 elif r.tier == 0:
                     model = "tier0"
+
+                    def hold() -> None:
+                        if self._holds and self.speak:
+                            put(random.choice(self._holds))
+
                     timer.mark(FIRST_TOKEN)  # no model: the "first token" is the routing decision
                     if r.intent.tool == "_say":  # learning: a line, no tool
                         put(r.intent.args["text"])
@@ -2375,9 +2448,10 @@ class Assistant:
                             if step.say is not None:
                                 put(step.say.replace("{a}", a))
                             else:  # every step through the gate, like any request
-                                put(await self._run_fast(tid, text, FastIntent(step.tool, dict(step.args)), origin))
+                                put(await self._run_fast(tid, text, FastIntent(step.tool, dict(step.args)), origin,
+                                                         on_slow=hold))
                     else:
-                        put(await self._run_fast(tid, text, r.intent, origin))
+                        put(await self._run_fast(tid, text, r.intent, origin, on_slow=hold))
                 else:
                     ctx = TurnContext(origin if origin in ("voice", "typed", "api", "phone") else "followup")
                     # alongside the answer: did they mention something worth remembering?
@@ -2438,11 +2512,25 @@ class Assistant:
                     if s and not (self.speak or always or played is not None):
                         self.emit("say", tid, text=s)  # text mode: on screen only
                     elif s:
+                        # piece by piece: the first plays while the next is made (a line that waits on its
+                        # playback goes whole, so its "played" means all of it)
+                        pieces = [s] if played is not None else split_for_speech(s)
                         spoken.append(s)
                         self._saying = " ".join(spoken)
-                        # the text goes on screen when this sentence starts playing (see chunks), so it
-                        # keeps pace with the voice instead of running a synthesis ahead of it
-                        pcm_q.put_nowait((await self._loop.run_in_executor(None, self.tts.synthesize, s), played, s))
+                        for i, piece in enumerate(pieces):
+                            pcm = self._canned.get(piece)
+                            key = (id(self.tts), piece)
+                            if pcm is None and (pcm := self._voiced.get(key)) is not None:
+                                self._voiced.move_to_end(key)
+                            if pcm is None:
+                                pcm = await self._loop.run_in_executor(None, self.tts.synthesize, piece)
+                                if len(piece) <= VOICED_CHARS:
+                                    self._voiced[key] = pcm
+                                    while len(self._voiced) > VOICED_KEEP:
+                                        self._voiced.popitem(last=False)
+                            # the whole line goes on screen when its first piece starts playing (see chunks),
+                            # so it keeps pace with the voice instead of running a synthesis ahead of it
+                            pcm_q.put_nowait((pcm, played if i == len(pieces) - 1 else None, s if i == 0 else None))
                     elif played is not None:
                         played.set_result(None)
             finally:
@@ -2453,7 +2541,8 @@ class Assistant:
                 pcm, played, text = item
                 if self._turn_id == tid and self.state is S.THINKING:
                     self.dispatch(T.REPLY_START)  # speaking again after a confirm
-                self.emit("say", tid, text=text)
+                if text is not None:
+                    self.emit("say", tid, text=text)
                 yield pcm
                 if played is not None and not played.done():
                     played.set_result(None)  # the player asked for more: that line is out

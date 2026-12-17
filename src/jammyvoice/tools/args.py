@@ -202,6 +202,10 @@ class NexusRecall(_A):
         description="What to look up in the long-term notes (ATLAS)")
 
 
+class UpdatesPause(_A):
+    minutes: int = Field(60, ge=0, le=1440, description="How long to keep quiet about things you notice; 0 = start again")
+
+
 class HandHud(_A):
     on: bool = Field(True, description="true to show the hand camera view (the camera with the hand skeleton and a "
                                        "menu of News, PC, Clock and Weather when both hands are held out), false to hide it")
@@ -429,6 +433,8 @@ ARG_MODELS: dict[str, type[BaseModel]] = {
     "hand_control": HandControl,
     "holodeck": Holodeck,
     "hand_hud": HandHud,
+    "updates_pause": UpdatesPause,
+    "updates_recent": NoArgs,
     "nexus_delegate": NexusDelegate,
     "nexus_jobs": NoArgs,
     "nexus_result": NexusJob,

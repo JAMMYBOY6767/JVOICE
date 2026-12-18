@@ -262,6 +262,9 @@ class CadConfig(_S):
     """3D models: OpenSCAD files written for you, rendered to STL for printing."""
     folder: str = ""  # empty = Documents/Jarvis 3D
     openscad: str = ""  # empty = found in Program Files; or the path to openscad.exe
+    # where finished parts are shown: empty = JammyCORE's MACHINA when it's installed, else OpenSCAD;
+    # a path to MACHINA.exe; or "off" = always OpenSCAD
+    machina: str = ""
 
 
 class HandsConfig(_S):

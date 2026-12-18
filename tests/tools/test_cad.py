@@ -41,9 +41,10 @@ class FakeOpenSCAD:
         self.opened.append(argv)
 
 
-def fake_cad(folder: Path, fake: FakeOpenSCAD, found=True) -> Cad:
+def fake_cad(folder: Path, fake: FakeOpenSCAD, found=True, machina: Path | None = None) -> Cad:
     exes = (Path("C:/OpenSCAD/openscad.com"), Path("C:/OpenSCAD/openscad.exe"))
-    return Cad(folder, runner=fake.run, opener=fake.open, finder=lambda _o: exes if found else None)
+    return Cad(folder, runner=fake.run, opener=fake.open, finder=lambda _o: exes if found else None,
+               machina_finder=lambda _o: machina)
 
 
 # ---------- the pieces ----------
@@ -152,6 +153,35 @@ def test_finds_openscad_from_the_config_path(tmp_path, monkeypatch):
     (d / "openscad.exe").write_text("")
     (d / "openscad.com").write_text("")
     assert find_openscad(str(d / "openscad.exe")) == (d / "openscad.com", d / "openscad.exe")
+
+
+def test_parts_open_in_machina_when_it_is_there(tmp_path):
+    fake = FakeOpenSCAD()
+    machina = Path("C:/jammycore/release/MACHINA.exe")
+    cad = fake_cad(tmp_path, fake, machina=machina)
+    p = cad.save("Clip", CLIP)
+    assert cad.open(p) == "MACHINA"
+    assert fake.opened == [[str(machina), str(p.resolve())]]
+    assert fake_cad(tmp_path, fake).open(p) == "OpenSCAD"  # no MACHINA: OpenSCAD as before
+    assert fake_cad(tmp_path, fake, found=False).open(p) is None
+    with pytest.raises(ValueError):
+        cad.open(tmp_path.parent / "elsewhere.scad")  # only files in the 3D folder
+
+
+def test_finds_machina_from_the_config_or_not_at_all(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "nowhere"))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    assert C.find_machina("") is None
+    exe = tmp_path / "MACHINA" / "MACHINA.exe"
+    exe.parent.mkdir()
+    exe.write_text("")
+    assert C.find_machina(str(exe)) == exe
+    assert C.find_machina(str(exe.parent)) == exe
+    built = tmp_path / "home" / "Desktop" / "APPS" / "jammycore" / "release" / "MACHINA.exe"
+    built.parent.mkdir(parents=True)
+    built.write_text("")
+    assert C.find_machina("") == built
+    assert C.find_machina("off") is None and C.find_machina(" OFF ") is None
 
 
 # ---------- the runner: a launcher and the renderer it starts ----------
@@ -298,6 +328,15 @@ async def test_edit_changes_the_last_model_as_a_new_file(tmp_path):
     assert system == C.EDIT_SYSTEM and CLIP.strip() in user and "make it 10 mm taller" in user
 
 
+async def test_a_part_made_is_shown_in_machina(tmp_path):
+    fake = FakeOpenSCAD()
+    a, _ = _assistant(tmp_path, fake, [f"```openscad\n{CLIP}```"])
+    a.cad = fake_cad(tmp_path / "Jarvis 3D", fake, machina=Path("C:/x/MACHINA.exe"))
+    res = await _call(a, "model_3d", {"description": "a cable clip"})
+    assert res.ok and res.say.endswith("It's open in MACHINA.")
+    assert fake.opened[0][0].endswith("MACHINA.exe") and fake.opened[0][1].endswith("Cable Clip.scad")
+
+
 async def test_cancelling_stops_the_render_and_leaves_nothing(tmp_path):
     import asyncio
     import threading
@@ -370,3 +409,12 @@ def test_tools_are_safe_and_phrases_route():
         hit = match(other, set())
         assert hit is None or not hit.tool.startswith("model_3d"), other
     assert match("make a note that the shelf is 30 cm", set()).tool == "take_note"
+
+
+def test_machina_requests_name_their_part():
+    from jammyvoice.brain.fastpath import match
+
+    hit = match('Change my 3D model "Cable Clip (2)": make the hole 6.5 mm', set())
+    assert hit.tool == "model_3d_edit" and hit.args == {"change": "make the hole 6.5 mm", "model": "Cable Clip (2)"}
+    hit = match("Make a 3D model: a 40 mm cable clip for a 6 mm cable", set())
+    assert hit.tool == "model_3d" and "40 mm" in hit.args["description"]

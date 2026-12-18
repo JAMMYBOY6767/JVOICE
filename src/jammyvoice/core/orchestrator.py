@@ -1542,7 +1542,7 @@ class Assistant:
         a = self.cfg.brain.address
         folder = Path(self.cfg.cad.folder).expanduser() if self.cfg.cad.folder else \
             Path.home() / "Documents" / "Jarvis 3D"
-        self.cad = C.Cad(folder, self.cfg.cad.openscad)
+        self.cad = C.Cad(folder, self.cfg.cad.openscad, machina=self.cfg.cad.machina)
 
         def blocking(fn, *args):
             return self._loop.run_in_executor(None, fn, *args)
@@ -1607,10 +1607,10 @@ class Assistant:
                                   f"I'm afraid that one wouldn't come out, {a}. Try describing it a little "
                                   "differently.")
             try:
-                await blocking(cad.open, path)
-                opened = " It's open in OpenSCAD."
+                app = await blocking(cad.open, path)
+                opened = f" It's open in {app}." if app else f" It's in {cad.folder.name}."
             except OSError:
-                log.warning("model_3d: couldn't open OpenSCAD", exc_info=True)
+                log.warning("model_3d: couldn't open the model", exc_info=True)
                 opened = f" It's in {cad.folder.name}."
             size = C.say_size(done.size)
             title = path.stem
@@ -1645,14 +1645,16 @@ class Assistant:
 
         self.registry.register(Tool(
             "model_3d", "Design a 3D-printable part and show it: writes an OpenSCAD model, renders it to STL and "
-            "opens it in OpenSCAD ('make this: a 40 mm cable clip for a 6 mm cable', 'make me a 3D model of a "
-            "phone stand', 'design a case for these parts'). Put every size and part the user gave in the "
-            "description; if the parts are on their screen, call look_at_screen first and pass on what it saw. "
-            "Never write OpenSCAD code yourself or with create_file: this tool has it written.", A.Model3D, model_3d))
+            "opens it in MACHINA, the parts workshop (or OpenSCAD) ('make this: a 40 mm cable clip for a 6 mm "
+            "cable', 'make me a 3D model of a phone stand', 'design a case for these parts'). Put every size and "
+            "part the user gave in the description; if the parts are on their screen, call look_at_screen first "
+            "and pass on what it saw. Never write OpenSCAD code yourself or with create_file: this tool has it "
+            "written.", A.Model3D, model_3d))
         self.registry.register(Tool(
             "model_3d_edit", "Change a 3D model in the user's Jarvis 3D folder (Documents/Jarvis 3D): the last one made, "
             "or one they name ('make it 10 mm taller', 'make the hole bigger', 'label each part of the smart glasses'). "
-            "Saves it as a new version and shows it. It finds and reads the file itself: never use find_files or "
+            "Saves it as a new version and shows it in MACHINA. A request that starts 'Change my 3D model \"<name>\":' "
+            "comes from MACHINA: pass <name> as model. It finds and reads the file itself: never use find_files or "
             "read_file for it.", A.Model3DEdit, model_3d_edit))
 
     async def _ask_senior(self, system: str, user: str, max_tokens: int = 3000) -> str:

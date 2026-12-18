@@ -639,12 +639,17 @@ _CAD_NOT = re.compile(r"(?:a |an |the |my |some )?(?:shortcut|note|reminder|time
 _CAD_MAKE = re.compile(r"(?:make|design|model|create|build|3d print)(?: me| us)?(?: this| these)? (?P<d>.{3,300})")
 _CAD_EDIT = re.compile(r"(?:make|change|edit|adjust|modify|update|resize) (?P<s>it|that|this|the (?:last )?(?:3d )?"
                        r"(?:model|part|design|print))(?: so(?: that)?| to be)? (?P<c>.{2,300})")
+# What MACHINA (JammyCORE's parts workshop) sends for the part on its screen: 'Change my 3D model "Cable Clip": ...'
+_CAD_NAMED = re.compile(r"(?:change|edit) my 3d model [\"“](?P<m>[^\"”]{1,80})[\"”]\s*:\s*(?P<c>.{2,600})", re.I)
 
 
 def _cad(text: str, t: str) -> FastIntent | None:
     """'make this: a 40 mm cable clip' -> model_3d; 'make it 10 mm taller' -> model_3d_edit. The user's own
     words go to the tool (normalising would turn 6.5 mm into 6 5 mm)."""
     raw = " ".join(strip_wake(text).split()).strip(" .!?")
+    mo = _CAD_NAMED.fullmatch(raw)
+    if mo:
+        return FastIntent("model_3d_edit", {"change": mo.group("c").strip(), "model": mo.group("m").strip()})
     mo = _CAD_EDIT.fullmatch(t)
     if mo and not _CAD_NEW.match(mo.group("c")):
         c, pronoun = mo.group("c"), mo.group("s") in ("it", "that", "this")

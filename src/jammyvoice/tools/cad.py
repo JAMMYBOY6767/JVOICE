@@ -2,8 +2,9 @@
 
 The senior model writes the .scad (named parameters at the top, so the part can be tweaked in
 OpenSCAD's Customizer); the user's own OpenSCAD renders it to an .stl beside it and opens it to
-look at. Files live in their own folder (default Documents/Jarvis 3D) and are never overwritten:
-"make it 10 mm taller" writes the next version alongside.
+look at (in JammyCORE's MACHINA workshop when it's installed). Files live in their own folder
+(default Documents/Jarvis 3D) and are never overwritten: "make it 10 mm taller" writes the next
+version alongside.
 
 OpenSCAD runs as a fixed program with an argv list, never a shell. The model's code is data in a
 file: before it's rendered, anything that would read other files (include, use, import, surface)
@@ -87,6 +88,21 @@ def find_openscad(override: str = "") -> tuple[Path, Path] | None:
         if (d / "openscad").is_file():  # Linux / macOS style
             return d / "openscad", d / "openscad"
     return None
+
+
+def find_machina(override: str = "") -> Path | None:
+    """MACHINA, JammyCORE's parts workshop, where finished parts are shown: the config path, else the
+    JammyCORE build or its installed copy. "off" (or no MACHINA) means OpenSCAD shows them instead."""
+    if override.strip().lower() == "off":
+        return None
+    places: list[Path] = []
+    if override.strip():
+        p = Path(override.strip()).expanduser()
+        places.append(p if p.suffix.lower() == ".exe" else p / "MACHINA.exe")
+    places.append(Path.home() / "Desktop" / "APPS" / "jammycore" / "release" / "MACHINA.exe")
+    if os.environ.get("LOCALAPPDATA"):
+        places.append(Path(os.environ["LOCALAPPDATA"]) / "MACHINA" / "MACHINA.exe")
+    return next((p for p in places if p.is_file()), None)
 
 
 def _kill_tree(pid: int) -> None:
@@ -218,9 +234,11 @@ class Rendered:
 
 class Cad:
     def __init__(self, folder: Path, openscad: str = "", runner: Runner | None = None,
-                 opener: Opener | None = None, finder: Callable[[str], tuple[Path, Path] | None] = find_openscad):
+                 opener: Opener | None = None, finder: Callable[[str], tuple[Path, Path] | None] = find_openscad,
+                 machina: str = "", machina_finder: Callable[[str], Path | None] = find_machina):
         self.folder = Path(folder)
         self._override, self._finder = openscad, finder
+        self._machina, self._machina_finder = machina, machina_finder
         self._run, self._open = runner or _Runner(), opener or _open
 
     def stop(self) -> None:
@@ -315,7 +333,16 @@ class Cad:
             return Rendered(False, stl, size, "the result was empty or flat: no solid part came out")
         return Rendered(True, stl, size)
 
-    def open(self, scad: Path) -> None:
+    def open(self, scad: Path) -> str | None:
+        """Shows the part: in MACHINA when it's there (one window that keeps every part and version),
+        else in OpenSCAD. Returns the name of what it opened in, or None."""
+        scad = self._inside(scad)
+        machina = self._machina_finder(self._machina)
+        if machina is not None:
+            self._open([str(machina), str(scad)])
+            return "MACHINA"
         exes = self.exes()
         if exes is not None:
-            self._open([str(exes[1]), str(self._inside(scad))])
+            self._open([str(exes[1]), str(scad)])
+            return "OpenSCAD"
+        return None

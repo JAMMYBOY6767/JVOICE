@@ -68,12 +68,17 @@ def _key_label(combo: str) -> str:
 
 
 async def _run_core(cfg, secrets, on_ready=None, on_event=None, on_toggle=None, on_type=None,
-                    on_settings=None, on_hub=None) -> None:
-    from jammyvoice.core.hotkeys import Hotkeys
+                    on_settings=None, on_hub=None, server: bool = False) -> None:
     from jammyvoice.core.orchestrator import Assistant
 
     bus = EventBus()
-    asst = Assistant(cfg, secrets, bus, ROOT)
+    if server:  # no desktop, mic or speakers: phones only (core/headless.py)
+        from jammyvoice.core.headless import NullMic, NullPlayer, NullWake, ServerPlatform
+
+        asst = Assistant(cfg, secrets, bus, ROOT, server=True, platform=ServerPlatform(), mic=NullMic(),
+                         player=NullPlayer(), wake=NullWake())
+    else:
+        asst = Assistant(cfg, secrets, bus, ROOT)
     tasks = [asyncio.ensure_future(_console(bus))]
     if on_event is not None:
         async def forward() -> None:
@@ -109,6 +114,23 @@ async def _run_core(cfg, secrets, on_ready=None, on_event=None, on_toggle=None, 
         except OSError:
             log.warning("couldn't open the local API port; the API is off", exc_info=True)
             api = None
+        if server:
+            print("Ready (server mode). Talk to me from Jammy Mobile; pair a phone with "
+                  "`python -m jammyvoice.pair`.", flush=True)
+            log.info("started", extra={"fast_model": asst.fast_model, "stt": asst.stt.name, "mode": "server"})
+            if api is None:
+                raise SystemExit("the API port is taken, so no phone can reach me")
+            stop = asyncio.Event()
+            loop = asyncio.get_running_loop()
+            for sig in (signal.SIGTERM, signal.SIGINT):  # systemd stops services with SIGTERM
+                try:
+                    loop.add_signal_handler(sig, stop.set)
+                except (NotImplementedError, RuntimeError):  # Windows: Ctrl+C still raises KeyboardInterrupt
+                    pass
+            await stop.wait()
+            return
+        from jammyvoice.core.hotkeys import Hotkeys
+
         hk = Hotkeys(cfg.hotkeys, asyncio.get_running_loop(), asst.ptt_down, asst.ptt_up, asst.kill, on_toggle, on_type,
                      on_ptt_cancel=asst.ptt_cancel)
         hk.start()
@@ -555,6 +577,16 @@ def _fix_streams() -> None:
 
 def main() -> None:
     _fix_streams()
+    if "--server" in sys.argv:  # a headless box (Debian homelab): phones only, see core/headless.py
+        prepared = _prepare()
+        if isinstance(prepared, str):
+            print(f"Can't start: {prepared}")
+            sys.exit(2)
+        try:
+            asyncio.run(_run_core(*prepared, server=True))
+        except KeyboardInterrupt:
+            pass
+        sys.exit(0)
     if "--console" in sys.argv:
         prepared = _prepare()
         if isinstance(prepared, str):

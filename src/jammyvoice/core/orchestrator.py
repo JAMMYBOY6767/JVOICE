@@ -160,8 +160,11 @@ class Assistant:
         long_memory=None,
         shortcuts=None,
         lexicon=None,
+        server: bool = False,
     ):
         self.cfg, self.secrets, self.bus, self.root = cfg, secrets, bus, root
+        # server mode (core/headless.py): no desktop, no mic or speakers; phones only
+        self.server = server
         self.stt = stt or make_guarded_stt(cfg.stt)
         self.stt_cfg = cfg.stt  # what Settings > Hearing shows
         self.tts = tts
@@ -181,7 +184,7 @@ class Assistant:
             platform = WindowsPlatform()
         self._platform_thread = PlatformThread()
         self.power = power or PowerControl()
-        if scheduler is None and root is not None:
+        if scheduler is None and root is not None and not server:  # timers speak out loud: not on a server yet
             scheduler = Scheduler(root / "data" / "reminders.json", platform.now)
         self.scheduler = scheduler
         self._power_pending: str | None = None  # a power tool ran this turn; scheduled at countdown start
@@ -199,18 +202,18 @@ class Assistant:
         self.web_home = cfg.web.home  # the weather's town; the settings window can change it
         self.speak = cfg.tts.speak  # False: answers on screen only
         self.speed = cfg.tts.speed
-        if vision is None and root is not None:
+        if vision is None and root is not None and not server:
             from jammyvoice.brain.vision import Vision
 
             vision = Vision(secrets, cfg.brain.vision_model)
         self.vision = vision
-        if spotify is None and root is not None:
+        if spotify is None and root is not None and not server:
             from jammyvoice.tools.spotify import Spotify
 
             spotify = Spotify(cfg.spotify.client_id, root / "data" / "spotify.json")
         self.spotify = spotify
         self.spotify_control = cfg.spotify.control
-        if spotify_link is None and root is not None:
+        if spotify_link is None and root is not None and not server:
             from jammyvoice.tools.spicetify import SpicetifyLink, load_token
 
             spotify_link = SpicetifyLink(load_token(root / "data" / "spicetify_key.txt"), cfg.spotify.link_port)
@@ -270,6 +273,12 @@ class Assistant:
              self._tutorial_next_tool),
         ]:
             self.registry.register(Tool(name, desc, model, fn))
+        if server:  # only what works without the PC's desktop; MCP tools join later (mcp__...)
+            from jammyvoice.core.headless import server_tool
+
+            for name in self.registry.names():
+                if not server_tool(name):
+                    self.registry.unregister(name)
         if hasattr(self.stt, "set_vocabulary"):
             self.stt.set_vocabulary(self._vocabulary)
         self._routines = {normalise(p): name for name, r in cfg.routines.items() for p in r.phrases}
@@ -365,8 +374,9 @@ class Assistant:
                 await self.spotify_link.start()
             except OSError:
                 log.warning("couldn't open the Spotify link port; Spotify control by voice is off", exc_info=True)
-        self._tutor_task = asyncio.ensure_future(self._tutor_loop())
-        if self.cfg.brain.greet_on_start and self.cfg.tts.speak:
+        if not self.server:  # the tutor watches the screen
+            self._tutor_task = asyncio.ensure_future(self._tutor_loop())
+        if self.cfg.brain.greet_on_start and self.cfg.tts.speak and not self.server:
             await self._announce([welcome(datetime.now(), self.cfg.brain.address)], followup=False)
 
     async def _read_apps(self) -> None:
@@ -2014,7 +2024,7 @@ class Assistant:
 
         pc, a = self.cfg.proactive, self.cfg.brain.address
         self.proactive = None
-        if pc.enabled:
+        if pc.enabled and not self.server:  # it watches this PC and speaks out loud
             async def weather_today() -> dict | None:
                 res = await self.registry.get("weather").run(A.Weather())
                 return res.data if res.ok else None

@@ -81,6 +81,8 @@ Say **"Hey Jarvis"**, or hold **Ctrl** and talk. "Jarvis, stop" or **Ctrl+Alt+Q*
 - **NEXUS (planned companion app):** JARVIS can hand big jobs (research, coding, notes) to NEXUS and tell you
   when they're done. Off until NEXUS exists; a stand-in for trying it is in [fake_nexus/](fake_nexus/README.md).
   NEXUS uses its own NVIDIA key in its own `.env`, never JARVIS's.
+- **On a server (Debian, phones only):** JARVIS can run with no screen, mic or speakers and you talk to him
+  from Jammy Mobile. Setup: [docs/server.md](docs/server.md).
 
 ## Safety
 

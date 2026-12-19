@@ -1,0 +1,17 @@
+# JARVIS in server mode (phones only). A user service: see docs/server.md.
+#   cp deploy/jarvis.service ~/.config/systemd/user/ && systemctl --user enable --now jarvis
+[Unit]
+Description=JARVIS (server mode: talk to him from Jammy Mobile)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/jvoice
+ExecStart=%h/.local/bin/uv run --frozen python -m jammyvoice --server
+Restart=on-failure
+RestartSec=5
+# no shell, no root: it runs as you
+
+[Install]
+WantedBy=default.target

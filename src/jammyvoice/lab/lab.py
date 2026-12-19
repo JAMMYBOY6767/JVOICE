@@ -18,6 +18,7 @@ from jammyvoice.tools.visualize import safe_name
 RUNNER = Path(__file__).with_name("runner.py")
 RUN_TIMEOUT_S = 75  # the sandbox's own CPU cap is 60 s
 MAX_TOKENS = 8000
+TRIES = 3  # the first file, then up to two fixes for a failure or a run that doesn't simulate anything
 MAX_CODE = 60_000
 
 _FENCE = re.compile(r"```[ \t]*(?:python|py)?[ \t]*\r?\n(.*?)```", re.S | re.I)
@@ -47,8 +48,63 @@ CONTRACT = (
     "per frame under 300; use a path for trails.\n"
     "- It must finish in under 20 seconds on a laptop: vectorise with numpy, at most about 5000 time steps.\n"
     "- Get the physics or maths right, with real constants and units; say in a short comment which model "
-    "or method it uses (e.g. RK4, small-angle, SIR)."
+    "or method it uses (e.g. RK4, small-angle, SIR).\n"
+    "- Model the forces that make the thing behave as it does in real life: anything hanging on a string is a "
+    "pendulum swinging under gravity (integrate its angle), things fall, springs pull back. Start it the way it "
+    "really starts (a cradle's end ball is lifted and released toward the others), so something visibly happens "
+    "in the first seconds, and run long enough to see the behaviour play out.\n"
+    "- Before replying, trace it in your head: the bodies move, they meet when they should, the lines change, "
+    "the results are not all zero. Never round summary values to fewer than 3 significant figures.\n"
+    "- bounds must contain every shape in every frame (strings, supports and labels too), with a small margin."
 )
+
+# Signs a simulation runs but doesn't simulate anything; each goes back to the model as a problem to fix.
+_FLAT = 1e-9
+
+
+def _numbers(values) -> list[float]:
+    return [v for v in (values or []) if isinstance(v, (int, float))]
+
+
+def _shape_points(s: dict) -> list[tuple[float, float]]:
+    t = s.get("type")
+    pts: list = []
+    if t in ("circle", "text"):
+        pts = [(s.get("x"), s.get("y"))]
+    elif t == "line":
+        pts = [(s.get("x1"), s.get("y1")), (s.get("x2"), s.get("y2"))]
+    elif t == "rect":
+        pts = [(s.get("x"), s.get("y")), ((s.get("x") or 0) + (s.get("w") or 0), (s.get("y") or 0) + (s.get("h") or 0))]
+    elif t == "path":
+        pts = [tuple(p[:2]) for p in s.get("points") or [] if len(p) >= 2]
+    return [(x, y) for x, y in pts if isinstance(x, (int, float)) and isinstance(y, (int, float))]
+
+
+def doubts(result: dict) -> list[str]:
+    """What looks wrong in a run that didn't fail: everything flat, every result zero, a still picture,
+    shapes outside the picture. Empty when it looks like a real simulation."""
+    out: list[str] = []
+    series = [_numbers(s.get("values")) for s in (result or {}).get("series") or []]
+    series = [s for s in series if s]
+    if series and all(max(s) - min(s) <= _FLAT * max(1.0, max(abs(v) for v in s)) for s in series):
+        out.append("every line on the chart is flat: nothing changes over time")
+    summary = [v for v in ((result or {}).get("summary") or {}).values() if isinstance(v, (int, float))]
+    if summary and all(abs(v) < 1e-12 for v in summary):
+        out.append("every summary result is 0")
+    scene = (result or {}).get("scene") or {}
+    frames = scene.get("frames") or []
+    if len(frames) > 2:
+        sig = [tuple(p for s in f for p in _shape_points(s)) for f in (frames[0], frames[len(frames) // 2], frames[-1])]
+        if sig[0] == sig[1] == sig[2]:
+            out.append("the animation never moves: the first, middle and last frames are identical")
+        b = scene.get("bounds")
+        if b and len(b) == 4 and all(isinstance(v, (int, float)) for v in b) and b[2] > b[0] and b[3] > b[1]:
+            mx, my = (b[2] - b[0]) * 0.1, (b[3] - b[1]) * 0.1
+            outside = sum(1 for f in frames for s in f for x, y in _shape_points(s)
+                          if not (b[0] - mx <= x <= b[2] + mx and b[1] - my <= y <= b[3] + my))
+            if outside:
+                out.append(f"{outside} shape points fall outside bounds {b}: widen the bounds to hold everything")
+    return out
 
 SIM_SYSTEM = (
     "You write simulations for a lab app. Reply with one ```python code block and nothing else.\n" + CONTRACT +
@@ -149,7 +205,7 @@ class Lab:
     def _experiments(self) -> list[Path]:
         if not self.folder.is_dir():
             return []
-        return [p for p in self.folder.glob("*.py") if p.is_file()]
+        return [p for p in self.folder.glob("*.py") if p.is_file() and not p.name.startswith(".")]  # no drafts
 
     def last(self) -> Path | None:
         files = self._experiments()
@@ -182,6 +238,23 @@ class Lab:
                 except FileExistsError:
                     pass
             n += 1
+
+    def draft(self, code: str) -> Path:
+        """A work-in-progress file. Its name starts with a dot, so PRISM and "the last simulation" never see it
+        until publish() gives it its real name."""
+        import uuid
+
+        self.folder.mkdir(parents=True, exist_ok=True)
+        p = self._inside(self.folder / f".draft-{uuid.uuid4().hex[:10]}.py")
+        p.write_text(code.rstrip() + "\n", encoding="utf-8", newline="\n")
+        return p
+
+    def publish(self, draft: Path, title: str) -> Path:
+        """Gives a finished draft its real name (the next free version of it)."""
+        code = self._inside(draft).read_text(encoding="utf-8")
+        final = self.save(title, code)
+        self.discard(draft)
+        return final
 
     def rewrite(self, path: Path, code: str) -> None:
         self._inside(path).write_text(code.rstrip() + "\n", encoding="utf-8", newline="\n")

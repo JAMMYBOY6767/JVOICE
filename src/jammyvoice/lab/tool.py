@@ -1,7 +1,8 @@
 """The voice side of the lab: "simulate a pendulum with air resistance", "add drag to it".
 
-The senior model writes the simulation, the sandbox runs it; when it fails, the model gets the error
-for one more try. A file that never runs is deleted, so "the last simulation" is always one that works.
+The senior model writes the simulation, the sandbox runs it. When it fails, or runs but plainly doesn't
+simulate anything (flat lines, all-zero results, a still picture: see lab.doubts), the model gets the
+problem back, up to twice. A run that still looks wrong is kept but said to be wrong. A file that never runs is deleted, so "the last simulation" is always one that works.
 Finished experiments open in PRISM, JammyCORE's simulation lab.
 """
 
@@ -24,8 +25,10 @@ def register_lab(reg: Registry, lab: L.Lab, address: str, ask_senior: Callable[[
     async def design(system: str, request: str, fallback_title: str, old) -> ToolResult:
         early(f"Setting up the experiment now, {a}.")
         ask, path, done = request, None, None
+        # the best file so far: one that ran; it is kept even if a later try is worse
+        best: tuple[str, dict, list[str]] | None = None
         try:
-            for attempt in range(2):
+            for attempt in range(L.TRIES):
                 try:
                     reply = await ask_senior(system, ask, L.MAX_TOKENS)
                 except Exception:  # noqa: BLE001
@@ -39,25 +42,35 @@ def register_lab(reg: Registry, lab: L.Lab, address: str, ask_senior: Callable[[
                     ask = f"{request}\n\nYour last reply had no code. Reply with one ```python block."
                     continue
                 if path is None:
-                    path = await blocking(lab.save, L.title_of(code, fallback_title), code)
+                    path = await blocking(lab.draft, code)  # hidden from PRISM until it's finished
                 else:
                     await blocking(lab.rewrite, path, code)
                 done = await blocking(lab.run, path)
                 if done.get("ok"):
-                    break
-                problem = done.get("error", "it failed")
-                log.info("simulate: try failed", extra={"attempt": attempt + 1, "problem": problem[:300]})
-                ask = (f"{request}\n\nYour last file failed in the sandbox: {problem}\nThe file was:\n```python\n"
-                       f"{code}\n```\nFix it and reply with the whole file again.")
+                    wrong = L.doubts(done.get("result") or {})
+                    if best is None or len(wrong) <= len(best[2]):
+                        best = (code, done, wrong)
+                    if not wrong:
+                        break
+                    problem = "it ran, but the results show it doesn't simulate the thing: " + "; ".join(wrong)
+                else:
+                    problem = "it failed in the sandbox: " + done.get("error", "it failed")
+                log.info("simulate: try rejected", extra={"attempt": attempt + 1, "problem": problem[:300]})
+                ask = (f"{request}\n\nYour last file {problem}\nThe file was:\n```python\n{code}\n```\n"
+                       "Find the cause (missing forces, wrong starting state, wrong sign, bounds) and reply with the "
+                       "whole corrected file.")
         except asyncio.CancelledError:
             if path is not None:
                 lab.discard(path)
             raise
-        if done is None or not done.get("ok"):
+        if best is None or done is None:
             if path is not None:
                 await blocking(lab.discard, path)
             return ToolResult(False, {"error": (done or {}).get("error", "no answer")[:300]},
                               f"I couldn't get that experiment to run, {a}. Try describing it a little differently.")
+        code, done, wrong = best  # a later, worse try never replaces it
+        await blocking(lab.rewrite, path, code)
+        path = await blocking(lab.publish, path, L.title_of(code, fallback_title))
         try:
             app = await blocking(lab.open, path)
         except OSError:
@@ -69,9 +82,14 @@ def register_lab(reg: Registry, lab: L.Lab, address: str, ask_senior: Callable[[
         where = f" It's open in {app}." if app else f" It's saved in {lab.folder.name}."
         line = (f"Done, {a}: the {said} is updated" if old is not None else f"Here's the {said}, {a}") + \
                (f": {head}." if head else ".") + where
-        log.info("simulate", extra={"file": path.name, "edit": old is not None, "ms": done.get("ms")})
+        if wrong:
+            # honest: it runs, but the checks say it doesn't behave like the real thing
+            line = (f"The {said} runs, {a}, but it doesn't look right yet: {wrong[0]}.{where} "
+                    "Tell me what's off and I'll fix it.")
+        log.info("simulate", extra={"file": path.name, "edit": old is not None, "ms": done.get("ms"),
+                                    "doubts": len(wrong)})
         summary = result.get("summary") or {}
-        return ToolResult(True, {"title": path.stem, "file": str(path), "summary": summary,
+        return ToolResult(True, {"title": path.stem, "file": str(path), "summary": summary, "doubts": wrong,
                                  "settings": {k: v["value"] for k, v in (done.get("params") or {}).items()}},
                           line, show="\n".join(f"{k}: {v}" for k, v in summary.items()) or None)
 

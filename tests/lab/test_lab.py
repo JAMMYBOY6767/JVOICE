@@ -65,6 +65,70 @@ async def test_a_failing_simulation_goes_back_once_then_is_dropped(tmp_path):
     assert opened.argv == [] and not any((tmp_path / "b" / "Jarvis Lab").iterdir())
 
 
+STILL = ("# title: Pendulum\nimport numpy as np\nPARAMS = {}\ndef run(p):\n    t = np.linspace(0, 1, 50)\n"
+         "    return {'x': {'values': t}, 'series': [{'label': 'a', 'values': 0 * t}], 'summary': {'Period (s)': 0}}\n")
+
+
+def test_doubts_catch_the_newtons_cradle_that_never_moved(tmp_path):
+    """The real file Jarvis once made: the lifted ball flew away from the others and nothing collided."""
+    lab = L.Lab(tmp_path)
+    p = lab.save("Cradle", (Path(__file__).with_name("broken_cradle.py")).read_text(encoding="utf-8"))
+    out = lab.run(p)
+    assert out["ok"]
+    wrong = L.doubts(out["result"])
+    assert any("every summary result is 0" in w for w in wrong)
+    assert any("outside bounds" in w for w in wrong)
+    good = lab.run(lab.save("Pendulum", PENDULUM))
+    assert L.doubts(good["result"]) == []
+
+
+def test_doubts_on_their_own():
+    flat = {"series": [{"values": [1, 1, 1]}], "summary": {"a": 0.0, "b": 0}}
+    assert L.doubts(flat) == ["every line on the chart is flat: nothing changes over time", "every summary result is 0"]
+    still = {"series": [{"values": [0, 1]}], "scene": {"frames": [[{"type": "circle", "x": 0, "y": 0}]] * 5}}
+    assert L.doubts(still) == ["the animation never moves: the first, middle and last frames are identical"]
+    assert L.doubts({}) == []
+
+
+async def test_a_run_that_simulates_nothing_goes_back_and_the_fix_is_kept(tmp_path):
+    a, asked, _ = _assistant(tmp_path, [f"```python\n{STILL}```", f"```python\n{PENDULUM}```"])
+    res = await _call(a, "simulate", {"description": "a pendulum"})
+    assert res.ok and res.say.startswith("Here's the pendulum, sir: period 2.01 s.")
+    assert "every line on the chart is flat" in asked[1][1] and res.data["doubts"] == []
+    assert (tmp_path / "Jarvis Lab" / "Pendulum.py").read_text() == PENDULUM
+
+
+async def test_nothing_shows_in_prism_until_it_is_finished(tmp_path):
+    """PRISM once showed a half-made file's error while Jarvis was still fixing it."""
+    a, asked, _ = _assistant(tmp_path, [f"```python\n{BROKEN}```"])
+    seen = []
+    senior = a._ask_senior
+
+    async def watching(system, user, n=3000):
+        seen.append(([p.name for p in (tmp_path / "Jarvis Lab").glob("*.py") if not p.name.startswith(".")]
+                     if (tmp_path / "Jarvis Lab").is_dir() else [], a.lab.last()))
+        if len(seen) == 1:
+            return await senior(system, user, n)
+        return f"```python\n{PENDULUM}```"
+
+    a._ask_senior = watching
+    a.registry.unregister("simulate")
+    a.registry.unregister("simulate_edit")
+    a._register_lab_with(a.lab)
+    res = await _call(a, "simulate", {"description": "a pendulum"})
+    assert res.ok and seen[1] == ([], None)  # mid-fix: nothing for PRISM, no "last simulation"
+    assert [p.name for p in (tmp_path / "Jarvis Lab").iterdir() if p.is_file()] == ["Pendulum.py"]
+
+
+async def test_a_run_that_stays_wrong_is_kept_and_said_to_be_wrong(tmp_path):
+    a, asked, opened = _assistant(tmp_path, [f"```python\n{STILL}```"] * 2 + ["```python\nimport os\n```"])
+    res = await _call(a, "simulate", {"description": "a pendulum"})
+    assert res.ok and len(asked) == 3 and opened.argv
+    assert "runs, sir, but it doesn't look right yet: every line on the chart is flat" in res.say
+    # the third try didn't even run: the better file stays
+    assert (tmp_path / "Jarvis Lab" / "Pendulum.py").read_text() == STILL
+
+
 async def test_edit_changes_the_named_experiment_as_a_new_file(tmp_path):
     longer = PENDULUM.replace('"value": 1.0', '"value": 2.0')
     a, asked, _ = _assistant(tmp_path, [f"```python\n{longer}```"])

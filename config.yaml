@@ -159,6 +159,9 @@ safety:
     model_3d: SAFE           # writes an OpenSCAD file in its own folder (Documents/Jarvis 3D), renders it to
                              # STL with your OpenSCAD and opens it; never overwrites, never reads other files
     model_3d_edit: SAFE      # changes the last 3D model as a new file beside it
+    simulate: SAFE           # writes a simulation in its own folder (Documents/Jarvis Lab) and runs it in a
+                             # sandbox: no files, network or programs; 1 GB, 60 s; shows it in PRISM
+    simulate_edit: SAFE      # changes a simulation as a new file beside it, run the same way
     hand_control: SAFE       # moves and resizes windows by pinching at the camera; frames stay in memory
     holodeck: SAFE           # 3D models from Sketchfab in Edge (this PC only); downloads only when you ask
     hand_hud: SAFE           # the camera with your hand skeleton and a ring menu (News, PC, Clock, Weather)

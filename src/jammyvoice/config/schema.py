@@ -267,6 +267,12 @@ class CadConfig(_S):
     machina: str = ""
 
 
+class LabConfig(_S):
+    """Simulations: small Python files written for you, run in a sandbox, shown in PRISM."""
+    folder: str = ""  # empty = Documents/Jarvis Lab
+    prism: str = ""  # empty = JammyCORE's PRISM when it's installed; a path to PRISM.exe; or "off"
+
+
 class HandsConfig(_S):
     """Hand control: move windows by pinching in front of a camera."""
     camera: str = "camo"  # part of the camera's name; Camo is your phone through Camo Studio
@@ -366,6 +372,7 @@ class AppConfig(_S):
     learning: LearningConfig = LearningConfig()
     visualize: VisualizeConfig = VisualizeConfig()
     cad: CadConfig = CadConfig()
+    lab: LabConfig = LabConfig()
     hands: HandsConfig = HandsConfig()
     holodeck: HolodeckConfig = HolodeckConfig()
     mcp: McpConfig = McpConfig()

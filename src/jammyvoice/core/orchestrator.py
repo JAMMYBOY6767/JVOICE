@@ -250,6 +250,7 @@ class Assistant:
         self._register_fun()
         self._register_visualize()
         self._register_cad()
+        self._register_lab()
         self._register_hands()
         self._register_holodeck()
         self._register_hud()
@@ -1656,6 +1657,33 @@ class Assistant:
             "Saves it as a new version and shows it in MACHINA. A request that starts 'Change my 3D model \"<name>\":' "
             "comes from MACHINA: pass <name> as model. It finds and reads the file itself: never use find_files or "
             "read_file for it.", A.Model3DEdit, model_3d_edit))
+
+    def _register_lab(self) -> None:
+        """Simulations: the senior model writes them, a sandbox runs them, PRISM shows them."""
+        from jammyvoice.lab.lab import Lab
+
+        folder = Path(self.cfg.lab.folder).expanduser() if self.cfg.lab.folder else \
+            Path.home() / "Documents" / "Jarvis Lab"
+        self._register_lab_with(Lab(folder, prism=self.cfg.lab.prism))
+
+    def _register_lab_with(self, lab) -> None:
+        from jammyvoice.lab.tool import register_lab
+
+        self.lab = lab
+
+        def blocking(fn, *args):
+            return self._loop.run_in_executor(None, fn, *args)
+
+        def heard_too(text: str) -> str:
+            heard = " ".join((self._last_heard or "").split())
+            return f"{text}\nThe user's words: {heard}" if heard and heard.lower() not in text.lower() else text
+
+        def early(line: str) -> None:
+            if self._say_line is not None:
+                asyncio.ensure_future(self._say_line(line))
+
+        register_lab(self.registry, self.lab, self.cfg.brain.address,
+                     lambda system, user, n: self._ask_senior(system, user, n), heard_too, early, blocking)
 
     async def _ask_senior(self, system: str, user: str, max_tokens: int = 3000) -> str:
         """One long answer from the senior model (the fast one if it fails), for work like 3D models.

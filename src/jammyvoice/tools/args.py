@@ -302,6 +302,18 @@ class Model3DEdit(_A):
                        "glasses'. Empty = the last one made.")
 
 
+class Simulate(_A):
+    description: _s(3, 2000) = Field(description="The experiment to simulate, with every value the user gave, e.g. "
+                                     "'a pendulum 1.5 m long with air resistance', 'how a rumour spreads in a "
+                                     "town of 10,000'")
+
+
+class SimulateEdit(_A):
+    change: _s(2, 600) = Field(description="What to change, e.g. 'add air resistance', 'plot the energy too'")
+    experiment: str = Field("", max_length=80, description="Which simulation, by the name the user said. Empty = "
+                            "the last one made.")
+
+
 class GameAnswer(_A):
     text: _s(1, 200)
 
@@ -423,6 +435,8 @@ ARG_MODELS: dict[str, type[BaseModel]] = {
     "visualize": Visualize,
     "model_3d": Model3D,
     "model_3d_edit": Model3DEdit,
+    "simulate": Simulate,
+    "simulate_edit": SimulateEdit,
     "phone_open_music": PhoneOpenMusic,
     "pair_phone": NoArgs,
     "phones_forget": NoArgs,

@@ -594,6 +594,9 @@ def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
     made = _save_playlist(text)
     if made is not None:
         return made
+    made = _sim(text)
+    if made is not None:
+        return made
     made = _cad(text, t)
     if made is not None:
         return made
@@ -641,6 +644,24 @@ _CAD_EDIT = re.compile(r"(?:make|change|edit|adjust|modify|update|resize) (?P<s>
                        r"(?:model|part|design|print))(?: so(?: that)?| to be)? (?P<c>.{2,300})")
 # What MACHINA (JammyCORE's parts workshop) sends for the part on its screen: 'Change my 3D model "Cable Clip": ...'
 _CAD_NAMED = re.compile(r"(?:change|edit) my 3d model [\"“](?P<m>[^\"”]{1,80})[\"”]\s*:\s*(?P<c>.{2,600})", re.I)
+
+
+# Simulations. What PRISM (JammyCORE's lab) sends for the experiment on its screen comes first.
+_SIM_NAMED = re.compile(r"(?:change|edit) my experiment [\"“](?P<m>[^\"”]{1,80})[\"”]\s*:\s*(?P<c>.{2,600})", re.I)
+_SIM_MAKE = re.compile(r"(?:please )?(?:simulate|run (?:me )?a simulation of|make (?:me )?a simulation(?: of)?:?)"
+                       r"\s+(?P<d>.{3,600})", re.I)
+
+
+def _sim(text: str) -> FastIntent | None:
+    """'simulate a pendulum 2 m long' -> simulate; PRISM's 'Change my experiment "X": ...' -> simulate_edit."""
+    raw = " ".join(strip_wake(text).split()).strip(" .!?")
+    mo = _SIM_NAMED.fullmatch(raw)
+    if mo:
+        return FastIntent("simulate_edit", {"change": mo.group("c").strip(), "experiment": mo.group("m").strip()})
+    mo = _SIM_MAKE.fullmatch(raw)
+    if mo:
+        return FastIntent("simulate", {"description": raw[:600]})
+    return None
 
 
 def _cad(text: str, t: str) -> FastIntent | None:

@@ -22,7 +22,7 @@ LEVEL_DECAY = 0.86  # the meter falls back when levels stop coming
 _NAMES = {"spotify_play": "Spotify", "spotify_queue": "Spotify queue", "spotify_like": "Spotify like",
           "spotify_now_playing": "Now playing", "holodeck": "Holodeck", "spotify_shuffle": "Shuffle", "spotify_save_playlist": "Saved playlist",
           "ask_web": "Web search", "web_search": "Web search", "read_webpage": "Read a page", "model_3d": "3D model",
-          "model_3d_edit": "3D model", "hand_control": "Hand control", "look_at_screen": "Looked at screen",
+          "model_3d_edit": "3D model", "simulate": "Simulation", "simulate_edit": "Simulation", "hand_control": "Hand control", "look_at_screen": "Looked at screen",
           "phone_open_music": "Phone music", "install_software": "Install"}
 
 

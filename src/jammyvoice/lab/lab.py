@@ -126,7 +126,7 @@ def headline(result: dict) -> str:
         if m:
             k, unit = m.group(1), m.group(2)
         if isinstance(v, (int, float)):
-            v = f"{v:.3g}" if abs(v) < 1e5 else f"{v:,.0f}"
+            v = f"{v:.3g}" if abs(v) < 1000 else f"{v:,.0f}"  # 1,560, never 1.56e+03
         return f"{k.lower()} {v}{(' ' + unit) if unit else ''}".strip()
     return ""
 

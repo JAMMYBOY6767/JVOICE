@@ -7,6 +7,7 @@ without them those tools are simply not registered.
 
 import asyncio
 import logging
+import re
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -55,16 +56,23 @@ class PlatformThread:
         self._pool.shutdown(wait=False, cancel_futures=True)
 
 
-def windows_locale() -> str:
-    """'en-GB' from Windows' regional settings; en-US if that can't be read."""
+def system_locale() -> str:
+    """'en-GB': from Windows' regional settings, or on Linux (the server) from LC_ALL / LANG
+    ('en_GB.UTF-8'). en-US only when neither says (it decides Celsius or Fahrenheit)."""
     try:
         import ctypes
 
         buf = ctypes.create_unicode_buffer(85)
-        if ctypes.windll.kernel32.GetUserDefaultLocaleName(buf, 85):
-            return buf.value or "en-US"
+        if ctypes.windll.kernel32.GetUserDefaultLocaleName(buf, 85) and buf.value:
+            return buf.value
     except (AttributeError, OSError):
         pass
+    import os
+
+    for var in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        m = re.match(r"([a-z]{2,3})_([A-Z]{2})\b", os.environ.get(var, ""))
+        if m:
+            return f"{m.group(1)}-{m.group(2)}"
     return "en-US"
 
 
@@ -239,7 +247,7 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
     # ---------- reading the web ----------
     fetch_ = fetch or web.fetch
     get_home = get_home or (lambda: cfg.web.home)
-    loc = cfg.web.locale or windows_locale()
+    loc = cfg.web.locale or system_locale()
     fahrenheit = loc.upper().endswith("-US")
     places: dict[str, web.Place] = {}  # town -> coordinates, looked up once
 
@@ -317,6 +325,7 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
                 places[key] = place
             place = places[key]
             say, data = web.say_weather(place.name, (await get(web.forecast_url(place, fahrenheit)))[2], x.day, a)
+            data["unit"] = "fahrenheit" if fahrenheit else "celsius"  # so "in Fahrenheit?" converts the right way
         except web.WebError as e:
             return ToolResult(False, {"error": e.message}, f"I couldn't get the weather: {e.message}, {a}.")
         return ToolResult(True, data, say)

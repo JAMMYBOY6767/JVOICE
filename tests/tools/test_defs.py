@@ -303,7 +303,7 @@ async def test_create_folder(full):
 
 
 # ---------- reading the web ----------
-def web_env(home=None, pages=None):
+def web_env(home=None, pages=None, locale="en-GB"):
     from tests.tools.test_web import FORECAST, GEO, RSS
 
     from jammyvoice.tools.web import WebError
@@ -324,7 +324,7 @@ def web_env(home=None, pages=None):
         raise WebError("that page didn't load")
 
     r = Registry()
-    cfg = AppConfig(web={"home": home, "locale": "en-GB"})
+    cfg = AppConfig(web={"home": home, "locale": locale})
     register_all(r, FakePlatform(), cfg, run=direct, fetch=fetch)
     return (r, None), calls
 
@@ -336,6 +336,35 @@ async def test_weather_uses_home_town_and_remembers_where_it_is():
     await call(env, "weather", {"day": "tomorrow"})
     assert sum("geocoding" in c for c in calls) == 1  # looked up once
     assert all("Manchester" not in c for c in calls if "forecast" in c)  # only coordinates go out
+
+
+async def test_weather_says_its_unit_so_conversions_come_out_right():
+    env, calls = web_env(home="Manchester")
+    res = await call(env, "weather")
+    assert res.data["unit"] == "celsius" and not any("fahrenheit" in c for c in calls)
+    env, calls = web_env(home="Manchester", locale="en-US")
+    res = await call(env, "weather")
+    assert res.data["unit"] == "fahrenheit" and any("temperature_unit=fahrenheit" in c for c in calls)
+
+
+def test_the_locale_comes_from_linux_language_settings_too(monkeypatch):
+    import ctypes
+
+    from jammyvoice.tools.defs import system_locale
+
+    if hasattr(ctypes, "windll"):  # as on Linux: no Windows API
+        monkeypatch.delattr(ctypes, "windll")
+    for var in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("LANG", "en_GB.UTF-8")
+    assert system_locale() == "en-GB"
+    monkeypatch.setenv("LC_ALL", "en_IE.UTF-8")  # LC_ALL wins
+    assert system_locale() == "en-IE"
+    monkeypatch.setenv("LC_ALL", "C.UTF-8")  # no country: skipped
+    assert system_locale() == "en-GB"
+    monkeypatch.delenv("LC_ALL")
+    monkeypatch.delenv("LANG")
+    assert system_locale() == "en-US"  # nothing to go on
 
 
 async def test_weather_without_a_town_asks():

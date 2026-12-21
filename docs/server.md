@@ -21,6 +21,8 @@ Ask the user before each download or install, naming what and from where.
 5. Tailscale: install, `sudo tailscale up`, then `tailscale serve --bg http://127.0.0.1:8767`.
    Never `funnel`. Put the server's name (`tailscale status --json | jq -r .Self.DNSName`, without the
    trailing dot) in `config.yaml` as `api.remote_host`.
+   Also set `web.home` (the user's town) and `web.locale` (e.g. `en-GB`; it picks Celsius or
+   Fahrenheit, and otherwise comes from the server's `LANG`).
 6. Voice: Kokoro's two files (`kokoro-v1.0.int8.onnx`, `voices-v1.0.bin`, from the kokoro-onnx v1.0
    release) go in `models/kokoro/`, or Piper is used (it downloads itself on first run).
 7. Service: `mkdir -p ~/.config/systemd/user && cp deploy/jarvis.service ~/.config/systemd/user/`,

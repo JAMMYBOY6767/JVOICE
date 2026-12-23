@@ -140,3 +140,42 @@ def test_now_playing_card_and_optimistic_pause(hub):
     assert hub.nowPlaying["playing"] is False and hub.nowPlaying["progress"] >= 10
     hub.on_message({"type": "now_playing"})
     assert hub.nowPlaying == {}
+
+
+def test_it_says_warming_up_until_jarvis_is_there():
+    h = HubState(lambda m: False)
+    assert h.state == "starting" and not h.linked
+    h.on_link(True)
+    h.on_message({"type": "ready", "status": {"state": "idle"}})
+    assert h.state == "idle"
+
+
+def test_a_crash_stays_on_screen(hub):
+    from jammyvoice.core.events import Event
+
+    hub.on_core_event(Event("fatal", None, {"message": "no voice model"}))
+    hub.on_link(False)
+    hub.on_problem("Can't reach Jarvis yet. Trying again.")
+    assert (hub.state, hub.problem) == ("error", "no voice model")
+
+
+def test_a_lost_microphone_shows_even_if_it_went_before_the_window_came(hub):
+    hub.on_message({"type": "history", "items": [{"event": "mic_lost", "turn_id": None, "data": {}, "ts": 0}]})
+    assert hub.micLost
+    ev(hub, "mic_restored")
+    assert not hub.micLost
+
+
+def test_the_line_under_the_orb_is_this_answer_only(hub):
+    ev(hub, "say", "a", text="One.")
+    ev(hub, "say", "a", text="Two.")
+    assert hub.reply == "One. Two."
+    ev(hub, "state", state="listening")
+    assert hub.reply == ""
+    ev(hub, "say", "b", text="Three.")
+    assert hub.reply == "Three."
+
+
+def test_weather_keeps_its_unit(hub):
+    hub.on_message({"type": "weather", "place": "Lincoln", "now": 44, "unit": "fahrenheit"})
+    assert hub.weather["unit"] == "fahrenheit" and "type" not in hub.weather

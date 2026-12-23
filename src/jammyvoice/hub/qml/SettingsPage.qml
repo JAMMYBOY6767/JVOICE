@@ -110,7 +110,7 @@ Glass {
                         Accessible.name: modelData[1]
                         onClicked: if (!chosen) hub.setSetting("hearing", modelData[0])
                         background: Rectangle {
-                            radius: 10
+                            radius: 4
                             color: hb.chosen ? Qt.rgba(79 / 255, 216 / 255, 1, 0.12) : (hb.hovered ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(1, 1, 1, 0.02))
                             border.width: hb.visualFocus ? 2 : 1
                             border.color: hb.chosen ? Theme.cyan : hb.visualFocus ? Theme.frost : Theme.edge
@@ -162,7 +162,7 @@ Glass {
                     onClicked: hub.testSpeaker()
                     Accessible.name: "Test the speaker"
                     contentItem: Text { text: testBtn.text; font.family: Theme.ui; font.pixelSize: Theme.body; color: Theme.frost; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                    background: Rectangle { implicitWidth: 72; implicitHeight: 36; radius: 18; color: testBtn.down ? Qt.rgba(1, 1, 1, 0.08) : "transparent"; border.width: testBtn.visualFocus ? 2 : 1; border.color: testBtn.visualFocus ? Theme.cyan : Theme.edgeHi }
+                    background: Rectangle { implicitWidth: 72; implicitHeight: 36; radius: 4; color: testBtn.down ? Qt.rgba(1, 1, 1, 0.08) : "transparent"; border.width: testBtn.visualFocus ? 2 : 1; border.color: testBtn.visualFocus ? Theme.cyan : Theme.edgeHi }
                 }
             }
 
@@ -225,7 +225,7 @@ Glass {
                     onClicked: { hub.setSetting("sketchfab_key", sfKey.text); sfKey.text = "" }
                     Accessible.name: "Save the Sketchfab key"
                     contentItem: Text { text: saveKey.text; font.family: Theme.ui; font.pixelSize: Theme.body; color: Theme.frost; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; opacity: saveKey.enabled ? 1 : 0.5 }
-                    background: Rectangle { implicitWidth: 92; implicitHeight: 36; radius: 18; color: saveKey.down ? Qt.rgba(1, 1, 1, 0.08) : "transparent"; border.width: saveKey.visualFocus ? 2 : 1; border.color: saveKey.visualFocus ? Theme.cyan : Theme.edgeHi }
+                    background: Rectangle { implicitWidth: 92; implicitHeight: 36; radius: 4; color: saveKey.down ? Qt.rgba(1, 1, 1, 0.08) : "transparent"; border.width: saveKey.visualFocus ? 2 : 1; border.color: saveKey.visualFocus ? Theme.cyan : Theme.edgeHi }
                 }
                 Button {
                     id: clearKey
@@ -235,7 +235,7 @@ Glass {
                     onClicked: hub.setSetting("sketchfab_key", "")
                     Accessible.name: "Remove the Sketchfab key"
                     contentItem: Text { text: clearKey.text; font.family: Theme.ui; font.pixelSize: Theme.body; color: Theme.frost; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                    background: Rectangle { implicitWidth: 80; implicitHeight: 36; radius: 18; color: clearKey.down ? Qt.rgba(1, 1, 1, 0.08) : "transparent"; border.width: clearKey.visualFocus ? 2 : 1; border.color: clearKey.visualFocus ? Theme.cyan : Theme.edgeHi }
+                    background: Rectangle { implicitWidth: 80; implicitHeight: 36; radius: 4; color: clearKey.down ? Qt.rgba(1, 1, 1, 0.08) : "transparent"; border.width: clearKey.visualFocus ? 2 : 1; border.color: clearKey.visualFocus ? Theme.cyan : Theme.edgeHi }
                 }
             }
             Hint { text: "The key stays on this PC, in the .env file. It's only used to download models from Sketchfab." }
@@ -259,7 +259,7 @@ Glass {
                 enabled: hub.linked
                 onClicked: hub.openSettings()
                 contentItem: Text { text: moreBtn.text; font.family: Theme.ui; font.pixelSize: Theme.body; color: Theme.frost; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                background: Rectangle { implicitWidth: 170; implicitHeight: 36; radius: 18; color: moreBtn.down ? Qt.rgba(1, 1, 1, 0.08) : "transparent"; border.width: moreBtn.visualFocus ? 2 : 1; border.color: moreBtn.visualFocus ? Theme.cyan : Theme.edgeHi }
+                background: Rectangle { implicitWidth: 170; implicitHeight: 36; radius: 4; color: moreBtn.down ? Qt.rgba(1, 1, 1, 0.08) : "transparent"; border.width: moreBtn.visualFocus ? 2 : 1; border.color: moreBtn.visualFocus ? Theme.cyan : Theme.edgeHi }
             }
         }
     }

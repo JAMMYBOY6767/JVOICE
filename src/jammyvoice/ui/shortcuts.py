@@ -1,7 +1,8 @@
 """Windows shortcuts: Start menu, desktop, and (only if you turn it on) start with Windows.
 
-Every shortcut starts the project's own pythonw.exe (no console window) with
-`-m jammyvoice`, in the project folder, with the dial icon.
+There is one app, "Jarvis". Its shortcuts open Jarvis.exe (launcher/build.ps1) when it has been built,
+otherwise the project's own pythonw.exe (no console window) with `-m jammyvoice`, in the project folder.
+Until December 2026 there were two entries, "JammyVoice" and "Jarvis": tidy() turns those into one.
 """
 
 import logging
@@ -11,10 +12,11 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-APP_ID = "Jammy.JammyVoice"  # groups the taskbar/notifications under our icon, not "Python"
-NAME = "JammyVoice"
+APP_ID = "Jammy.JarvisApp"  # groups the taskbar/notifications under our icon, not "Python"
+NAME, OLD_NAME = "Jarvis", "JammyVoice"
 ROOT = Path(__file__).resolve().parents[3]
-ICON = ROOT / "assets" / "jammyvoice.ico"
+ICON = ROOT / "assets" / "jarvis.ico"
+EXE = ROOT / "Jarvis.exe"
 
 
 def _programs_dir() -> Path:
@@ -31,11 +33,11 @@ def _desktop_dir() -> Path:
     return Path(win32com.client.Dispatch("WScript.Shell").SpecialFolders("Desktop"))  # OneDrive-aware
 
 
-def locations() -> dict[str, Path]:
+def locations(name: str = NAME) -> dict[str, Path]:
     return {
-        "start_menu": _programs_dir() / f"{NAME}.lnk",
-        "desktop": _desktop_dir() / f"{NAME}.lnk",
-        "startup": _startup_dir() / f"{NAME}.lnk",
+        "start_menu": _programs_dir() / f"{name}.lnk",
+        "desktop": _desktop_dir() / f"{name}.lnk",
+        "startup": _startup_dir() / f"{name}.lnk",
     }
 
 
@@ -63,41 +65,15 @@ def make_shortcut(path: Path, extra_args: str = "") -> Path:
         write_ico(ICON)
     path.parent.mkdir(parents=True, exist_ok=True)
     lnk = win32com.client.Dispatch("WScript.Shell").CreateShortCut(str(path))
-    lnk.TargetPath = str(pythonw())
-    lnk.Arguments = f"-m jammyvoice {extra_args}".strip()
+    if EXE.exists() and not extra_args:
+        lnk.TargetPath, lnk.Arguments = str(EXE), ""
+    else:
+        lnk.TargetPath, lnk.Arguments = str(pythonw()), f"-m jammyvoice {extra_args}".strip()
     lnk.WorkingDirectory = str(ROOT)
     lnk.IconLocation = f"{ICON},0"
-    lnk.Description = "JammyVoice: your voice assistant"
+    lnk.Description = "Jarvis: your voice assistant"
     lnk.Save()
     _stamp_app_id(path)
-    return path
-
-
-HUB_ICON = ROOT / "assets" / "jarvis-app.ico"
-HUB_APP_ID = "Jammy.JarvisApp"
-
-
-def make_hub_shortcut(path: Path | None = None) -> Path:
-    """The desktop app's own Start menu entry, "Jarvis", with the cyan dial."""
-    import win32com.client
-
-    path = path or _programs_dir() / "Jarvis.lnk"
-    if not HUB_ICON.exists():
-        from jammyvoice.ui.icon import write_ico
-
-        write_ico(HUB_ICON, accent="#4FD8FF")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    lnk = win32com.client.Dispatch("WScript.Shell").CreateShortCut(str(path))
-    exe = ROOT / "Jarvis.exe"  # launcheruild.ps1: starts Jarvis too if it isn't running
-    if exe.exists():
-        lnk.TargetPath, lnk.Arguments = str(exe), ""
-    else:
-        lnk.TargetPath, lnk.Arguments = str(pythonw()), "-m jammyvoice.hub"
-    lnk.WorkingDirectory = str(ROOT)
-    lnk.IconLocation = f"{HUB_ICON},0"
-    lnk.Description = "Jarvis: the desktop app for your voice assistant"
-    lnk.Save()
-    _stamp_app_id(path, HUB_APP_ID)
     return path
 
 
@@ -123,7 +99,7 @@ def remove(path: Path) -> bool:
 
 
 def startup_enabled() -> bool:
-    return locations()["startup"].exists()
+    return locations()["startup"].exists() or _is_ours(locations(OLD_NAME)["startup"])
 
 
 def set_startup(on: bool) -> None:
@@ -131,4 +107,43 @@ def set_startup(on: bool) -> None:
         make_shortcut(locations()["startup"], "--startup")
     else:
         remove(locations()["startup"])
+    old = locations(OLD_NAME)["startup"]
+    if _is_ours(old):
+        remove(old)
     log.info("start with windows", extra={"on": on})
+
+
+def _points_at(path: Path) -> tuple[str, str]:
+    """A shortcut's target and arguments."""
+    import win32com.client
+
+    lnk = win32com.client.Dispatch("WScript.Shell").CreateShortCut(str(path))
+    return str(lnk.TargetPath), str(lnk.Arguments)
+
+
+def _is_ours(path: Path) -> bool:
+    """A shortcut this project made: it runs our module (or our exe) from this folder, nothing else."""
+    if not path.exists():
+        return False
+    target, args = _points_at(path)
+    here = Path(target).is_relative_to(ROOT)
+    return here and (args.strip().startswith("-m jammyvoice") or Path(target) == EXE)
+
+
+def tidy() -> list[str]:
+    """One app, one shortcut in each place: the old JammyVoice entries become Jarvis ones, and start with
+    Windows stays as it was. Only shortcuts this project made are touched."""
+    did = []
+    new, old = locations(), locations(OLD_NAME)
+    for where in ("start_menu", "desktop", "startup"):
+        if _is_ours(old[where]):
+            if not new[where].exists():
+                make_shortcut(new[where], "--startup" if where == "startup" else "")
+            remove(old[where])
+            did.append(where)
+    if _is_ours(new["start_menu"]) and "jammyvoice.hub" in _points_at(new["start_menu"])[1]:
+        make_shortcut(new["start_menu"])
+        did.append("start_menu")
+    if did:
+        log.info("tidied shortcuts", extra={"where": did})
+    return did

@@ -25,7 +25,7 @@ TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=u
          ".glb": "model/gltf-binary", ".gltf": "model/gltf+json", ".bin": "application/octet-stream",
          ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
          ".ktx2": "image/ktx2", ".svg": "image/svg+xml", ".txt": "text/plain; charset=utf-8"}
-PAGE_EVENTS = {"ready", "loaded", "selected", "failed", "closing", "step"}
+PAGE_EVENTS = {"ready", "loaded", "selected", "failed", "closing", "step", "exit"}
 
 
 def csp(port: int) -> str:

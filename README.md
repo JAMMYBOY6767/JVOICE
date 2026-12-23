@@ -63,10 +63,14 @@ What it can do, and how to ask: [FEATURES.md](FEATURES.md). How it fits together
    `web.home` to your town (for example `"Gainsborough, Lincolnshire, England"`) so the weather works.
 
 6. **Install:** double-click `install.bat` (or run `.\install.bat`). It downloads the dependencies and adds
-   JammyVoice to your Start menu and desktop.
+   Jarvis to your Start menu and desktop.
 
 7. **Start it:** double-click `start.bat`, or use the Start menu shortcut. The first start downloads the
    speech and voice models (a few hundred MB), so give it a minute or two.
+
+Jarvis is one app. The full window has everything: the orb, what was said, the weather, a launcher for the
+Holodeck, hand camera and games, and Settings. Close or minimise it and it folds into a small orb in the
+corner; click that to get it back. F11 fills the screen. Right-click the dial by the clock to quit.
 
 Say **"Hey Jarvis"**, or hold **Ctrl** and talk. "Jarvis, stop" or **Ctrl+Alt+Q** stops everything.
 

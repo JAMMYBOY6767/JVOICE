@@ -1,4 +1,4 @@
-"""The app's line to Jarvis: the local API's WebSocket, on its own thread, reconnecting by itself.
+"""The window's line to the assistant: the local API's WebSocket, on its own thread, reconnecting by itself.
 
 Messages arrive as Qt signals on the UI thread. The token is sent in the hello and nowhere else:
 never logged, never shown."""
@@ -72,7 +72,7 @@ class HubClient(QObject):
             try:
                 async with connect(self.url, open_timeout=3, ping_interval=20, max_size=8 * 1024 * 1024) as ws:
                     await ws.send(json.dumps({"type": "hello", "token": self._token, "client": "hub",
-                                              "levels": True, "music": True}))
+                                              "levels": True, "music": True, "weather": True}))
                     first = json.loads(await asyncio.wait_for(ws.recv(), 5))
                     if not isinstance(first, dict) or first.get("type") != "ready":
                         raise ConnectionError("unexpected hello reply")
@@ -94,7 +94,7 @@ class HubClient(QObject):
                 why = "The app's key doesn't match Jarvis's. Check JAMMYVOICE_API_TOKEN in .env." \
                     if code == 4003 else "Lost the connection to Jarvis."
             except (OSError, TimeoutError, asyncio.TimeoutError):
-                why = "Jarvis isn't running."
+                why = "Can't reach Jarvis yet. Trying again."
             except Exception as e:  # noqa: BLE001
                 why = f"Can't reach Jarvis ({type(e).__name__})."
             finally:

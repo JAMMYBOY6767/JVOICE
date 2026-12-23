@@ -132,7 +132,7 @@ Glass {
         focus: true
         padding: 24
         Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.55) }
-        background: Rectangle { radius: 16; color: Theme.deep; border.width: 1; border.color: Theme.edgeHi }
+        background: Rectangle { radius: 4; color: Theme.deep; border.width: 1; border.color: Theme.edgeHi }
         contentItem: ColumnLayout {
             spacing: 14
             Text {
@@ -157,14 +157,14 @@ Glass {
                     focus: true
                     onClicked: ask.close()
                     contentItem: Text { text: cancelBtn.text; font.family: Theme.ui; font.pixelSize: Theme.body; color: Theme.frost; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                    background: Rectangle { implicitWidth: 96; implicitHeight: 36; radius: 18; color: "transparent"; border.width: cancelBtn.visualFocus ? 2 : 1; border.color: cancelBtn.visualFocus ? Theme.cyan : Theme.edgeHi }
+                    background: Rectangle { implicitWidth: 96; implicitHeight: 36; radius: 4; color: "transparent"; border.width: cancelBtn.visualFocus ? 2 : 1; border.color: cancelBtn.visualFocus ? Theme.cyan : Theme.edgeHi }
                 }
                 Button {
                     id: allowBtn
                     text: ask.level === "SAFE" ? "Let it run on its own" : "Ask me first"
                     onClicked: { hub.setPermission(ask.tool, ask.level); ask.close() }
                     contentItem: Text { text: allowBtn.text; font.family: Theme.ui; font.pixelSize: Theme.body; font.weight: Font.DemiBold; color: Theme.abyss; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                    background: Rectangle { implicitWidth: 170; implicitHeight: 36; radius: 18; color: allowBtn.down ? Theme.azure : Theme.cyan; border.width: allowBtn.visualFocus ? 2 : 0; border.color: Theme.frost }
+                    background: Rectangle { implicitWidth: 170; implicitHeight: 36; radius: 4; color: allowBtn.down ? Theme.azure : Theme.cyan; border.width: allowBtn.visualFocus ? 2 : 0; border.color: Theme.frost }
                 }
             }
         }

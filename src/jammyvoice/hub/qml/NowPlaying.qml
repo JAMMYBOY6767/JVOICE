@@ -19,7 +19,7 @@ Rectangle {
 
     visible: has
     implicitHeight: 156
-    radius: 12
+    radius: 4
     color: Qt.rgba(79 / 255, 216 / 255, 1, 0.06)
     border.width: 1
     border.color: Qt.rgba(79 / 255, 216 / 255, 1, 0.22)

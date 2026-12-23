@@ -244,3 +244,16 @@ async def test_page_ready_gets_the_mode():
         await asyncio.sleep(0.01)
     assert {"type": "mode", "mode": "hybrid"} in c.server.sent
     await c.close()
+
+
+async def test_back_to_jarvis_closes_it():
+    from jammyvoice.holodeck.server import clean_event
+
+    c = make()
+    await c.activate()
+    c.on_page_event(clean_event({"type": "exit"}))
+    for _ in range(20):
+        if not c.is_open:
+            break
+        await asyncio.sleep(0.01)
+    assert not c.is_open

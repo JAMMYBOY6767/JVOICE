@@ -13,9 +13,9 @@ from PySide6.QtWidgets import (
 )
 
 from jammyvoice.tools.spotify import REDIRECT_URI
-from jammyvoice.ui.icon import BRASS, NIGHT, RULE, dial_icon
+from jammyvoice.ui.icon import ACCENT, NIGHT, RULE, dial_icon
 
-PAPER, MIST, SIGNAL = "#F1EEE6", "#8D9BB0", "#F0544F"
+PAPER, MIST, SIGNAL = "#E3F0FF", "#86A0C4", "#FF6B5E"
 DEFAULT = "System default"
 _IMG = (Path(__file__).parent / "img").as_posix()
 
@@ -26,41 +26,41 @@ QLabel[role="title"] {{ font-family: Bahnschrift; font-size: 18pt; font-weight: 
 QLabel[role="label"] {{ color: {PAPER}; font-weight: 600; }}
 QLabel[role="hint"] {{ color: {MIST}; font-size: 9pt; }}
 QComboBox {{
-    color: {PAPER}; background: #152036; border: 1px solid {RULE}; border-radius: 8px;
+    color: {PAPER}; background: #091730; border: 1px solid {RULE}; border-radius: 8px;
     padding: 7px 12px; font-family: "Segoe UI Variable Text", "Segoe UI"; font-size: 10pt;
 }}
-QComboBox:hover, QComboBox:focus {{ border-color: {BRASS}; }}
+QComboBox:hover, QComboBox:focus {{ border-color: {ACCENT}; }}
 QLineEdit {{
-    color: {PAPER}; background: #152036; border: 1px solid {RULE}; border-radius: 8px;
+    color: {PAPER}; background: #091730; border: 1px solid {RULE}; border-radius: 8px;
     padding: 7px 12px; font-family: "Segoe UI Variable Text", "Segoe UI"; font-size: 10pt;
-    selection-background-color: #5a4a2a;
+    selection-background-color: #1A4C80;
 }}
-QLineEdit:hover, QLineEdit:focus {{ border-color: {BRASS}; }}
+QLineEdit:hover, QLineEdit:focus {{ border-color: {ACCENT}; }}
 QComboBox::drop-down {{ border: none; width: 26px; }}
 QComboBox::down-arrow {{ image: url({_IMG}/chevron.svg); width: 12px; height: 8px; margin-right: 12px; }}
 QComboBox QAbstractItemView {{
-    color: {PAPER}; background: #152036; border: 1px solid {RULE}; outline: none; padding: 4px;
-    selection-background-color: #23324d; selection-color: {PAPER};
+    color: {PAPER}; background: #091730; border: 1px solid {RULE}; outline: none; padding: 4px;
+    selection-background-color: #143A66; selection-color: {PAPER};
 }}
 QPushButton {{
-    color: {BRASS}; background: transparent; border: 1px solid {BRASS}; border-radius: 8px;
+    color: {ACCENT}; background: transparent; border: 1px solid {ACCENT}; border-radius: 8px;
     padding: 7px 14px; font-family: "Segoe UI Variable Text", "Segoe UI"; font-size: 10pt; font-weight: 600;
 }}
 QPushButton:hover {{ background: rgba(232, 182, 90, 0.12); }}
 QPushButton:focus {{ outline: none; border-width: 2px; }}
-QPushButton[role="primary"] {{ color: {NIGHT}; background: {BRASS}; }}
-QPushButton[role="primary"]:hover {{ background: #F0C673; }}
+QPushButton[role="primary"] {{ color: {NIGHT}; background: {ACCENT}; }}
+QPushButton[role="primary"]:hover {{ background: #8EDBFF; }}
 QPushButton[role="link"] {{ color: {MIST}; border: none; padding: 7px 0; font-weight: 400; text-align: left; }}
 QPushButton[role="link"]:hover {{ color: {PAPER}; text-decoration: underline; background: transparent; }}
 QPushButton[role="link"]:focus {{ color: {PAPER}; text-decoration: underline; }}
 QCheckBox {{ color: {PAPER}; font-family: "Segoe UI Variable Text", "Segoe UI"; font-size: 10pt; spacing: 10px; }}
-QCheckBox::indicator {{ width: 18px; height: 18px; border: 1px solid {MIST}; border-radius: 5px; background: #152036; }}
-QCheckBox::indicator:checked {{ background: {BRASS}; border-color: {BRASS}; image: url({_IMG}/check.svg); }}
-QCheckBox:focus {{ color: {BRASS}; }}
+QCheckBox::indicator {{ width: 18px; height: 18px; border: 1px solid {MIST}; border-radius: 5px; background: #091730; }}
+QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; image: url({_IMG}/check.svg); }}
+QCheckBox:focus {{ color: {ACCENT}; }}
 QSlider::groove:horizontal {{ height: 4px; background: {RULE}; border-radius: 2px; }}
-QSlider::sub-page:horizontal {{ background: {BRASS}; border-radius: 2px; }}
+QSlider::sub-page:horizontal {{ background: {ACCENT}; border-radius: 2px; }}
 QSlider::handle:horizontal {{ background: {PAPER}; width: 16px; height: 16px; margin: -6px 0; border-radius: 8px; }}
-QSlider::handle:horizontal:hover, QSlider::handle:horizontal:focus {{ background: {BRASS}; }}
+QSlider::handle:horizontal:hover, QSlider::handle:horizontal:focus {{ background: {ACCENT}; }}
 QFrame[role="rule"] {{ background: {RULE}; max-height: 1px; border: none; }}
 """
 
@@ -98,9 +98,9 @@ class TickMeter(QWidget):
             major = i % 6 == 0
             th = h if major else h * 0.62
             if i < lit:
-                color = QColor(SIGNAL if i >= n - 3 else BRASS)  # the last three: too loud
+                color = QColor(SIGNAL if i >= n - 3 else ACCENT)  # the last three: too loud
             elif i == peak and peak >= 0:
-                color = QColor(BRASS)
+                color = QColor(ACCENT)
                 color.setAlphaF(0.55)
             else:
                 color = QColor(RULE)

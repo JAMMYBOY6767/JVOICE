@@ -1,8 +1,9 @@
 """Start JammyVoice:  uv run jammyvoice   (or double-click start.bat).
 
-The overlay and tray run on the main (Qt) thread. The assistant runs its own asyncio
-loop on a background thread; events cross over through Bridge.post (a queued signal)
-and UI actions cross back with loop.call_soon_threadsafe.
+One app: the command centre, the compact orb and the tray icon run on the main (Qt) thread, and the
+assistant runs its own asyncio loop on a background thread. The window follows it over the local API
+(hub/client.py), as a phone does; Bridge carries the few things that can't wait for that, and UI
+actions that aren't in the API cross back with loop.call_soon_threadsafe.
 
     uv run jammyvoice --console    no window, prints to the terminal (the old mode)
 """
@@ -68,7 +69,7 @@ def _key_label(combo: str) -> str:
 
 
 async def _run_core(cfg, secrets, on_ready=None, on_event=None, on_toggle=None, on_type=None,
-                    on_settings=None, on_hub=None, server: bool = False) -> None:
+                    on_settings=None, server: bool = False) -> None:
     from jammyvoice.core.orchestrator import Assistant
 
     bus = EventBus()
@@ -108,7 +109,7 @@ async def _run_core(cfg, secrets, on_ready=None, on_event=None, on_toggle=None, 
                                                   gone=asst.phone_gone, owns=asst.phone_owns),
                            answer=asst.resolve_confirm, overview=asst.overview,
                            levels=lambda: (asst.mic.level(), asst.player.level()),
-                           open_settings=on_settings, on_hub=on_hub, desktop=asst)
+                           open_settings=on_settings, desktop=asst)
             asst.on_forget_phones = lambda: asyncio.ensure_future(api.drop_phones())
             await api.start()
         except OSError:
@@ -138,7 +139,7 @@ async def _run_core(cfg, secrets, on_ready=None, on_event=None, on_toggle=None, 
               f'"Stand down" or [{cfg.hotkeys.kill}] stops it.', flush=True)
         log.info("started", extra={"fast_model": asst.fast_model, "stt": asst.stt.name})
         if on_ready is not None:
-            on_ready(asst)
+            on_ready(asst, api is not None)
         await asst.run_mic()
     finally:
         if api is not None:
@@ -159,7 +160,7 @@ def _main_console(cfg, secrets) -> int:
     return 0
 
 
-# ---------- overlay mode ----------
+# ---------- the app ----------
 class _Core:
     """The assistant's asyncio loop, on its own thread."""
 
@@ -173,8 +174,9 @@ class _Core:
     def start(self) -> None:
         self.thread.start()
 
-    def _ready(self, asst) -> None:
+    def _ready(self, asst, api_up: bool) -> None:
         self.asst = asst
+        self.bridge.ready.emit(api_up)
 
     def _run(self) -> None:
         asyncio.set_event_loop(self.loop)
@@ -182,7 +184,7 @@ class _Core:
             self._task = self.loop.create_task(_run_core(
                 self.cfg, self.secrets, on_ready=self._ready, on_event=self.bridge.post,
                 on_toggle=self.bridge.toggleRequested.emit, on_type=self.bridge.typeRequested.emit,
-                on_settings=self.bridge.settingsRequested.emit, on_hub=self.bridge.hubPresent.emit))
+                on_settings=self.bridge.settingsRequested.emit))
             self.loop.run_until_complete(self._task)
         except asyncio.CancelledError:
             pass
@@ -203,21 +205,46 @@ class _Core:
         self.thread.join(timeout)
 
 
+_mutex = None  # held for the life of the process
+
+
+def _first_copy() -> bool:
+    """Whether this is the only Jarvis. A named mutex, because two starts at the same moment can both find
+    nobody listening and both open a pipe."""
+    global _mutex
+    if sys.platform != "win32":
+        return True
+    import ctypes
+    import getpass
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateMutexW.restype = ctypes.c_void_p
+    _mutex = k.CreateMutexW(None, False, f"Local\\jammyvoice-{getpass.getuser()}")
+    return ctypes.get_last_error() != 183  # ERROR_ALREADY_EXISTS
+
+
 def _single_instance(on_again):
     """Returns a server if we are the only copy; None if another copy is running
     (that copy is asked to show itself)."""
     import getpass
+    import time
 
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
     key = f"jammyvoice-{getpass.getuser()}"
-    sock = QLocalSocket()
-    sock.connectToServer(key)
-    if sock.waitForConnected(500):
-        sock.write(b"show")
-        sock.flush()
-        sock.waitForBytesWritten(500)
-        sock.disconnectFromServer()
+    first = _first_copy()
+    for _ in range(1 if first else 10):  # the other copy may still be opening its pipe
+        sock = QLocalSocket()
+        sock.connectToServer(key)
+        if sock.waitForConnected(500):
+            sock.write(b"show")
+            sock.flush()
+            sock.waitForBytesWritten(500)
+            sock.disconnectFromServer()
+            return None
+        if not first:
+            time.sleep(0.3)
+    if not first:
         return None
     QLocalServer.removeServer(key)  # a crashed copy may have left it behind
     server = QLocalServer()
@@ -233,122 +260,84 @@ def _single_instance(on_again):
     return server
 
 
-def launch_hub() -> None:
-    """Start the desktop app as its own process: closing it never touches the assistant."""
-    import subprocess
-
-    exe = Path(sys.executable)
-    gui = exe.with_name("pythonw.exe") if exe.name.lower() == "python.exe" else exe
-    try:
-        subprocess.Popen([str(gui if gui.exists() else exe), "-m", "jammyvoice.hub"], cwd=str(ROOT),  # noqa: S603
-                         creationflags=getattr(subprocess, "DETACHED_PROCESS", 0)
-                         | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
-    except OSError:
-        log.exception("couldn't start the desktop app")
-
-
-def _main_overlay() -> int:
-    from PySide6.QtCore import QMetaObject, Qt, QTimer
-    from PySide6.QtGui import QWindow
+def _main_app() -> int:
+    from PySide6.QtCore import Qt, QTimer
     from PySide6.QtWidgets import QApplication, QMessageBox
 
     from jammyvoice.audio.capture import list_devices
     from jammyvoice.config.edit import set_audio, set_values
     from jammyvoice.core.states import Trigger
+    from jammyvoice.hub.client import HubClient
+    from jammyvoice.hub.state import HubState
+    from jammyvoice.hub.vitals import Vitals
+    from jammyvoice.hub.windows import Windows, prepare
     from jammyvoice.stt.factory import hearing_of
+    from jammyvoice.tools import gesture
     from jammyvoice.tools.spicetify import is_installed as spicetify_installed
     from jammyvoice.ui import focus, shortcuts
-    from jammyvoice.ui.bridge import Bridge
+    from jammyvoice.ui.bridge import Bridge, meter
+    from jammyvoice.ui.handcursor import HandCursor
     from jammyvoice.ui.icon import dial_icon
     from jammyvoice.ui.motion import reduced_motion_enabled
-    from jammyvoice.ui.overlay import create_overlay
     from jammyvoice.ui.settings import SettingsWindow
     from jammyvoice.ui.tray import Tray
 
     shortcuts.set_process_app_id()
+    prepare()
     app = QApplication(sys.argv)
-    app.setApplicationName("JammyVoice")
+    app.setApplicationName("Jarvis")
     app.setWindowIcon(dial_icon())
     app.setQuitOnLastWindowClosed(False)
-    win = None
+    wins: Windows | None = None
 
-    def show_overlay() -> None:
-        if win is None:
-            return
-        win.show()
-        tray.set_overlay_visible(True)
-        if not win.property("expanded"):
-            QMetaObject.invokeMethod(win, "toggle")
-
-    server = _single_instance(lambda: show_overlay())
+    server = _single_instance(lambda: wins is not None and wins.showMain())
     if server is None:
         return 0  # already running: it has been asked to show itself
 
     prepared = _prepare()
     if isinstance(prepared, str):
-        QMessageBox.critical(None, "JammyVoice can't start",
+        QMessageBox.critical(None, "Jarvis can't start",
                              f"{prepared}\n\nFix it in config.yaml or .env in:\n{ROOT}")
         return 2
     cfg, secrets = prepared
     hk = cfg.hotkeys
-    bridge = Bridge(
-        reduced_motion=reduced_motion_enabled(cfg.ui.reduced_motion),
-        hint=f"Say “Hey Jarvis” or hold {_key_label(hk.push_to_talk)}",
-        stop_key=_key_label(hk.kill),
-        type_key=_key_label(hk.type_request),
-    )
-    engine, win = create_overlay(bridge)
-    from jammyvoice.tools import gesture
-    from jammyvoice.ui.handcursor import HandCursor
-
-    hand_cursor = HandCursor()  # the dot that follows your hand while hand control is on
-    gesture.set_cursor_sink(hand_cursor.moved.emit)
+    bridge = Bridge()
     core = _Core(cfg, secrets, bridge)
-    bridge.on_stop = lambda: core.asst is not None and core.call(core.asst.kill, "overlay")
-    bridge.on_confirm = lambda yes: core.asst is not None and core.call(core.asst.resolve_confirm, yes)
+    queued = Qt.ConnectionType.QueuedConnection  # these come from other threads
 
-    # ----- the text box: focus in, then back to the app you were in before anything runs
-    type_box = engine.rootObjects()[0].findChild(QWindow, "typeBox")
-    typing_from = [0]
+    client = HubClient(f"ws://127.0.0.1:{cfg.api.port}/events", secrets.api_token.get_secret_value())
+    hub = HubState(client.send, reduced_motion=reduced_motion_enabled(cfg.ui.reduced_motion),
+                   hint=f"Say \u201CHey Jarvis\u201D, hold {_key_label(hk.push_to_talk)}, or type",
+                   stop_key=_key_label(hk.kill), type_key=_key_label(hk.type_request))
+    client.message.connect(hub.on_message, queued)
+    client.linkChanged.connect(hub.on_link, queued)
+    client.problem.connect(hub.on_problem, queued)
+    bridge.event.connect(hub.on_core_event, queued)
 
-    def open_typing() -> None:
-        if type_box is None:
-            return
-        if not win.isVisible():
-            show_overlay()
-        if not type_box.isVisible():
-            typing_from[0] = focus.foreground()
-        type_box.show()
-        type_box.raise_()
-        type_box.requestActivate()
-        focus.take_focus(int(type_box.winId()))
+    def core_ready(api_up: bool) -> None:
+        if api_up:
+            client.start()
+        else:  # it still listens and talks, but the window has nothing to follow
+            hub.on_problem(f"Another program is using port {cfg.api.port}, so this window can't follow Jarvis. "
+                           "Close that program and start Jarvis again.")
 
-    def close_typing(give_back: bool = True) -> None:
-        if type_box is not None and type_box.isVisible():
-            type_box.hide()
-            if give_back:
-                focus.give_back(typing_from[0])
-
-    def submit_typed(text: str) -> None:
-        close_typing()  # the app you were in has focus again before the request runs
-        if core.asst is not None:
-            core.call(core.asst.type_request, text)
-
-    bridge.on_submit = submit_typed
-    bridge.on_typing_closed = close_typing
-    bridge.typeRequested.connect(open_typing, Qt.ConnectionType.QueuedConnection)  # hotkey thread too
-
-    def toggle_overlay() -> None:
-        win.setVisible(not win.isVisible())
-        tray.set_overlay_visible(win.isVisible())
+    bridge.ready.connect(core_ready, queued)
 
     def mute(on: bool) -> None:
         if core.asst is not None:
             core.call(core.asst.dispatch, Trigger.MUTE if on else Trigger.UNMUTE, "tray")
 
+    wins = Windows(hub, Vitals(), on_mute=mute, focus=focus)
+    bridge.typeRequested.connect(wins.openTyping, queued)
+    bridge.toggleRequested.connect(wins.toggle, queued)
+
+    hand_cursor = HandCursor()  # the dot that follows your hand while hand control is on
+    gesture.set_cursor_sink(hand_cursor.moved.emit)
+
     def quit_() -> None:
         tray.hide()
-        win.hide()
+        wins.close()
+        client.stop()
         core.stop()
         server.close()
         app.quit()
@@ -359,7 +348,7 @@ def _main_overlay() -> int:
         except Exception as e:  # noqa: BLE001
             log.exception("start with windows failed")
             tray.startup_action.setChecked(shortcuts.startup_enabled())
-            tray.icon.showMessage("JammyVoice", f"Couldn't change start with Windows: {e}")
+            tray.icon.showMessage("Jarvis", f"Couldn't change start with Windows: {e}")
 
     def edit_config() -> None:
         os.startfile(ROOT / "config.yaml")  # noqa: S606 -- the user's own file
@@ -445,6 +434,8 @@ def _main_overlay() -> int:
         except Exception as e:  # noqa: BLE001
             log.exception("saving home town failed")
             return f"In use now, but not saved: {e}"
+        finally:
+            hub.refreshWeather()
         return None
 
     def startup_from_settings(on: bool) -> bool:
@@ -476,7 +467,7 @@ def _main_overlay() -> int:
             current_output=a.player.device if a is not None else cfg.audio.output_device,
             on_devices=set_devices,
             on_test_sound=lambda: core.asst is not None and core.call(core.asst.test_speaker),
-            level=lambda: bridge.micLevel,
+            level=lambda: meter(core.asst.mic.level()) if core.asst is not None else 0.0,
             startup_on=shortcuts.startup_enabled(),
             on_startup=startup_from_settings,
             on_edit_config=edit_config,
@@ -507,7 +498,10 @@ def _main_overlay() -> int:
         settings_win.activateWindow()
 
     tray = Tray(
-        on_toggle_overlay=toggle_overlay,
+        on_open=wins.showMain,
+        on_compact=wins.showCompact,
+        on_hide=wins.hideAll,
+        on_stop=hub.stop,
         on_mute=mute,
         on_settings=open_settings,
         on_edit_config=edit_config,
@@ -515,42 +509,22 @@ def _main_overlay() -> int:
         on_quit=quit_,
         on_startup=startup,
         startup_on=shortcuts.startup_enabled(),
-        on_open_app=launch_hub,
     )
-    bridge.settingsRequested.connect(open_settings, Qt.ConnectionType.QueuedConnection)  # from the app
-
-    dial_was_visible = [True]
-
-    def hub_present(n: int) -> None:
-        """One orb at a time: the dial hides while the desktop app is open, and comes back after."""
-        if n > 0 and win.isVisible():
-            dial_was_visible[0] = True
-            win.hide()
-            close_typing(False)
-        elif n > 0:
-            dial_was_visible[0] = False
-        elif n == 0 and dial_was_visible[0] and not win.isVisible():
-            win.show()
-        tray.set_overlay_visible(win.isVisible())
-
-    bridge.hubPresent.connect(hub_present, Qt.ConnectionType.QueuedConnection)
-    bridge.toggleRequested.connect(toggle_overlay, Qt.ConnectionType.QueuedConnection)  # hook thread
-    for sig in (bridge.stateChanged, bridge.noticeChanged, bridge.tutorialChanged):
-        sig.connect(lambda: tray.set_state(bridge.state, bridge.notice, bridge.tutorial))
+    bridge.settingsRequested.connect(open_settings, queued)
+    hub.changed.connect(lambda: tray.set_state(hub.state, hub.micLost, hub.tutorial))
     tray.show()
-    if sys.stdin is None and "--startup" not in sys.argv:  # opened from a shortcut, not a terminal
-        tray.icon.showMessage("JammyVoice is starting",
-                              f"Say \u201CHey Jarvis\u201D or hold {_key_label(hk.push_to_talk)}. "
-                              "It lives in the tray, by the clock.", dial_icon(), 6000)
+    if "--startup" in sys.argv:  # started with Windows: out of the way, in the corner
+        wins.showCompact()
+    else:
+        wins.showMain()
 
-    def poll_levels() -> None:
-        a = core.asst
-        if a is not None:
-            bridge.feed_levels(a.mic.level(), a.player.level())
+    def tidy_shortcuts() -> None:
+        try:
+            shortcuts.tidy()
+        except Exception:  # noqa: BLE001 -- cosmetic: the app works without them
+            log.warning("couldn't tidy the shortcuts", exc_info=True)
 
-    levels = QTimer()
-    levels.timeout.connect(poll_levels)
-    levels.start(33)
+    QTimer.singleShot(1500, tidy_shortcuts)
 
     signal.signal(signal.SIGINT, lambda *_: quit_())  # Ctrl+C in the terminal
     wake_py = QTimer()  # Qt's loop blocks Python signal handling; wake it up now and then
@@ -559,7 +533,7 @@ def _main_overlay() -> int:
 
     core.start()
     code = app.exec()
-    del engine
+    wins.dispose()
     print("Goodbye, sir.")
     return code
 
@@ -593,7 +567,7 @@ def main() -> None:
             print(f"Can't start: {prepared}")
             sys.exit(2)
         sys.exit(_main_console(*prepared))
-    sys.exit(_main_overlay())
+    sys.exit(_main_app())
 
 
 if __name__ == "__main__":

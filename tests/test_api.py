@@ -106,7 +106,7 @@ def test_only_localhost():
 @pytest.fixture
 async def hub_api():
     bus = EventBus()
-    seen = {"answers": [], "hubs": [], "settings": 0}
+    seen = {"answers": [], "settings": 0}
     state = {"state": "listening"}
     port = free_port()
 
@@ -117,7 +117,7 @@ async def hub_api():
                    answer=seen["answers"].append,
                    overview=lambda: {"integrations": [{"id": "spotify", "ok": True}], "tasks": [], "running": [],
                                      "permissions": []},
-                   levels=lambda: (0.25, 0.5), open_settings=settings, on_hub=seen["hubs"].append)
+                   levels=lambda: (0.25, 0.5), open_settings=settings)
     await srv.start()
     srv.seen, srv.bus_, srv.state = seen, bus, state
     yield srv
@@ -153,7 +153,7 @@ async def test_desktop_app_answers_reads_overview_and_history(hub_api):
         if hub_api.hubs == 0:
             break
         await asyncio.sleep(0.05)
-    assert hub_api.seen == {"answers": [True], "hubs": [1, 0], "settings": 1}
+    assert hub_api.seen == {"answers": [True], "settings": 1}
 
 
 async def test_levels_only_when_asked_and_only_while_live(hub_api):
@@ -167,7 +167,7 @@ async def test_levels_only_when_asked_and_only_while_live(hub_api):
         with pytest.raises(TimeoutError):
             while True:  # drain what was already sent, then nothing more
                 await asyncio.wait_for(ws.recv(), 0.3)
-    assert hub_api.seen["hubs"] == []  # not a hub: the dial stays
+    assert hub_api.hubs == 0  # a script, not the window
 
 
 async def test_a_phone_style_message_from_a_script_without_hooks_is_refused(api):
@@ -248,5 +248,31 @@ async def test_the_app_gets_the_now_playing_card_and_can_press_its_keys():
             await ws.send(json.dumps({"type": "media", "action": "eject"}))
             assert (await _next(ws, "refused"))["why"] == "unknown button"
         assert Desk.pressed == ["next", "eject"]
+    finally:
+        await srv.aclose()
+
+
+async def test_the_window_gets_the_weather_and_again_when_the_town_changes():
+    class Desk:
+        town = "Lincoln"
+
+        async def weather_card(self):
+            return {"place": self.town, "now": 6, "unit": "celsius"}
+
+        def change_setting(self, key, value):
+            self.town = value
+
+    port = free_port()
+    srv = LocalApi(EventBus(), TOKEN, status=lambda: {"state": "idle"}, command=lambda t: None, stop=lambda: None,
+                   port=port, desktop=Desk())
+    await srv.start()
+    try:
+        async with connect(f"ws://127.0.0.1:{port}/events") as ws:
+            await ws.send(json.dumps({"type": "hello", "token": TOKEN, "client": "hub", "weather": True}))
+            await ws.recv()
+            got = await _next(ws, "weather")
+            assert (got["place"], got["now"], got["unit"]) == ("Lincoln", 6, "celsius")
+            await ws.send(json.dumps({"type": "set_setting", "key": "home", "value": "York"}))
+            assert (await _next(ws, "weather"))["place"] == "York"
     finally:
         await srv.aclose()

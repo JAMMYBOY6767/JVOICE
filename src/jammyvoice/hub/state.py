@@ -104,18 +104,24 @@ class HubState(QObject):
     overviewChanged = Signal()
     levelsChanged = Signal()
     musicChanged = Signal()
+    weatherChanged = Signal()
 
-    def __init__(self, send: Callable[[dict], bool], start_jarvis: Callable[[], None] = lambda: None,
-                 reduced_motion: bool = False, parent=None):
+    def __init__(self, send: Callable[[dict], bool], reduced_motion: bool = False, hint: str = "",
+                 stop_key: str = "", type_key: str = "", parent=None):
         super().__init__(parent)
-        self._send, self._start = send, start_jarvis
+        self._send = send
+        self._hint, self._stop_key, self._type_key = hint, stop_key, type_key
+        self._fatal = False
+        self._mic_lost = False
+        self._weather: dict = {}
+        self._reply = ""
         self._settings: dict = {}
         self._busy_setting = ""
         self.chat = RowModel(CHAT_KEYS, self)
         self.feed = RowModel(FEED_KEYS, self)
         self._linked = False
-        self._problem = "Connecting to Jarvis…"
-        self._state = "offline"
+        self._problem = "Loading voice models"
+        self._state = "starting"
         self._heard = ""
         self._confirm = ""
         self._tutorial = ""
@@ -146,6 +152,12 @@ class HubState(QObject):
     problem = _p("_problem")
     state = _p("_state")
     heard = _p("_heard")
+    reply = _p("_reply")  # what Jarvis is saying, for the line under the orb
+    hint = Property(str, lambda s: s._hint, constant=True)
+    stopKey = Property(str, lambda s: s._stop_key, constant=True)  # noqa: N815
+    typeKey = Property(str, lambda s: s._type_key, constant=True)  # noqa: N815
+    micLost = Property(bool, lambda s: s._mic_lost, notify=changed)  # noqa: N815
+    weather = Property("QVariantMap", lambda s: s._weather, notify=weatherChanged)
     confirmText = _p("_confirm")  # noqa: N815
     tutorial = _p("_tutorial")
     notice = _p("_notice")
@@ -181,15 +193,24 @@ class HubState(QObject):
             self.chat.clear()  # history follows and fills it again
             self.feed.clear()
             self._set(_linked=True, _problem="")
-        else:
-            self._set(_linked=False, _state="offline", _confirm="", _heard="")
+        elif not self._fatal:
+            self._set(_linked=False, _state="offline", _problem="Lost the connection to Jarvis. Trying again.",
+                      _confirm="", _heard="", _reply="")
             self._np = {}
             self.musicChanged.emit()
 
     @Slot(str)
     def on_problem(self, why: str) -> None:
-        if not self._linked and why:
+        if not self._linked and why and not self._fatal:
             self._set(_problem=why)
+
+    @Slot(object)
+    def on_core_event(self, ev) -> None:
+        """Straight from the assistant's thread, for what must show even when the link never came up."""
+        if ev.type == "fatal":
+            self._fatal = True
+            self._set(_linked=False, _state="error", _confirm="",
+                      _problem=str(ev.data.get("message") or "Something went wrong. See the logs folder."))
 
     @Slot(object)
     def on_message(self, msg: dict) -> None:
@@ -204,6 +225,9 @@ class HubState(QObject):
             else:
                 self._np = {}
             self.musicChanged.emit()
+        elif kind == "weather":
+            self._weather = {k: v for k, v in msg.items() if k != "type"}
+            self.weatherChanged.emit()
         elif kind == "levels":
             self._mic = max(self._mic * LEVEL_DECAY, float(msg.get("mic") or 0))
             self._out = max(self._out * LEVEL_DECAY, float(msg.get("out") or 0))
@@ -277,7 +301,7 @@ class HubState(QObject):
             if st not in ("confirming", "countdown"):
                 changes["_confirm"] = ""
             if st == "listening":
-                changes["_heard"] = ""
+                changes["_heard"] = changes["_reply"] = ""
             if not replay:
                 self._set(**changes)
         elif ev == "transcript":
@@ -298,6 +322,8 @@ class HubState(QObject):
                 i = self._jarvis_row(tid, ts)
                 old = self.chat.rows[i]["text"]
                 self.chat.update(i, text=f"{old} {text}".strip())
+                if not replay:
+                    self._set(_reply=self.chat.rows[i]["text"])
         elif ev == "show":
             text = (d.get("text") or "").strip()
             if text:
@@ -336,6 +362,8 @@ class HubState(QObject):
             self._feed("mcp", "Connections changed", f"{len(d.get('servers') or [])} MCP servers", True, ts)
             if not replay:
                 self.refresh()
+        elif ev in ("mic_lost", "mic_restored"):
+            self._set(_mic_lost=ev == "mic_lost")  # from history too: it may have gone before the window was up
         elif ev == "error":
             self._feed("error", "Problem", str(d.get("message") or d.get("error") or ""), False, ts)
         elif ev == "permission":
@@ -419,6 +447,5 @@ class HubState(QObject):
         self._send({"type": "open_settings"})
 
     @Slot()
-    def startJarvis(self) -> None:  # noqa: N802
-        self._set(_problem="Starting Jarvis…")
-        self._start()
+    def refreshWeather(self) -> None:  # noqa: N802
+        self._send({"type": "weather"})

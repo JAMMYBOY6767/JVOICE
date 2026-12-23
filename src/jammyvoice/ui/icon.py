@@ -8,11 +8,11 @@ from pathlib import Path
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPen, QPixmap
 
-BRASS, SIGNAL, NIGHT, RULE = "#E8B65A", "#F0544F", "#0E1626", "#26344D"
+ACCENT, SIGNAL, NIGHT, RULE = "#5CC8FF", "#FF6B5E", "#050B18", "#17335F"
 ICO_SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 
 
-def render_dial(size: int, accent: str = BRASS) -> QImage:
+def render_dial(size: int, accent: str = ACCENT) -> QImage:
     img = QImage(size, size, QImage.Format.Format_ARGB32_Premultiplied)
     img.fill(Qt.GlobalColor.transparent)
     p = QPainter(img)
@@ -42,7 +42,7 @@ def render_dial(size: int, accent: str = BRASS) -> QImage:
     return img
 
 
-def dial_icon(accent: str = BRASS) -> QIcon:
+def dial_icon(accent: str = ACCENT) -> QIcon:
     icon = QIcon()
     for s in (16, 24, 32, 48, 64, 128, 256):
         icon.addPixmap(QPixmap.fromImage(render_dial(s, accent)))
@@ -57,7 +57,7 @@ def _png(img: QImage) -> bytes:
     return bytes(ba)
 
 
-def write_ico(path: Path, sizes=ICO_SIZES, accent: str = BRASS) -> Path:
+def write_ico(path: Path, sizes=ICO_SIZES, accent: str = ACCENT) -> Path:
     """A multi-size .ico with PNG payloads (Windows Vista+ reads these)."""
     pngs = [(s, _png(render_dial(s, accent))) for s in sizes]
     header = struct.pack("<HHH", 0, 1, len(pngs))

@@ -1,5 +1,5 @@
-import sys
+"""`python -m jammyvoice.hub` used to be a second app. Old shortcuts still end up in the one app there is."""
 
-from jammyvoice.hub.app import main
+from jammyvoice.__main__ import main
 
-sys.exit(main())
+main()

@@ -56,6 +56,6 @@ ComboBox {
             currentIndex: cb.highlightedIndex
             ScrollBar.vertical: ScrollBar {}
         }
-        background: Rectangle { radius: 10; color: Theme.deep; border.width: 1; border.color: Theme.edgeHi }
+        background: Rectangle { radius: 4; color: Theme.deep; border.width: 1; border.color: Theme.edgeHi }
     }
 }

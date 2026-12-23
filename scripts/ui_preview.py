@@ -1,115 +1,122 @@
-"""Render the overlay in each state to PNGs, for design review. No assistant, no audio.
+"""Render the window in each state to PNGs, for design review. No assistant, no audio, no network.
 
-    uv run python scripts/ui_preview.py [out_dir] [--reduced]
+    uv run python scripts/ui_preview.py [out_dir] [--size=1366x700] [--reduced] [--only=idle,speaking]
 """
 
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from PySide6.QtCore import QTimer
-from PySide6.QtGui import QColor, QGuiApplication, QImage, QLinearGradient, QPainter
-from PySide6.QtQuick import QQuickWindow
-from shiboken6 import Shiboken
+from PySide6.QtWidgets import QApplication
 
 from jammyvoice.core.events import Event
-from jammyvoice.ui.bridge import Bridge
-from jammyvoice.ui.overlay import create_overlay
+from jammyvoice.hub.state import HubState
+from jammyvoice.hub.vitals import Vitals
+from jammyvoice.hub.windows import Windows, prepare
 
-SCENES = [
-    ("starting", [("state", {"state": "starting"})], 0.0, 0.0),
-    ("idle-open", [("state", {"state": "idle"}),
-                   ("action", {"tool": "open_app", "result": "ok", "detail": "Opening browser, sir."}),
-                   ("action", {"tool": "volume_set", "result": "ok", "detail": "Volume at 30, sir."})], 0.0, 0.0),
-    ("listening", [("state", {"state": "listening"})], 0.035, 0.0),
-    ("thinking", [("transcript", {"text": "what's the capital of Australia"}), ("state", {"state": "thinking"})], 0.0, 0.0),
-    ("speaking", [("say", {"text": "Canberra, sir. It was chosen as a compromise between Sydney and Melbourne."}),
-                  ("state", {"state": "speaking"})], 0.0, 0.09),
-    ("followup", [("state", {"state": "followup"})], 0.01, 0.0),
-    ("tool-fail", [("state", {"state": "listening"}), ("transcript", {"text": "open spotify"}),
-                   ("action", {"tool": "open_app", "result": "denied", "detail": "Spotify isn't on the app list."}),
-                   ("say", {"text": "I can't open Spotify yet, sir. It isn't on my list of apps."}),
-                   ("state", {"state": "speaking"})], 0.0, 0.05),
-    ("confirming", [("state", {"state": "listening"}), ("transcript", {"text": "restart the computer"}),
-                    ("say", {"text": "Restart the computer, sir? Say yes to proceed, or cancel."}),
-                    ("confirm", {"readback": "Restart the computer, sir?"}), ("state", {"state": "confirming"})], 0.0, 0.0),
-    ("countdown", [("state", {"state": "thinking"}), ("transcript", {"text": "yes"}),
-                   ("say", {"text": "Restarting in 10 seconds, sir. Say cancel to stop it."}),
-                   ("state", {"state": "countdown"})], 0.004, 0.0),
-    ("muted", [("state", {"state": "muted"})], 0.0, 0.0),
-    ("mic-lost", [("state", {"state": "idle"}), ("mic_lost", {"error": "x"})], 0.0, 0.0),
-    ("collapsed", [("mic_restored", {}), ("state", {"state": "idle"})], 0.0, 0.0),
-]
+WEATHER = {"type": "weather", "place": "Lincoln", "now": 6, "low": 2, "high": 8, "rain_chance": 40,
+           "sky_now": "partly cloudy", "sky": "cloudy", "unit": "celsius"}
+SONG = {"type": "now_playing", "title": "Midnight City", "artist": "M83", "playing": True, "progress": 61, "duration": 243}
+LONG = "The heart has four chambers. The right side sends blood to the lungs, and the left side sends it to the rest of the body. "
 
 
-def backdrop(img: QImage) -> QImage:
-    """Composite onto a desktop-ish background so translucency reads as it will on screen."""
-    out = QImage(img.width() + 80, img.height() + 80, QImage.Format.Format_ARGB32)
-    p = QPainter(out)
-    g = QLinearGradient(0, 0, out.width(), out.height())
-    g.setColorAt(0, QColor("#3d5a80"))
-    g.setColorAt(1, QColor("#c9d6df"))
-    p.fillRect(out.rect(), g)
-    p.drawImage(40, 40, img)
-    p.end()
-    return out
+def opt(name: str, default: str) -> str:
+    return next((a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith(f"--{name}=")), default)
 
 
 def main() -> None:
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     out = Path(args[0] if args else "logs/ui_preview")
     out.mkdir(parents=True, exist_ok=True)
-    app = QGuiApplication(sys.argv)
-    bridge = Bridge(reduced_motion="--reduced" in sys.argv,
-                    hint='Say "Hey Jarvis" or hold Right Ctrl', stop_key="Ctrl+Alt+Q",
-                    type_key="Ctrl+Alt+K")
-    engine, win = create_overlay(bridge)
-    queue = list(SCENES)
+    only = set(filter(None, opt("only", "").split(",")))
+    w, h = map(int, opt("size", "1366x700").split("x"))
+    prepare()
+    app = QApplication(sys.argv)
+    hub = HubState(lambda m: True, reduced_motion="--reduced" in sys.argv, stop_key="Ctrl+Alt+Q",
+                   hint="Say \u201CHey Jarvis\u201D, hold Ctrl, or type", type_key="Ctrl+Alt+K")
+    wins = Windows(hub, Vitals(lambda: {"cpu": 23, "memory": 71, "disk": 93, "free_gb": 14, "battery": 86,
+                                        "charging": True}))
+    wins._back_to = wins.main.Visibility.Windowed
 
-    def next_scene():
-        if not queue:
-            shoot_typing()
-            return
-        name, events, mic, outl = queue.pop(0)
-        for t, d in events:
-            bridge.apply(Event(t, None, d))
-        if name == "collapsed":
-            win.setProperty("expanded", False)
-        bridge._last_level_t = -1
-        bridge.feed_levels(mic, outl, now=1e9)
-        QTimer.singleShot(1500, lambda: shoot(name))
+    def ev(kind, tid=None, **d):
+        hub.on_message({"type": "event", "event": kind, "turn_id": tid, "data": d, "ts": None})
 
-    def shoot(name):
-        img = win.grabWindow()
-        backdrop(img).save(str(out / f"{name}.png"))
-        from PySide6.QtCore import QObject
-        panel = win.findChild(QObject, "panel")
-        body = win.findChild(QObject, "body")
-        print(name, img.width(), img.height(), "targetH", win.property("targetH"),
-              "panel", panel.property("height") if panel else None,
-              "body", body.property("implicitHeight") if body else None, flush=True)
-        next_scene()
+    def link():
+        hub.on_link(True)
+        hub.on_message({"type": "ready", "status": {"state": "idle"}})
+        hub.on_message(WEATHER)
+        soon = [("timer", "Pizza", 25), ("reminder", "Call the dentist", 300)]
+        hub.on_message({"type": "overview", "integrations": [
+            {"id": "spotify", "name": "Spotify", "ok": True, "detail": "Account connected, linked to the Spotify app."},
+            {"id": "obsidian", "name": "Obsidian", "ok": False, "detail": "No vault yet."}],
+            "tasks": [{"kind": k, "text": t, "due": (datetime.now().astimezone() + timedelta(minutes=m)).isoformat()}
+                      for k, t, m in soon],
+            "running": [{"id": "hands", "name": "Hand mouse", "detail": "On"}], "phones": ["iPhone"],
+            "permissions": [{"tool": "weather", "class": "SAFE", "about": "The weather", "lock": None},
+                            {"tool": "power", "class": "CONFIRM", "about": "Shut down or restart", "lock": "confirm"}]})
+        hub.on_message({"type": "settings", "speed": 1.0, "speak": True, "hearing": "balanced", "inputs": ["Mic"],
+                        "outputs": ["Speakers"], "home": "Lincoln", "spotify_control": "web", "startup": True})
 
-    def shoot_typing():
-        from PySide6.QtCore import QObject
-        from PySide6.QtGui import QWindow
-        box = engine.rootObjects()[0].findChild(QWindow, "typeBox")
-        box.show()
+    def talk():
+        ev("transcript", "a", text="play midnight city")
+        ev("action", "a", tool="spotify_play", result="ok", detail="Playing Midnight City by M83")
+        ev("say", "a", text="Playing Midnight City by M83, sir.")
+        ev("turn_done", "a", status="ok", latency_ms={"total": 2140})
 
-        def grab():
-            field = box.findChild(QObject, "typeField")
-            for name, text in (("typing_empty", ""), ("typing", "what's the weather tomorrow in Manchester")):
-                field.setProperty("text", text)
-                app.processEvents()
-                img = Shiboken.wrapInstance(Shiboken.getCppPointer(box)[0], QQuickWindow).grabWindow()
-                backdrop(img).save(str(out / f"{name}.png"))
-                print(name, img.width(), img.height(), flush=True)
+    def level(mic=0.0, voice=0.0):
+        hub._decay.stop()
+        hub._mic, hub._out = mic, voice
+        hub.levelsChanged.emit()
+
+    def page(i):
+        wins.main.setProperty("page", i)
+
+    scenes = [
+        ("starting", lambda: None),
+        ("offline", lambda: hub.on_link(False)),
+        ("idle", link),
+        ("listening", lambda: (talk(), ev("state", state="listening"), level(0.05))),
+        ("thinking", lambda: (level(), ev("transcript", "b", text="tell me about the heart"), ev("state", state="thinking"))),
+        ("speaking", lambda: (ev("say", "b", text=LONG), ev("state", state="speaking"), level(0, 0.09))),
+        ("longchat", lambda: ([(ev("transcript", f"l{i}", text="and then?"), ev("say", f"l{i}", text=LONG)) for i in range(6)],
+                              level(), ev("state", state="idle"), hub.on_message(SONG))),
+        ("confirming", lambda: (ev("state", state="confirming"), ev("confirm", "c", readback="Restart the computer, sir?"))),
+        ("muted", lambda: (ev("confirm_done"), ev("state", state="muted"))),
+        ("miclost", lambda: (ev("state", state="idle"), ev("mic_lost"))),
+        ("notown", lambda: (ev("mic_restored"), hub.on_message({"type": "weather", "no_town": True}))),
+        *[(f"page{i}", (lambda i=i: page(i))) for i in range(5)],
+        ("compact_music", lambda: (page(-1), wins.showCompact())),
+        ("compact_speaking", lambda: (ev("say", "d", text=LONG), ev("state", state="speaking"), level(0, 0.09))),
+        ("compact_confirm", lambda: (level(), ev("state", state="confirming"), ev("confirm", "c", readback="Restart the computer, sir?"))),
+        ("typing", lambda: (ev("state", state="idle"), wins.type_box.show())),
+        ("fatal", lambda: (wins.type_box.hide(), wins.showMain(),
+                           hub.on_core_event(Event("fatal", None, {"message": "RuntimeError: x. See the logs folder."})))),
+    ]
+
+    def step():
+        if not scenes:
+            for p in dict.fromkeys(wins.qml_problems):
+                print("QML:", p)
+            print("problems:", len(wins.qml_problems))
             app.quit()
+            return
+        name, do = scenes.pop(0)
+        do()
+        win = wins.type_box if name == "typing" else wins.compact if name.startswith("compact") else wins.main
 
-        QTimer.singleShot(700, grab)
+        def shoot():
+            if not only or name in only:
+                win.grabWindow().save(str(out / f"{name}.png"))
+            step()
 
-    QTimer.singleShot(800, next_scene)
+        QTimer.singleShot(700, shoot)
+
+    wins.main.resize(w, h)
+    wins.showMain()
+    wins.main.resize(w, h)
+    QTimer.singleShot(600, step)
     app.exec()
-    del engine
 
 
 if __name__ == "__main__":

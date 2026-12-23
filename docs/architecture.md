@@ -48,7 +48,8 @@ and only through the gate.
 | `music/port.py` | How music features reach Spotify: through the registered Spotify tools, never around them |
 | `arcade/games.py` | **Arcade:** every game, including Music Roulette and the discovery score |
 | `api/server.py` | The local API on 127.0.0.1, token-protected |
-| `ui/` | QML overlay, tray, Settings |
+| `hub/` | The window: command centre and compact orb (QML), and its link to the assistant |
+| `ui/` | Tray, full settings window, shortcuts, hand cursor |
 
 ## Design decisions
 

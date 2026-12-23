@@ -380,6 +380,8 @@ class HolodeckController:
             self.state.update(object=ev["id"], parts=list(ev["parts"]), selected=None)
         elif kind == "selected":
             self.state["selected"] = ev.get("part")
+        elif kind == "exit":  # Back to Jarvis
+            asyncio.ensure_future(self.close())
         elif kind == "failed":
             log.warning("holodeck page failed", extra={"why": ev.get("why", "")[:200]})
             self.say_notice(f"The Holodeck couldn't show that: {ev.get('why') or 'see the log'}")

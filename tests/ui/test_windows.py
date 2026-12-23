@@ -1,0 +1,177 @@
+"""The one window: it loads without a single QML complaint, folds into the orb and back, never hides a
+question, and every launcher blade is something Jarvis does at once."""
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("PySide6.QtQuick")
+from PySide6.QtCore import QObject  # noqa: E402
+
+from jammyvoice.brain import fastpath  # noqa: E402
+from jammyvoice.core.events import Event  # noqa: E402
+
+QML = Path(__file__).parents[2] / "src" / "jammyvoice" / "hub" / "qml"
+
+
+class Focus:
+    def __init__(self):
+        self.log = []
+
+    def foreground(self):
+        return 77
+
+    def take_focus(self, hwnd):
+        self.log.append("take")
+
+    def give_back(self, hwnd):
+        self.log.append(("back", hwnd))
+
+
+@pytest.fixture
+def wins(app):
+    from jammyvoice.hub.state import HubState
+    from jammyvoice.hub.vitals import Vitals
+    from jammyvoice.hub.windows import Windows
+
+    sent = []
+    hub = HubState(lambda m: sent.append(m) or True, reduced_motion=True)
+    w = Windows(hub, Vitals(lambda: {"cpu": 5, "memory": 50, "disk": 90, "free_gb": 9, "battery": -1, "charging": False}),
+                on_mute=lambda on: sent.append(("mute", on)), focus=Focus())
+    w.sent = sent
+    yield w
+    assert w.qml_problems == []
+    w.close()
+    app.processEvents()
+    w.dispose()
+    assert w.qml_problems == []
+
+
+def ev(w, kind, tid=None, **d):
+    w.hub.on_message({"type": "event", "event": kind, "turn_id": tid, "data": d, "ts": 0})
+
+
+def test_every_state_and_page_draws_without_complaint(wins, app):
+    wins.showMain()
+    wins.hub.on_link(True)
+    wins.hub.on_message({"type": "weather", "place": "Lincoln", "now": 6, "low": 2, "high": 8, "rain_chance": None,
+                         "sky_now": "clear", "unit": "celsius"})
+    wins.hub.on_message({"type": "overview", "tasks": [{"kind": "timer", "text": None, "due": "2026-12-23T20:00:00+00:00"}],
+                         "running": [{"id": "holodeck", "name": "Holodeck", "detail": "Open"}], "permissions": [],
+                         "integrations": []})
+    for st in ("idle", "listening", "followup", "thinking", "speaking", "confirming", "countdown", "muted"):
+        ev(wins, "state", state=st)
+        app.processEvents()
+    ev(wins, "say", "t", text="Hello.")
+    for page in (0, 1, 2, 3, 4, -1):
+        wins.main.setProperty("page", page)
+        app.processEvents()
+    wins.hub.on_core_event(Event("fatal", None, {"message": "boom"}))
+    app.processEvents()
+    assert wins.hub.state == "error" and "boom" in wins.hub.problem
+
+
+def test_only_one_of_them_shows_at_a_time(wins, app):
+    wins.showMain()
+    assert wins.main.isVisible() and not wins.compact.isVisible()
+    wins.showCompact()
+    assert wins.compact.isVisible() and not wins.main.isVisible()
+    wins.showMain()
+    assert wins.main.isVisible() and not wins.compact.isVisible()
+
+
+def test_it_comes_back_the_way_it_was(wins, app):
+    from PySide6.QtQuick import QQuickWindow
+
+    V = QQuickWindow.Visibility
+    for v in (V.FullScreen, V.Windowed, V.Maximized):
+        wins.main.setVisibility(v)
+        app.processEvents()
+        wins.showCompact()
+        app.processEvents()
+        wins.showMain()
+        app.processEvents()
+        assert wins.main.visibility() == v
+
+
+def test_closing_the_window_leaves_the_orb(wins, app):
+    wins.showMain()
+    wins.main.close()
+    app.processEvents()
+    assert wins.compact.isVisible() and not wins.main.isVisible()
+
+
+def test_a_question_shows_even_when_everything_is_hidden(wins, app):
+    wins.hub.on_link(True)
+    wins.hideAll()
+    ev(wins, "state", state="confirming")
+    ev(wins, "confirm", readback="Restart the computer?")
+    assert wins.compact.isVisible()
+
+
+def test_a_question_closes_the_page_in_front_of_it(wins, app):
+    wins.showMain()
+    wins.hub.on_link(True)
+    wins.main.setProperty("page", 3)
+    ev(wins, "state", state="confirming")
+    ev(wins, "confirm", readback="Restart the computer?")
+    app.processEvents()
+    assert wins.main.property("page") == -1
+
+
+def test_typing_hands_the_keyboard_back_before_it_runs(wins, app):
+    wins.hub.on_link(True)
+    wins.showCompact()
+    wins.openTyping()
+    assert wins.type_box.isVisible()
+    wins.submitTyped("   ")
+    assert wins.type_box.isVisible()
+    wins.submitTyped("type hello")
+    assert not wins.type_box.isVisible() and wins._focus.log == ["take", ("back", 77)]
+    assert wins.sent[-1] == {"type": "command", "text": "type hello"}
+
+
+def blades() -> list[dict]:
+    src = (QML / "Launcher.qml").read_text(encoding="utf-8")
+    body = src[src.index("blades: [") + 8:src.index("]", src.index("blades: ["))] + "]"
+    return json.loads(re.sub(r"(\w+): \"", r'"\1": "', body))
+
+
+def test_each_blade_is_done_at_once_without_the_ai():
+    want = {"holodeck": "holodeck", "hand_camera": "hand_hud", "hands": "hand_control", "news": "news",
+            "map": "knowledge_view", "game": "game_start"}
+    got = blades()
+    assert {b["id"] for b in got} == want.keys()
+    for b in got:
+        assert fastpath.match(b["say"], {}).tool == want[b["id"]], b
+        if "off" in b:
+            assert fastpath.match(b["off"], {}).tool == want[b["id"]], b
+            assert fastpath.match(b["off"], {}).args != fastpath.match(b["say"], {}).args
+
+
+def test_vitals_only_reads_while_showing_and_survives_a_bad_reading(app):
+    from jammyvoice.hub.vitals import Vitals
+
+    n = []
+
+    def bad():
+        n.append(1)
+        raise OSError
+
+    v = Vitals(bad)
+    v.run(True)
+    v.run(False)
+    assert n == [1] and v.now == {} and not v._timer.isActive()
+
+
+def test_vitals_reads_this_pc():
+    from jammyvoice.hub.vitals import read
+
+    v = read()
+    assert 0 < v["memory"] <= 100 and v["free_gb"] >= 0
+
+
+def test_the_type_box_field_exists(wins):
+    assert wins.type_box.findChild(QObject, "typeField") is not None

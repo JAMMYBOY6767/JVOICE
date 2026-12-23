@@ -978,6 +978,17 @@ class Assistant:
         self.emit("permission", None, tool=tool, old=old, new=klass)
         return None
 
+    async def weather_card(self) -> dict:
+        """Loop thread. The window's weather for the home town, numbers only. {"no_town": True} = none set."""
+        from jammyvoice.tools import args as A
+
+        if self.policy.class_of("weather").value != "SAFE":
+            return {"off": True}
+        if not self.web_home:
+            return {"no_town": True}
+        res = await self.registry.get("weather").run(A.Weather())
+        return dict(res.data) if res.ok else {"error": str(res.data.get("error") or "no weather")}
+
     async def now_playing_card(self) -> dict:
         """Loop thread. The app's now-playing card: from the Spotify app when its extension is
         connected, else from your account. {} = nothing to show."""
@@ -1096,7 +1107,11 @@ class Assistant:
                 tasks.append({"kind": it.kind, "text": it.text, "due": it.due})
         running: list[dict] = []
         if hands is not None and hands.running:
-            running.append({"name": "Hand control", "detail": f"Watching {hands.camera_name}"})
+            running.append({"id": "hands", "name": "Hand control", "detail": f"Watching {hands.camera_name}"})
+        if getattr(self, "holodeck", None) is not None and self.holodeck.is_open:
+            running.append({"id": "holodeck", "name": "Holodeck", "detail": "Open"})
+        if getattr(self, "hud", None) is not None and self.hud.is_open:
+            running.append({"id": "hand_camera", "name": "Hand camera", "detail": "Open"})
         if self.tutor.active:
             running.append({"name": "Tutorial mode", "detail": self.tutor.goal or ""})
         g = self.arcade.game if getattr(self, "arcade", None) is not None else None

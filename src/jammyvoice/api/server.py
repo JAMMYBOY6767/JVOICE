@@ -6,10 +6,10 @@
                            JSON, and you may send {"type": "command", "text": "..."} (runs like a
                            typed request: same router, same gate, CONFIRM still needs your voice
                            or a click) or {"type": "stop"} (the kill switch).
-                           The desktop app (JammyHub) may also send answer {yes}, overview,
-                           history {n} and open_settings. Its hello may carry client: "hub"
-                           (the corner dial hides while it's connected) and levels: true (then
-                           levels {mic, out} ~20 times a second while listening or speaking).
+                           Jarvis's own window may also send answer {yes}, overview, history {n},
+                           weather and open_settings. Its hello carries client: "hub", and may ask
+                           for levels: true (levels {mic, out} ~20 times a second while listening
+                           or speaking), music: true and weather: true (cards, as they change).
 
 Jammy Mobile (a paired phone) reaches this through Tailscale Serve, which forwards
 https://<laptop>.<tailnet>.ts.net to 127.0.0.1: the server still listens on 127.0.0.1 only. A phone
@@ -43,7 +43,7 @@ from jammyvoice.core.events import Event, EventBus
 log = logging.getLogger(__name__)
 _KEEP = 200
 _SHOWN = {"state", "transcript", "say", "show", "action", "turn_done", "tutorial", "confirm", "confirm_done",
-          "error", "mcp", "permission", "setting"}
+          "error", "mcp", "permission", "setting", "mic_lost", "mic_restored"}
 PHONE_RATE = 16000
 _LIVE = {"listening", "followup", "speaking"}
 PHONE_MAX_S = 35  # one push-to-talk recording, at most
@@ -65,8 +65,7 @@ class LocalApi:
                  phones: Phones | None = None, phone_hooks: PhoneHooks | None = None,
                  answer: Callable[[bool], None] | None = None, overview: Callable[[], dict] | None = None,
                  levels: Callable[[], tuple[float, float]] | None = None,
-                 open_settings: Callable[[], None] | None = None, on_hub: Callable[[int], None] | None = None,
-                 desktop=None):
+                 open_settings: Callable[[], None] | None = None, desktop=None):
         if host != "127.0.0.1":
             raise ValueError("the local API only listens on 127.0.0.1")
         if len(token) < 16:
@@ -85,10 +84,11 @@ class LocalApi:
         self.phones, self._hooks = phones, phone_hooks
         self.links: set[PhoneLink] = set()
         self._answer, self._overview, self._levels = answer, overview, levels
-        self._open_settings, self._on_hub = open_settings, on_hub
+        self._open_settings = open_settings
         self.hubs = 0  # desktop apps connected now
         self._desk = desktop  # settings(), change_setting(), set_permission(), test_speaker_now(), media_key()
         self._music_kick = asyncio.Event()
+        self._weather_kick = asyncio.Event()
 
     # ---------- life ----------
     async def start(self) -> None:
@@ -178,6 +178,8 @@ class LocalApi:
         hub = hello.get("client") == "hub"
         music = asyncio.ensure_future(self._send_music(conn)) if hub and hello.get("music") is True and \
             self._desk is not None and hasattr(self._desk, "now_playing_card") else None
+        weather = asyncio.ensure_future(self._send_weather(conn)) if hub and hello.get("weather") is True and \
+            self._desk is not None and hasattr(self._desk, "weather_card") else None
         if hub:
             self._hub_count(+1)
         try:
@@ -191,6 +193,8 @@ class LocalApi:
                 meter.cancel()
             if music is not None:
                 music.cancel()
+            if weather is not None:
+                weather.cancel()
             self.bus.unsubscribe(q)
             if hub:
                 self._hub_count(-1)
@@ -198,11 +202,22 @@ class LocalApi:
     def _hub_count(self, d: int) -> None:
         self.hubs = max(0, self.hubs + d)
         log.info("desktop app connected" if d > 0 else "desktop app disconnected", extra={"apps": self.hubs})
-        if self._on_hub is not None:
+
+    async def _send_weather(self, conn) -> None:
+        """The window's weather: now, every 15 minutes, and at once when the home town changes. A failed
+        look-up is tried again in a minute, and what was last known stays up meanwhile."""
+        while True:
+            self._weather_kick.clear()
             try:
-                self._on_hub(self.hubs)
+                card = await self._desk.weather_card()
             except Exception:  # noqa: BLE001
-                log.exception("on_hub failed")
+                log.warning("weather card failed", exc_info=True)
+                card = {"error": "I couldn't get the weather"}
+            await conn.send(json.dumps({"type": "weather", **card}))
+            try:
+                await asyncio.wait_for(self._weather_kick.wait(), 60 if card.get("error") else 900)
+            except TimeoutError:
+                pass
 
     async def _send_music(self, conn) -> None:
         """The now-playing card: every 4 s while something plays, 10 s otherwise, and soon after
@@ -379,6 +394,8 @@ class LocalApi:
             if not isinstance(key, str):
                 return {"type": "refused", "why": "which setting?", "for": kind}
             why = self._desk.change_setting(key, msg.get("value"))
+            if why is None and key == "home":
+                self._weather_kick.set()
             return {"type": "accepted"} if why is None else {"type": "refused", "why": why, "for": kind}
         if self._desk is not None and kind == "set_permission":
             tool, klass = msg.get("tool"), msg.get("class")
@@ -393,6 +410,9 @@ class LocalApi:
                 self._music_kick.set()
                 return {"type": "accepted"}
             return {"type": "refused", "why": why, "for": kind}
+        if self._desk is not None and kind == "weather":
+            self._weather_kick.set()
+            return {"type": "accepted"}
         if self._desk is not None and kind == "test_speaker":
             self._desk.test_speaker_now()
             return {"type": "accepted"}

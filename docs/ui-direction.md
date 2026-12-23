@@ -1,3 +1,5 @@
+> **Replaced on 2026-12-23** by the single HUD app: [the new design](superpowers/specs/2026-12-23-one-app-hud-design.md).
+
 # UI direction: the butler's chronometer
 
 JammyVoice speaks like a calm British butler, so the overlay reads as a fine instrument,

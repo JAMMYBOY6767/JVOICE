@@ -1,12 +1,21 @@
 singleton Theme 1.0 Theme.qml
-JarvisOrb 1.0 JarvisOrb.qml
+HudFrame 1.0 HudFrame.qml
+HudOrb 1.0 HudOrb.qml
+LevelRuler 1.0 LevelRuler.qml
+WeatherBlock 1.0 WeatherBlock.qml
+Launcher 1.0 Launcher.qml
+Transcript 1.0 Transcript.qml
+Gauge 1.0 Gauge.qml
+HudButton 1.0 HudButton.qml
+PillButton 1.0 PillButton.qml
 Glass 1.0 Glass.qml
-NavItem 1.0 NavItem.qml
-ChatView 1.0 ChatView.qml
 FeedView 1.0 FeedView.qml
 Segmented 1.0 Segmented.qml
 Toggle 1.0 Toggle.qml
 DarkCombo 1.0 DarkCombo.qml
 SettingsPage 1.0 SettingsPage.qml
 PermissionsPage 1.0 PermissionsPage.qml
+ActivityPage 1.0 ActivityPage.qml
+ConnectionsPage 1.0 ConnectionsPage.qml
+TasksPage 1.0 TasksPage.qml
 NowPlaying 1.0 NowPlaying.qml

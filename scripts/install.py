@@ -1,4 +1,4 @@
-"""Add JammyVoice to the Start menu and desktop (or take it off).
+"""Add Jarvis to the Start menu and desktop (or take it off).
 
     uv run python scripts/install.py              add shortcuts
     uv run python scripts/install.py --uninstall  remove them (and start-with-Windows)
@@ -19,8 +19,8 @@ def main() -> int:
     write_ico(ICON)
     for key in ("start_menu", "desktop"):
         print(f"added: {make_shortcut(where[key])}")
-    print("\nDone. Open JammyVoice from the Start menu or your desktop.")
-    print('To start it when you sign in, right-click the tray dial and tick "Start with Windows".')
+    print("\nDone. Open Jarvis from the Start menu or your desktop.")
+    print('To start it when you sign in, right-click the dial by the clock and tick "Start with Windows".')
     return 0
 
 

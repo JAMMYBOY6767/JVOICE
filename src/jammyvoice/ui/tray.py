@@ -1,63 +1,53 @@
-"""Tray icon: the same dial in miniature, plus the few things you need without talking."""
+"""Jarvis's one tray icon: the dial in miniature, plus the few things you need without talking."""
 
 from collections.abc import Callable
 
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
-from jammyvoice.ui.icon import BRASS, SIGNAL, dial_icon
+from jammyvoice.ui.icon import ACCENT, SIGNAL, dial_icon
 
 STATE_WORDS = {
-    "starting": "Warming up", "idle": "Standing by", "listening": "Listening", "followup": "Still listening",
-    "thinking": "Thinking", "speaking": "Speaking", "confirming": "Waiting for yes or no",
-    "countdown": "Counting down", "muted": "Muted", "error": "Can't start",
+    "offline": "Not connected", "starting": "Warming up", "idle": "Standing by", "listening": "Listening",
+    "followup": "Still listening", "thinking": "Thinking", "speaking": "Speaking",
+    "confirming": "Waiting for yes or no", "countdown": "Counting down", "muted": "Muted", "error": "Can't start",
 }
 
 
 class Tray:
-    def __init__(self, *, on_toggle_overlay: Callable[[], None], on_mute: Callable[[bool], None],
-                 on_settings: Callable[[], None], on_edit_config: Callable[[], None], on_logs: Callable[[], None], on_quit: Callable[[], None],
-                 on_startup: Callable[[bool], None] | None = None, startup_on: bool = False,
-                 on_open_app: Callable[[], None] | None = None):
-        self._icons = {"normal": dial_icon(BRASS), "alert": dial_icon(SIGNAL)}
+    def __init__(self, *, on_open: Callable[[], None], on_compact: Callable[[], None], on_hide: Callable[[], None],
+                 on_stop: Callable[[], None], on_mute: Callable[[bool], None], on_settings: Callable[[], None],
+                 on_edit_config: Callable[[], None], on_logs: Callable[[], None], on_quit: Callable[[], None],
+                 on_startup: Callable[[bool], None], startup_on: bool = False):
+        self._icons = {"normal": dial_icon(ACCENT), "alert": dial_icon(SIGNAL)}
         self.icon = QSystemTrayIcon(self._icons["normal"])
-        self.icon.setToolTip("JammyVoice: Warming up")
+        self.icon.setToolTip("Jarvis: Warming up")
         menu = QMenu()
-        self.show_action = QAction("Hide overlay", menu)
-        self.show_action.triggered.connect(on_toggle_overlay)
-        self.mute_action = QAction("Mute microphone", menu, checkable=True)
-        self.mute_action.triggered.connect(on_mute)
-        settings = QAction("Settings…", menu)
-        settings.triggered.connect(on_settings)
-        edit_config = QAction("Edit config file", menu)
-        edit_config.triggered.connect(on_edit_config)
-        self.startup_action = QAction("Start with Windows", menu, checkable=True)
-        self.startup_action.setChecked(startup_on)
-        if on_startup is not None:
-            self.startup_action.triggered.connect(on_startup)
-        logs = QAction("Open logs folder", menu)
-        logs.triggered.connect(on_logs)
-        quit_ = QAction("Quit JammyVoice", menu)
-        quit_.triggered.connect(on_quit)
-        if on_open_app is not None:
-            open_app = QAction("Open Jarvis app", menu)
-            open_app.triggered.connect(on_open_app)
-            menu.addAction(open_app)
-            menu.addSeparator()
-        for a in (self.show_action, self.mute_action):
+
+        def item(text: str, fn, checkable: bool = False) -> QAction:
+            a = QAction(text, menu, checkable=checkable)
+            a.triggered.connect((lambda on: fn(on)) if checkable else (lambda *_: fn()))
             menu.addAction(a)
+            return a
+
+        item("Open Jarvis", on_open)
+        item("Compact orb", on_compact)
+        item("Hide everything", on_hide)
         menu.addSeparator()
-        if on_startup is not None:
-            menu.addAction(self.startup_action)
-        menu.addAction(settings)
-        menu.addAction(edit_config)
-        menu.addAction(logs)
+        self.mute_action = item("Mute microphone", on_mute, checkable=True)
+        self.stop_action = item("Stop what Jarvis is doing", on_stop)
         menu.addSeparator()
-        menu.addAction(quit_)
+        self.startup_action = item("Start with Windows", on_startup, checkable=True)
+        self.startup_action.setChecked(startup_on)
+        item("Full settings…", on_settings)
+        item("Edit config file", on_edit_config)
+        item("Open logs folder", on_logs)
+        menu.addSeparator()
+        item("Quit Jarvis", on_quit)
         self._menu = menu  # keep a reference: Qt doesn't own it
         self.icon.setContextMenu(menu)
         self.icon.activated.connect(
-            lambda reason: on_toggle_overlay() if reason == QSystemTrayIcon.ActivationReason.Trigger else None)
+            lambda reason: on_open() if reason == QSystemTrayIcon.ActivationReason.Trigger else None)
 
     def show(self) -> None:
         self.icon.show()
@@ -65,12 +55,8 @@ class Tray:
     def hide(self) -> None:
         self.icon.hide()
 
-    def set_state(self, state: str, notice: str = "", tutorial: str = "") -> None:
-        word = "No microphone" if notice and state != "error" else STATE_WORDS.get(state, state)
-        self.icon.setToolTip(f"JammyVoice: {word}" + (" (tutorial mode: watching your screen)" if tutorial else ""))
-        alert = bool(notice) or state in ("muted", "error")
-        self.icon.setIcon(self._icons["alert" if alert else "normal"])
+    def set_state(self, state: str, mic_lost: bool = False, tutorial: str = "") -> None:
+        word = "No microphone" if mic_lost and state != "error" else STATE_WORDS.get(state, state)
+        self.icon.setToolTip(f"Jarvis: {word}" + (" (tutorial mode: watching your screen)" if tutorial else ""))
+        self.icon.setIcon(self._icons["alert" if mic_lost or state in ("muted", "error") else "normal"])
         self.mute_action.setChecked(state == "muted")
-
-    def set_overlay_visible(self, visible: bool) -> None:
-        self.show_action.setText("Hide overlay" if visible else "Show overlay")

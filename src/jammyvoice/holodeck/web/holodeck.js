@@ -103,6 +103,7 @@ function mouse() {
   c.addEventListener("wheel", (e) => { e.preventDefault(); scene.scaleBy(e.deltaY < 0 ? 1.08 : 1 / 1.08); }, { passive: false });
 }
 
+document.getElementById("back").addEventListener("click", () => send({ type: "exit" }));
 window.addEventListener("beforeunload", () => send({ type: "closing" }));
 
 async function start() {

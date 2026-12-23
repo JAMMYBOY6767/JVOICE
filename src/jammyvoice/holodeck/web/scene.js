@@ -3,7 +3,7 @@ import * as THREE from "./vendor/three.module.js";
 import { GLTFLoader } from "./vendor/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "./vendor/addons/environments/RoomEnvironment.js";
 
-const CYAN = 0x4fd8ff;
+const CYAN = 0x5cc8ff;
 const BLUE = 0x2e7bff;
 const IDLE_SPIN = THREE.MathUtils.degToRad(6); // a second, while nobody touches it
 const IDLE_AFTER_MS = 3000;
@@ -19,8 +19,8 @@ export class Scene {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x060a12);
-    this.scene.fog = new THREE.Fog(0x060a12, 9, 22);
+    this.scene.background = new THREE.Color(0x02050e);
+    this.scene.fog = new THREE.Fog(0x02050e, 9, 22);
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
@@ -33,7 +33,7 @@ export class Scene {
     key.position.set(3, 6, 4);
     const rim = new THREE.DirectionalLight(CYAN, 1.2);
     rim.position.set(-4, 2, -4);
-    this.scene.add(key, rim, new THREE.HemisphereLight(0x9fdcff, 0x060a12, 0.5));
+    this.scene.add(key, rim, new THREE.HemisphereLight(0x9fdcff, 0x02050e, 0.5));
 
     this._floor();
 
@@ -248,7 +248,7 @@ export class Scene {
     }
     const fan = add("Fan", new THREE.CylinderGeometry(0.34, 0.34, 0.08, 40), metal(0x1b2430, 0.6), 0.75, 0.52, 0);
     for (let i = 0; i < 7; i++) {
-      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.02, 0.08), metal(0x4fd8ff, 0.4));
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.02, 0.08), metal(0x5cc8ff, 0.4));
       blade.rotation.y = (i / 7) * Math.PI * 2;
       blade.position.y = 0.05;
       fan.add(blade);

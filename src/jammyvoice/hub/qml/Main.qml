@@ -1,476 +1,306 @@
-// JammyHub: the home for Jarvis. Tokens and layout: docs/superpowers/specs/2026-12-10-jarvis-desktop-app-design.md
+// Jarvis's one window: a visor around the orb. Everything on it is a real reading or a real control.
+// Spec: docs/superpowers/specs/2026-12-23-one-app-hud-design.md. Laid out for 1366 x 768 and scaled from there.
 import QtQuick
 import QtQuick.Window
 import QtQuick.Layouts
 import QtQuick.Controls.Basic
-import QtQuick.Shapes
 
 Window {
     id: win
     objectName: "main"
-    width: 1180
-    height: 760
-    minimumWidth: 720
-    minimumHeight: 520
+    width: 1280
+    height: 700
+    minimumWidth: 1000
+    minimumHeight: 600
     visible: false
     color: Theme.abyss
     title: "Jarvis"
 
+    readonly property real u: Math.max(0.74, Math.min(2, Math.min(width / 1366, height / 700)))
+    Binding { target: Theme; property: "u"; value: win.u }
+
     readonly property string st: hub.state
     readonly property bool busy: ["listening", "followup", "thinking", "speaking", "confirming", "countdown"].indexOf(st) >= 0
-    readonly property bool wide: width >= 1080
-    property int page: 0
+    readonly property bool awake: visible && visibility !== Window.Minimized && (active || busy || st === "starting")
+    property int page: -1   // -1: the orb. Otherwise one of `pages`
+    readonly property bool open: page >= 0
     property var now: new Date()
+    readonly property var pages: [
+        { name: "Activity", glyph: "\uE9D9" }, { name: "Tasks", glyph: "\uE823" }, { name: "Connections", glyph: "\uE71B" },
+        { name: "Permissions", glyph: "\uE72E" }, { name: "Settings", glyph: "\uE713" }
+    ]
+    readonly property real leftCol: Theme.px(70)
+    readonly property real rightCol: Theme.px(318)
+    readonly property real bodyBottom: height - Theme.px(146)
 
-    Timer { interval: 1000; running: true; repeat: true; onTriggered: win.now = new Date() }
+    function show(i) {
+        page = page === i ? -1 : i
+        if (page === 4) hub.loadSettings()
+        else if (page >= 0) hub.refresh()
+    }
+    function focusInput() { input.forceActiveFocus() }
 
-    onClosing: function (close) { close.accepted = false; ctl.hideMain() }
+    Connections {   // a question that needs your yes is never behind a page
+        target: hub
+        function onChanged() { if (hub.confirmText !== "" && win.open) win.page = -1 }
+    }
+    Timer { interval: 1000; running: win.visible; repeat: true; triggeredOnStart: true; onTriggered: win.now = new Date() }
 
-    Shortcut { sequences: ["Ctrl+L", "/"]; onActivated: { win.page = 0; input.forceActiveFocus() } }
-    Shortcut { sequence: "Escape"; enabled: win.busy; onActivated: hub.stop() }
-    Shortcut { sequence: "Ctrl+1"; onActivated: win.page = 0 }
-    Shortcut { sequence: "Ctrl+2"; onActivated: win.page = 1 }
-    Shortcut { sequence: "Ctrl+3"; onActivated: win.page = 2 }
-    Shortcut { sequence: "Ctrl+4"; onActivated: win.page = 3 }
-    Shortcut { sequence: "Ctrl+5"; onActivated: win.page = 4 }
-    Shortcut { sequence: "Ctrl+,"; onActivated: { win.page = 5; hub.loadSettings() } }
+    onClosing: function (close) { close.accepted = false; ctl.showCompact() }
 
-    // ---------- backdrop: a deep field with a cool glow behind the orb, for the glass to sit on ----------
-    Shape {
-        anchors.fill: parent
-        ShapePath {
-            strokeWidth: -1
-            fillGradient: RadialGradient {
-                centerX: win.width * 0.48; centerY: win.height * 0.18
-                centerRadius: Math.max(win.width, win.height) * 0.75
-                focalX: centerX; focalY: centerY
-                GradientStop { position: 0.0; color: "#0F2244" }
-                GradientStop { position: 0.55; color: "#080F1D" }
-                GradientStop { position: 1.0; color: Theme.abyss }
-            }
-            PathRectangle { x: 0; y: 0; width: win.width; height: win.height }
+    Shortcut { sequences: ["Ctrl+L", "/"]; enabled: !win.open; onActivated: win.focusInput() }
+    Shortcut { sequence: "Escape"; onActivated: win.busy ? hub.stop() : win.open ? win.page = -1 : win.visibility === Window.FullScreen ? ctl.toggleFullScreen() : undefined }
+    Shortcut { sequence: "F11"; onActivated: ctl.toggleFullScreen() }
+    Shortcut { sequence: "Ctrl+1"; onActivated: win.page = -1 }
+    Shortcut { sequence: "Ctrl+2"; onActivated: win.show(0) }
+    Shortcut { sequence: "Ctrl+3"; onActivated: win.show(1) }
+    Shortcut { sequence: "Ctrl+4"; onActivated: win.show(2) }
+    Shortcut { sequence: "Ctrl+5"; onActivated: win.show(3) }
+    Shortcut { sequence: "Ctrl+,"; onActivated: win.show(4) }
+
+    HudFrame { id: frame; anchors.fill: parent; orbX: win.width * 0.5; orbY: Theme.px(272) }
+
+    // ---------- the top edge: time and date ----------
+    Text {
+        x: win.width * 0.33 - width / 2; y: Theme.px(7)
+        text: Qt.formatTime(win.now, "HH:mm")
+        font.family: Theme.num; font.pixelSize: Theme.type(22); color: Theme.frost
+    }
+    Text {
+        x: win.width * 0.67 - width / 2; y: Theme.px(12)
+        text: Qt.formatDate(win.now, "dddd d MMMM")
+        font.family: Theme.num; font.pixelSize: Theme.type(16); color: Theme.frost
+    }
+
+    // ---------- the two voices ----------
+    LevelRuler {
+        x: Theme.px(24); y: Theme.px(96); height: win.bodyBottom - y + Theme.px(20)
+        label: "You"; level: st === "listening" || st === "followup" ? Theme.meter(hub.micLevel) : 0
+        readonly property string st: win.st
+    }
+    LevelRuler {
+        x: win.width - width - Theme.px(24); y: Theme.px(96); height: win.bodyBottom - y + Theme.px(20)
+        label: "Jarvis"; mirrored: true; level: win.st === "speaking" ? Theme.meter(hub.outLevel) : 0
+    }
+
+    // ---------- left: the weather, and what Jarvis can open ----------
+    WeatherBlock {
+        x: win.leftCol; y: Theme.px(86)
+        width: Theme.px(230)
+        onSetTown: { win.page = 4; hub.loadSettings() }
+    }
+    Launcher {
+        id: launcher
+        x: win.leftCol - Theme.px(8)
+        y: win.bodyBottom - height + Theme.px(34)
+    }
+
+    // ---------- the orb ----------
+    HudOrb {
+        id: orb
+        size: win.open ? Theme.px(92) : Theme.px(372)
+        x: (win.open ? win.width / 2 : frame.orbX) - size / 2
+        y: win.open ? Theme.px(4) : frame.orbY - size / 2
+        Behavior on size { enabled: !hub.reducedMotion; NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
+        Behavior on x { enabled: !hub.reducedMotion && orb.settled; NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
+        Behavior on y { enabled: !hub.reducedMotion && orb.settled; NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
+        property bool settled: false
+        Timer { running: true; interval: 500; onTriggered: orb.settled = true }
+        mode: hub.state; mic: hub.micLevel; out: hub.outLevel
+        reduced: hub.reducedMotion; awake: win.awake
+        now: win.now; tasks: hub.tasks
+        onClicked: win.busy ? hub.stop() : win.open ? win.page = -1 : win.focusInput()
+    }
+
+    // what he's doing, and the line he heard or is saying
+    Column {
+        visible: !win.open
+        width: Theme.px(560)
+        x: frame.orbX - width / 2
+        y: frame.orbY + Theme.px(192)
+        spacing: Theme.px(3)
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: hub.micLost && win.st !== "error" ? "No microphone" : Theme.word(win.st)
+            font.family: Theme.display; font.pixelSize: Theme.type(22)
+            color: hub.micLost || win.st === "muted" || win.st === "error" || win.st === "offline" ? Theme.ember : hub.confirmText !== "" ? Theme.amber : win.busy ? Theme.cyan : Theme.frost
+        }
+        Text {
+            width: parent.width
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
+            text: !hub.linked ? hub.problem
+                : hub.confirmText !== "" ? hub.confirmText
+                : hub.micLost ? "It's unplugged. Trying again every 2 seconds. You can still type."
+                : win.st === "listening" && hub.heard === "" ? "Go ahead"
+                : win.st === "speaking" && hub.reply !== "" ? hub.reply
+                : win.busy && hub.heard !== "" ? "“" + hub.heard + "”"
+                : hub.tutorial !== "" ? "Watching your screen: " + hub.tutorial
+                : win.st === "muted" ? "He can't hear you. You can still type."
+                : hub.hint
+            font.family: Theme.ui; font.pixelSize: Theme.type(14)
+            color: win.busy || !hub.linked ? Theme.frost : Theme.haze
+        }
+        Row {   // yes or cancel, when he asks
+            visible: hub.confirmText !== ""
+            anchors.horizontalCenter: parent.horizontalCenter
+            topPadding: Theme.px(4)
+            spacing: 12
+            PillButton { text: "Yes, go ahead"; tone: Theme.amber; solid: true; onClicked: hub.answer(true) }
+            PillButton { text: "Cancel"; tone: Theme.amber; onClicked: hub.answer(false) }
         }
     }
 
-    RowLayout {
-        anchors.fill: parent
-        anchors.margins: 14
-        spacing: 14
-
-        // ---------- sidebar ----------
-        ColumnLayout {
-            Layout.preferredWidth: 180
-            Layout.fillHeight: true
-            spacing: 4
-
-            Row {
-                Layout.leftMargin: 6
-                Layout.bottomMargin: 18
-                Layout.topMargin: 4
-                spacing: 10
-                JarvisOrb { size: 34; mode: hub.state; reduced: true; mic: 0; out: 0 }
-                Column {
-                    anchors.verticalCenter: parent.verticalCenter
-                    Text { text: "Jarvis"; font.family: Theme.display; font.pixelSize: Theme.lead; font.weight: Font.DemiBold; color: Theme.frost }
-                    Text { text: Theme.word(hub.state); font.family: Theme.ui; font.pixelSize: Theme.small; color: hub.linked ? Theme.cyan : Theme.ember }
-                }
-            }
-            NavItem { text: "Home"; current: win.page === 0; onClicked: win.page = 0 }
-            NavItem { text: "Activity"; current: win.page === 1; onClicked: win.page = 1; badge: hub.feedModel.count > 0 ? String(hub.feedModel.count) : "" }
-            NavItem { text: "Connections"; current: win.page === 2; onClicked: { win.page = 2; hub.refresh() } }
-            NavItem {
-                text: "Tasks"; current: win.page === 3
-                badge: (hub.running.length + hub.tasks.length) > 0 ? String(hub.running.length + hub.tasks.length) : ""
-                onClicked: { win.page = 3; hub.refresh() }
-            }
-            NavItem { text: "Permissions"; current: win.page === 4; onClicked: { win.page = 4; hub.refresh() } }
-            Item { Layout.fillHeight: true }
-            NavItem { text: "Settings"; current: win.page === 5; onClicked: { win.page = 5; hub.loadSettings() } }
-            NavItem { text: "Compact orb"; onClicked: ctl.toggleCompact() }
-        }
-
-        // ---------- pages ----------
-        StackLayout {
+    // ---------- right: what was said, and what's playing ----------
+    ColumnLayout {
+        visible: !win.open
+        x: win.width - width - Theme.px(62); y: Theme.px(86)
+        width: win.rightCol
+        height: win.bodyBottom - y - Theme.px(8)
+        spacing: 10
+        Glass {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            currentIndex: win.page
-
-            // ===== Home =====
-            RowLayout {
-                spacing: 14
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    spacing: 10
-
-                    // orb and the line under it
-                    Item {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: chat.count > 0 ? 300 : Math.max(380, win.height * 0.55)
-                        Behavior on Layout.preferredHeight { enabled: !hub.reducedMotion; NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
-
-                        JarvisOrb {
-                            id: bigOrb
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            y: 6
-                            size: chat.count > 0 ? 170 : 220
-                            Behavior on size { enabled: !hub.reducedMotion; NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
-                            mode: hub.state
-                            mic: hub.micLevel
-                            out: hub.outLevel
-                            reduced: hub.reducedMotion
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: win.busy ? hub.stop() : input.forceActiveFocus()
-                                Accessible.name: win.busy ? "Stop Jarvis" : "Type to Jarvis"
-                            }
-                        }
-                        Column {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            anchors.top: bigOrb.bottom
-                            anchors.topMargin: 8
-                            spacing: 4
-                            // ambient: the clock while Jarvis stands by
-                            Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                visible: hub.linked && !win.busy
-                                text: Qt.formatTime(win.now, "HH:mm")
-                                font.family: Theme.num
-                                font.weight: Font.Light
-                                font.pixelSize: chat.count > 0 ? 44 : Theme.hero
-                                color: Theme.frost
-                            }
-                            Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                visible: hub.linked && !win.busy
-                                text: Qt.formatDate(win.now, "dddd d MMMM")
-                                font.family: Theme.ui
-                                font.pixelSize: Theme.lead
-                                color: Theme.haze
-                            }
-                            Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                visible: hub.linked && win.busy
-                                text: Theme.word(hub.state)
-                                font.family: Theme.display
-                                font.pixelSize: Theme.title
-                                color: win.busy ? Theme.cyan : Theme.frost
-                            }
-                            Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                width: Math.min(560, win.width * 0.5)
-                                horizontalAlignment: Text.AlignHCenter
-                                wrapMode: Text.Wrap
-                                maximumLineCount: 2
-                                elide: Text.ElideRight
-                                visible: hub.linked
-                                text: hub.tutorial !== "" ? "Watching your screen: " + hub.tutorial
-                                    : hub.state === "listening" && hub.heard === "" ? "Go ahead"
-                                    : hub.state === "muted" ? "Microphone off. Unmute from the tray."
-                                    : (win.busy && hub.heard !== "") ? "“" + hub.heard + "”"
-                                    : chat.count === 0 ? "Say “Hey Jarvis”, or type below" : ""
-                                font.family: Theme.ui
-                                font.pixelSize: Theme.body
-                                color: Theme.haze
-                            }
-                            // not connected: say why, and offer to start Jarvis
-                            Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                visible: !hub.linked
-                                text: hub.problem
-                                font.family: Theme.ui
-                                font.pixelSize: Theme.lead
-                                color: Theme.frost
-                            }
-                            Button {
-                                id: startBtn
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                visible: !hub.linked && hub.problem.indexOf("isn't running") >= 0
-                                text: "Start Jarvis"
-                                onClicked: hub.startJarvis()
-                                font.family: Theme.ui
-                                font.pixelSize: Theme.body
-                                contentItem: Text { text: startBtn.text; font: startBtn.font; color: Theme.abyss; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                                background: Rectangle { implicitWidth: 140; implicitHeight: 36; radius: 18; color: startBtn.down ? Theme.azure : Theme.cyan }
-                            }
-                        }
-                    }
-
-                    // the conversation
-                    NowPlaying {
-                        visible: has && !win.wide
-                        Layout.fillWidth: true
-                        Layout.maximumWidth: 460
-                        Layout.alignment: Qt.AlignHCenter
-                    }
-                    ChatView {
-                        id: chat
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        Layout.leftMargin: 8
-                        Layout.rightMargin: 8
-                        model: hub.chatModel
-                        reduced: hub.reducedMotion
-                    }
-
-                    // yes / cancel, when Jarvis asks
-                    Glass {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: confirmCol.implicitHeight + 28
-                        visible: hub.confirmText !== ""
-                        border.color: Qt.rgba(1, 199 / 255, 100 / 255, 0.45)
-                        RowLayout {
-                            id: confirmCol
-                            anchors.fill: parent
-                            anchors.margins: 14
-                            spacing: 12
-                            Text {
-                                Layout.fillWidth: true
-                                text: hub.confirmText
-                                wrapMode: Text.Wrap
-                                font.family: Theme.ui
-                                font.pixelSize: Theme.body + 1
-                                color: Theme.frost
-                            }
-                            Button {
-                                id: yesBtn
-                                text: "Yes, go ahead"
-                                onClicked: hub.answer(true)
-                                contentItem: Text { text: yesBtn.text; font.family: Theme.ui; font.pixelSize: Theme.body; color: Theme.abyss; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                                background: Rectangle { implicitWidth: 130; implicitHeight: 34; radius: 17; color: yesBtn.down ? "#E8B050" : Theme.amber }
-                            }
-                            Button {
-                                id: noBtn
-                                text: "Cancel"
-                                onClicked: hub.answer(false)
-                                contentItem: Text { text: noBtn.text; font.family: Theme.ui; font.pixelSize: Theme.body; color: Theme.frost; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                                background: Rectangle { implicitWidth: 96; implicitHeight: 34; radius: 17; color: "transparent"; border.width: 1; border.color: Theme.edgeHi }
-                            }
-                        }
-                    }
-
-                    // type to Jarvis
-                    Glass {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 52
-                        radius: 26
-                        border.color: input.activeFocus ? Theme.edgeHi : Theme.edge
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 20
-                            anchors.rightMargin: 8
-                            spacing: 8
-                            TextField {
-                                id: input
-                                Layout.fillWidth: true
-                                placeholderText: hub.linked ? "Ask Jarvis anything" : "Jarvis isn't connected"
-                                enabled: hub.linked
-                                font.family: Theme.ui
-                                font.pixelSize: Theme.body + 1
-                                color: Theme.frost
-                                placeholderTextColor: Theme.haze
-                                selectByMouse: true
-                                background: Item {}
-                                Accessible.name: "Message to Jarvis"
-                                onAccepted: if (hub.submit(text)) { text = ""; chat.pinned = true }
-                            }
-                            Button {
-                                id: actBtn
-                                readonly property bool stopping: win.busy
-                                text: stopping ? "Stop" : "Send"
-                                enabled: hub.linked && (stopping || input.text.trim() !== "")
-                                onClicked: stopping ? hub.stop() : input.accepted()
-                                Accessible.name: stopping ? "Stop Jarvis" : "Send"
-                                contentItem: Text { text: actBtn.text; font.family: Theme.ui; font.pixelSize: Theme.body; font.weight: Font.DemiBold; color: actBtn.stopping ? Theme.frost : Theme.abyss; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                                background: Rectangle {
-                                    implicitWidth: 78; implicitHeight: 36; radius: 18
-                                    color: actBtn.stopping ? Qt.rgba(1, 107 / 255, 94 / 255, actBtn.down ? 0.5 : 0.3) : (actBtn.down ? Theme.azure : Theme.cyan)
-                                    opacity: actBtn.enabled ? 1 : 0.35
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // live activity, on wide windows
-                Glass {
-                    visible: win.wide
-                    Layout.preferredWidth: 300
-                    Layout.fillHeight: true
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 14
-                        spacing: 10
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Text { text: "Activity"; font.family: Theme.display; font.pixelSize: Theme.lead; font.weight: Font.DemiBold; color: Theme.frost; Layout.fillWidth: true }
-                            Text { text: hub.lastLatency !== "" ? "Last answer " + hub.lastLatency : ""; font.family: Theme.num; font.pixelSize: Theme.small; color: Theme.haze }
-                        }
-                        NowPlaying { Layout.fillWidth: true }
-                        Repeater {
-                            model: hub.running
-                            Rectangle {
-                                required property var modelData
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 44
-                                radius: 10
-                                color: Qt.rgba(79 / 255, 216 / 255, 1, 0.08)
-                                border.width: 1
-                                border.color: Qt.rgba(79 / 255, 216 / 255, 1, 0.25)
-                                Column {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    x: 12
-                                    width: parent.width - 24
-                                    Text { text: modelData.name; font.family: Theme.ui; font.pixelSize: Theme.small + 1; font.weight: Font.DemiBold; color: Theme.cyan }
-                                    Text { text: modelData.detail; width: parent.width; elide: Text.ElideRight; font.family: Theme.ui; font.pixelSize: Theme.small; color: Theme.haze }
-                                }
-                            }
-                        }
-                        FeedView {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            model: hub.feedModel
-                        }
-                        Text {
-                            visible: hub.feedModel.count === 0
-                            Layout.fillWidth: true
-                            wrapMode: Text.Wrap
-                            text: "What Jarvis does shows up here: apps opened, songs played, answers and how long they took."
-                            font.family: Theme.ui
-                            font.pixelSize: Theme.small
-                            color: Theme.haze
-                        }
-                    }
-                }
+            Transcript {
+                id: log
+                anchors { fill: parent; leftMargin: 14; rightMargin: 6; topMargin: 14; bottomMargin: 14 }
+                model: hub.chatModel
+                reduced: hub.reducedMotion
             }
-
-            // ===== Activity =====
-            Glass {
-                ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: 22
-                    spacing: 14
-                    Text { text: "Activity"; font.family: Theme.display; font.pixelSize: Theme.title; font.weight: Font.DemiBold; color: Theme.frost }
-                    Text {
-                        text: hub.lastLatency !== "" ? "The last answer took " + hub.lastLatency + ", from the end of your request to the end of the reply." : "Nothing yet since the app connected."
-                        font.family: Theme.ui; font.pixelSize: Theme.body; color: Theme.haze
-                    }
-                    FeedView { Layout.fillWidth: true; Layout.fillHeight: true; model: hub.feedModel }
-                }
+            Text {
+                visible: log.count === 0
+                anchors { left: parent.left; right: parent.right; top: parent.top; margins: 18 }
+                wrapMode: Text.Wrap
+                text: "What you and Jarvis say appears here. Try “what can you do?”"
+                font.family: Theme.ui; font.pixelSize: Theme.small + 1; color: Theme.haze
             }
+        }
+        NowPlaying { Layout.fillWidth: true }
+    }
 
-            // ===== Connections =====
-            Glass {
-                ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: 22
-                    spacing: 14
-                    Text { text: "Connections"; font.family: Theme.display; font.pixelSize: Theme.title; font.weight: Font.DemiBold; color: Theme.frost }
-                    Text { text: "What Jarvis can reach right now. Add MCP servers in Settings."; font.family: Theme.ui; font.pixelSize: Theme.body; color: Theme.haze }
-                    GridLayout {
-                        Layout.fillWidth: true
-                        columns: win.width > 1000 ? 3 : 2
-                        columnSpacing: 12
-                        rowSpacing: 12
-                        Repeater {
-                            model: hub.integrations.concat(hub.phones.map(function (p) { return { id: "phone:" + p, name: p, ok: true, detail: "Jammy Mobile, connected" } }))
-                            Rectangle {
-                                required property var modelData
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 84
-                                radius: 12
-                                color: Qt.rgba(1, 1, 1, 0.03)
-                                border.width: 1
-                                border.color: modelData.ok ? Qt.rgba(79 / 255, 216 / 255, 1, 0.28) : Theme.edge
-                                Rectangle { x: 16; y: 20; width: 8; height: 8; radius: 4; color: modelData.ok ? Theme.cyan : Theme.haze }
-                                Column {
-                                    x: 34; y: 14
-                                    width: parent.width - 48
-                                    spacing: 4
-                                    Text { text: modelData.name; font.family: Theme.ui; font.pixelSize: Theme.body + 1; font.weight: Font.DemiBold; color: Theme.frost }
-                                    Text { text: modelData.detail; width: parent.width; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight; font.family: Theme.ui; font.pixelSize: Theme.small; color: Theme.haze }
-                                }
-                            }
-                        }
-                    }
-                    Item { Layout.fillHeight: true }
-                }
-            }
-
-            // ===== Tasks =====
-            Glass {
-                ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: 22
-                    spacing: 12
-                    Text { text: "Tasks"; font.family: Theme.display; font.pixelSize: Theme.title; font.weight: Font.DemiBold; color: Theme.frost }
-                    Text { text: "Running now"; font.family: Theme.ui; font.pixelSize: Theme.lead; font.weight: Font.DemiBold; color: Theme.frost; Layout.topMargin: 6 }
-                    Text { visible: hub.running.length === 0; text: "Nothing running in the background."; font.family: Theme.ui; font.pixelSize: Theme.body; color: Theme.haze }
-                    Repeater {
-                        model: hub.running
-                        Text { required property var modelData; text: modelData.name + (modelData.detail ? ": " + modelData.detail : ""); font.family: Theme.ui; font.pixelSize: Theme.body; color: Theme.cyan }
-                    }
-                    Text { text: "Timers and reminders"; font.family: Theme.ui; font.pixelSize: Theme.lead; font.weight: Font.DemiBold; color: Theme.frost; Layout.topMargin: 14 }
-                    Text { visible: hub.tasks.length === 0; text: "None set. Say “remind me at 6 to…” or “set a timer for 10 minutes”."; font.family: Theme.ui; font.pixelSize: Theme.body; color: Theme.haze }
-                    ListView {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        clip: true
-                        spacing: 8
-                        model: hub.tasks
-                        delegate: Rectangle {
-                            required property var modelData
-                            width: ListView.view.width
-                            height: 52
-                            radius: 10
-                            color: Qt.rgba(1, 1, 1, 0.03)
-                            border.width: 1
-                            border.color: Theme.edge
-                            readonly property date due: new Date(modelData.due)
-                            Text { x: 16; anchors.verticalCenter: parent.verticalCenter; text: Qt.formatTime(due, "HH:mm"); font.family: Theme.num; font.pixelSize: Theme.lead; color: Theme.cyan }
-                            Column {
-                                x: 86; anchors.verticalCenter: parent.verticalCenter
-                                width: parent.width - 100
-                                Text { text: modelData.text || (modelData.kind === "timer" ? "Timer" : "Reminder"); width: parent.width; elide: Text.ElideRight; font.family: Theme.ui; font.pixelSize: Theme.body; color: Theme.frost }
-                                Text { text: (modelData.kind === "timer" ? "Timer, " : "Reminder, ") + Qt.formatDate(due, "ddd d MMM"); font.family: Theme.ui; font.pixelSize: Theme.small; color: Theme.haze }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ===== Permissions =====
+    // ---------- a page, in place of the orb and the log ----------
+    Item {
+        id: sheet
+        visible: win.open
+        x: win.leftCol + Theme.px(270); y: Theme.px(104)
+        width: win.width - x - Theme.px(62)
+        height: win.bodyBottom - y - Theme.px(8)
+        StackLayout {
+            anchors.fill: parent
+            currentIndex: Math.max(0, win.page)
+            ActivityPage {}
+            TasksPage {}
+            ConnectionsPage {}
             PermissionsPage {}
-
-            // ===== Settings =====
             SettingsPage {}
+        }
+        AbstractButton {
+            id: closePage
+            anchors { right: parent.right; top: parent.top; margins: 10 }
+            width: 36; height: 36
+            focusPolicy: Qt.StrongFocus
+            Accessible.name: "Close this page"
+            onClicked: win.page = -1
+            background: Rectangle { radius: 4; color: closePage.hovered ? Theme.glassHi : "transparent"; border.width: closePage.visualFocus ? 2 : 0; border.color: Theme.cyan }
+            contentItem: Text { text: "\uE711"; font.family: Theme.icons; font.pixelSize: 14; color: Theme.frost; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+        }
+    }
+
+    // ---------- lower right: the pages ----------
+    Row {
+        id: pageRow
+        anchors { right: parent.right; rightMargin: Theme.px(62); bottom: parent.bottom; bottomMargin: Theme.px(74) }
+        spacing: Theme.px(8)
+        Repeater {
+            model: win.pages
+            HudButton {
+                required property var modelData
+                required property int index
+                text: modelData.name; glyph: modelData.glyph
+                current: win.page === index
+                tally: index === 1 ? hub.tasks.length : 0
+                onClicked: win.show(index)
+            }
+        }
+        HudButton { text: "Compact orb"; glyph: "\uE73F"; onClicked: ctl.showCompact() }
+    }
+
+    // ---------- the console: type to him, and how this PC is doing ----------
+    Item {
+        id: console_
+        width: win.width * 0.40
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: Theme.px(8)
+        height: Theme.px(100)
+
+        Rectangle {
+            id: box
+            width: parent.width; height: Theme.px(42)
+            color: Qt.rgba(2 / 255, 8 / 255, 24 / 255, 0.85)
+            border.width: input.activeFocus ? 1.5 : 1
+            border.color: input.activeFocus ? Theme.cyan : Theme.line
+            TextField {
+                id: input
+                anchors { left: parent.left; right: act.left; verticalCenter: parent.verticalCenter; leftMargin: 6; rightMargin: 6 }
+                enabled: hub.linked
+                placeholderText: hub.linked ? "Ask or tell Jarvis something" : win.st === "starting" ? "Ready in a moment" : "Not connected"
+                font.family: Theme.ui; font.pixelSize: Theme.type(15)
+                color: Theme.frost; placeholderTextColor: Theme.haze
+                selectionColor: Theme.line; selectedTextColor: Theme.frost
+                selectByMouse: true; maximumLength: 500
+                background: Item {}
+                Accessible.name: "Message to Jarvis"
+                onAccepted: if (hub.submit(text)) { text = ""; log.pinned = true }
+            }
+            PillButton {
+                id: act
+                anchors { right: parent.right; rightMargin: 5; verticalCenter: parent.verticalCenter }
+                height: parent.height - 10
+                readonly property bool stopping: win.busy && input.text.trim() === ""
+                text: stopping ? "Stop" : "Send"
+                tone: stopping ? Theme.ember : Theme.cyan
+                solid: !stopping
+                enabled: hub.linked && (stopping || input.text.trim() !== "")
+                onClicked: stopping ? hub.stop() : input.accepted()
+            }
+        }
+        Row {
+            id: gauges
+            readonly property var v: vitals.now
+            readonly property int n: v.battery >= 0 ? 4 : 3
+            anchors { left: parent.left; right: parent.right; top: box.bottom; topMargin: Theme.px(12) }
+            spacing: Theme.px(22)
+            readonly property real each: (width - spacing * (n - 1)) / n
+            visible: v.cpu !== undefined
+            Gauge { width: gauges.each; label: "Processor"; value: Math.round(gauges.v.cpu || 0) + "%"; part: (gauges.v.cpu || 0) / 100; warn: gauges.v.cpu >= 90 }
+            Gauge { width: gauges.each; label: "Memory"; value: Math.round(gauges.v.memory || 0) + "%"; part: (gauges.v.memory || 0) / 100; warn: gauges.v.memory >= 90 }
+            Gauge { width: gauges.each; label: "Disk"; value: (gauges.v.free_gb || 0) + " GB free"; part: (gauges.v.disk || 0) / 100; warn: gauges.v.disk >= 90 }
+            Gauge { width: gauges.each; visible: gauges.n === 4; label: gauges.v.charging ? "Charging" : "Battery"; value: gauges.v.battery + "%"; part: gauges.v.battery / 100; warn: gauges.v.battery <= 20 && !gauges.v.charging }
         }
     }
 
     // what couldn't be changed, and why
-    Rectangle {
+    Glass {
         visible: hub.notice !== ""
-        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 24 }
-        width: Math.min(noticeText.implicitWidth + 64, win.width - 80)
-        height: noticeText.implicitHeight + 22
-        radius: 12
-        color: Theme.deep
-        border.width: 1
-        border.color: Qt.rgba(1, 199 / 255, 100 / 255, 0.5)
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: console_.top; bottomMargin: 24 }
+        width: Math.min(noticeText.implicitWidth + 72, win.width - 80)
+        height: noticeText.implicitHeight + 28
+        edge: Theme.amber; fill: Theme.deep; cut: 10
         Text {
             id: noticeText
-            anchors { left: parent.left; right: closeNotice.left; verticalCenter: parent.verticalCenter; leftMargin: 16; rightMargin: 8 }
-            text: hub.notice
-            wrapMode: Text.Wrap
+            anchors { left: parent.left; right: closeNotice.left; verticalCenter: parent.verticalCenter; leftMargin: 18; rightMargin: 8 }
+            text: hub.notice; wrapMode: Text.Wrap
             font.family: Theme.ui; font.pixelSize: Theme.body; color: Theme.frost
         }
-        Text {
+        AbstractButton {
             id: closeNotice
-            anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
-            text: "✕"; font.pixelSize: 14; color: Theme.haze
-            MouseArea { anchors.fill: parent; anchors.margins: -8; cursorShape: Qt.PointingHandCursor; onClicked: hub.clearNotice() }
+            anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
+            width: 32; height: 32
+            Accessible.name: "Dismiss"
+            onClicked: hub.clearNotice()
+            contentItem: Text { text: "\uE711"; font.family: Theme.icons; font.pixelSize: 12; color: Theme.haze; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
         }
-        Timer { running: parent.visible; interval: 8000; onTriggered: hub.clearNotice() }
+        Timer { running: hub.notice !== ""; interval: 8000; onTriggered: hub.clearNotice() }
     }
 }

@@ -216,3 +216,66 @@ def test_geocode_uses_the_county_and_country_to_pick_the_right_town():
     assert (right.lat, right.lon) == (53.4, -0.77)
     assert web.parse_geocode(GAINS, ["narnia"]).lat == 50.1  # clues that match nothing: still the first
     assert "count=10" in web.geocode_url("Gainsborough", 10) and "count=1&" in web.geocode_url("X")
+
+
+DDG = """<table><tr><td><a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fduckduckgo.com%2Fy.js%3Fad_domain%3Dx.uk&amp;rut=1" class='result-link'>An advert</a></td></tr>
+<tr><td class='result-snippet'>Buy now</td></tr>
+<tr><td><a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.youtube.com%2F%40Witty_AlienClips&amp;rut=2" class='result-link'>Witty_Alien - YouTube</a></td></tr>
+<tr><td><a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.chess.com%2Fblog%2Fwho&amp;rut=3" class='result-link'>Who is Witty Alien? - Chess.com</a></td></tr>
+<tr><td class='result-snippet'>A <b>chess</b> streamer &amp; CM.</td></tr></table>"""
+
+
+def test_parse_ddg_skips_adverts_and_keeps_each_summary_with_its_own_result():
+    hits = web.parse_ddg(DDG)
+    assert [(h.title, h.url, h.snippet) for h in hits] == [
+        ("Witty_Alien - YouTube", "https://www.youtube.com/@Witty_AlienClips", ""),
+        ("Who is Witty Alien? - Chess.com", "https://www.chess.com/blog/who", "A chess streamer & CM.")]
+    assert web.parse_ddg("<html>Unfortunately, bots use DuckDuckGo too.</html>") == []
+    assert "q=a+b" in web.ddg_url("a b") and "kl=uk-en" in web.ddg_url("a b") and "kl=us-en" in web.ddg_url("a", "en-US")
+
+
+def test_on_topic_and_same_name():
+    won = [web.Hit("South Korean won - Wikipedia", "https://en.wikipedia.org/wiki/Won", "The currency.")]
+    assert not web.on_topic("who won the last formula 1 race", won)
+    assert web.on_topic("who won the last formula 1 race", [web.Hit("F1 race results", "https://f1.com", "Formula 1")])
+    assert not web.same_name("witty alien", "Allen Whitty")
+    assert web.same_name("ada lovelace", "Ada Lovelace") and web.same_name("the beatles", "The Beatles")
+
+
+def _searcher(ddg, bing):
+    from jammyvoice.config.schema import AppConfig
+    from jammyvoice.tools.defs import register_all
+    from jammyvoice.tools.registry import Registry
+    from tests.tools.test_defs import FakePlatform, direct
+
+    seen = []
+
+    def fetch(url):
+        seen.append(url)
+        if "duckduckgo.com" in url:
+            if ddg is None:
+                raise web.WebError("that page didn't load")
+            return url, "text/html; charset=utf-8", ddg.encode()
+        if "bing.com" in url:
+            return url, "text/xml", bing
+        return url, "text/html", ("<html><title>T</title><body><p>" + "Volen Dyulgerov streams chess. " * 20
+                                  + "</p></body></html>").encode()
+
+    r = Registry()
+    register_all(r, FakePlatform(), AppConfig(), run=direct, fetch=fetch)
+    return seen, lambda q: r.get("ask_web").run(r.validate("ask_web", {"query": q}))
+
+
+async def test_ask_web_reads_the_first_page_with_words_on_it():
+    seen, ask = _searcher(DDG, b"")
+    res = await ask("witty alien")
+    assert res.ok and res.data["page"]["site"] == "www.chess.com" and len(res.data["results"]) == 2
+    assert not [u for u in seen if "youtube.com" in u.split("?")[0] or "bing.com" in u]
+
+
+@pytest.mark.parametrize("ddg", [None, "<html>nothing</html>"])
+async def test_ask_web_uses_the_second_engine_but_not_its_nonsense(ddg):
+    _, ask = _searcher(ddg, SEARCH_RSS)
+    assert (await ask("pirate token")).ok
+    res = await ask("witty alien chess streamer")
+    assert not res.ok and "couldn't find anything" in res.say and "Never guess" in res.data["note"]

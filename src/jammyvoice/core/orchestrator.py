@@ -1257,8 +1257,9 @@ class Assistant:
         self.emit("action", tid, tool=tool, result=result, detail=detail)
 
     async def _run_fast(self, tid: str, text: str, intent: FastIntent, origin: str,
-                        on_slow: Callable[[], None] | None = None) -> str:
-        """A grammar hit: validate, gate, run. No LLM. Returns the line to speak."""
+                        on_slow: Callable[[], None] | None = None, may_pass: bool = False) -> str | None:
+        """A grammar hit: validate, gate, run. No LLM. Returns the line to speak. may_pass: None when
+        Wikipedia hasn't got it, so the model can search the web instead."""
         a = self.cfg.brain.address
         if origin == "phone":
             intent = self._phone_intent(intent)
@@ -1293,6 +1294,8 @@ class Assistant:
             self._action(tid, text, intent.tool, args, "failed", type(e).__name__, False, origin)
             return f"That didn't work, {a}."
         self._action(tid, text, intent.tool, args, "ok" if res.ok else "failed", res.say, False, origin)
+        if may_pass and res.data.get("not_found"):
+            return None
         # keep the exchange in memory so "a bit louder" after "volume 40" has context
         self.memory.add({"role": "user", "content": text})
         said = res.say or "Done."
@@ -1543,16 +1546,17 @@ class Assistant:
             pid = V.UNIVERSE_ID if x.view == "universe" else V.GRAPH_3D_ID
             name = "the knowledge universe" if x.view == "universe" else "the hologram"
             try:
-                await self._loop.run_in_executor(None, vault.ensure)
-                registered = await self._loop.run_in_executor(None, V.register, vault.root)
+                await self._loop.run_in_executor(None, self.vault.ensure)
+                registered = await self._loop.run_in_executor(None, V.register, self.vault.root,
+                                                              self.obsidian_config)
             except OSError:
                 log.warning("knowledge_view: couldn't set up the vault", exc_info=True)
                 return ToolResult(False, {}, f"I couldn't get the Jarvis vault ready, {a}.")
             if registered == "no-obsidian":
                 return ToolResult(False, {}, f"Obsidian doesn't seem to be installed, {a}.")
-            if not vault.has(pid):
+            if not self.vault.has(pid):
                 return ToolResult(False, {}, f"I don't have {name} to hand, {a}. Its plugin isn't in models.")
-            await self._platform_thread(self._platform.launch, vault.view_uri(x.view))
+            await self._platform_thread(self._platform.launch, self.vault.view_uri(x.view))
             line = f"Bringing up {name}, {a}." if x.view == "hologram" else \
                 f"Bringing up the knowledge universe, {a}. Every star is something we've talked through."
             if registered == "added":
@@ -2525,8 +2529,12 @@ class Assistant:
                                 put(await self._run_fast(tid, text, FastIntent(step.tool, dict(step.args)), origin,
                                                          on_slow=hold))
                     else:
-                        put(await self._run_fast(tid, text, r.intent, origin, on_slow=hold))
-                else:
+                        line = await self._run_fast(tid, text, r.intent, origin, on_slow=hold, may_pass=True)
+                        if line is None:
+                            r = Route(1, reason="not on Wikipedia")
+                        else:
+                            put(line)
+                if r.tier:
                     ctx = TurnContext(origin if origin in ("voice", "typed", "api", "phone") else "followup")
                     # alongside the answer: did they mention something worth remembering?
                     noticing = (asyncio.ensure_future(self._notice_fact(text))

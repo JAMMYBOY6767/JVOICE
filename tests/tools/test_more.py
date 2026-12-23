@@ -206,3 +206,8 @@ def test_every_registered_tool_has_a_class_in_shipped_config(env):
     missing = [t for t in env[0]._tools if pol.class_of(t) is SafetyClass.BLOCKED]
     assert missing == []
     assert pol.class_of("paste") is SafetyClass.CONFIRM
+
+
+async def test_lookup_never_gives_somebody_else(env):
+    res = await call(env, "lookup", {"query": "witty alien"})  # Wikipedia answers with its nearest spelling
+    assert not res.ok and res.data["not_found"] and "nothing on witty alien" in res.say

@@ -328,3 +328,43 @@ async def test_a_second_false_claim_is_not_spoken():
 async def test_plain_answers_still_stream():
     agent, *_ = make(Script(say("Paris is the capital of France.")))
     assert await run(agent, "capital of france") == ["Paris is the capital of France."]
+
+
+# ---------- who somebody is: look, don't guess ----------
+def with_web(script):
+    from jammyvoice.tools.args import WebSearch
+
+    agent, w, *rest = make(script)
+    agent.registry.register(w.tool("ask_web", WebSearch, "A chess streamer.", untrusted=True))
+    agent.policy = Policy({"volume_set": S, "ask_web": S, "escalate": S})
+    return agent, w, *rest
+
+
+async def test_a_guess_about_a_person_is_never_spoken_it_looks_first():
+    script = Script(say("You mean Garfield, sir."), call("ask_web", '{"query": "Witty Alien"}'),
+                    say("He's a chess streamer, sir."))
+    agent, w, *_, memory = with_web(script)
+    assert await run(agent, "Do you know who Witty Alien?") == ["He's a chess streamer, sir."]
+    assert w.ran == [("ask_web", {"query": "Witty Alien"})]
+    assert "ask_web" in script.requests[0]["messages"][-1]["content"]  # told at once, not only after a guess
+    assert "Garfield" not in str(memory.window()) and "Before answering" not in str(memory.window())
+
+
+async def test_it_asks_only_twice_then_says_what_it_has():
+    script = Script(say("Garfield, sir."), say("I don't know, sir."))
+    agent, *_ = with_web(script)
+    assert await run(agent, "no, i mean witty alien. as in the chess guy") == ["I don't know, sir."]
+    assert len(script.requests) == 2
+
+
+@pytest.mark.parametrize("text,looks", [
+    ("who is witty alien", True), ("who's gothamchess?", True), ("have you heard of witty alien", True),
+    ("im talking about the chess streamer, he also invented the alien gambit", True),
+    ("that's not him", True), ("do you know who I am", False), ("who are you", False),
+    ("do you know what time it is", False), ("do you know my name", False), ("no, turn it up", False),
+    ("tell me a joke", False), ("explain photosynthesis", False)])
+async def test_which_questions_are_looked_up(text, looks):
+    script = Script(say("Hm."), say("Hm."))
+    agent, *_ = with_web(script)
+    await run(agent, text)
+    assert ("ask_web" in script.requests[0]["messages"][-1]["content"]) is looks

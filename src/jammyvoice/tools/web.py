@@ -8,6 +8,8 @@ checked, so a page can't bounce us to the router, another PC on the network, or 
 assistant's own local API on 127.0.0.1. Bodies are capped and time out.
 """
 
+import difflib
+import html
 import ipaddress
 import json
 import re
@@ -376,6 +378,56 @@ class Hit:
     title: str
     url: str
     snippet: str
+
+
+def ddg_url(query: str, locale: str = "en-GB") -> str:
+    """DuckDuckGo's plain page: no script, no key."""
+    lang, _, country = locale.partition("-")
+    region = {"GB": "uk"}.get((country or "GB").upper(), (country or "GB").lower())
+    return "https://lite.duckduckgo.com/lite/?" + urllib.parse.urlencode({"q": query, "kl": f"{region}-{lang or 'en'}"})
+
+
+_DDG = re.compile(r"""<a [^>]*href="([^"]+)"[^>]*class='result-link'[^>]*>(.*?)</a>"""
+                  r"""(?:(?:(?!result-link).)*?class='result-snippet'[^>]*>(.*?)</td>)?""", re.S)
+
+
+def parse_ddg(page: str, limit: int = 6) -> list[Hit]:
+    """The results without the adverts. [] when there are none, or it wants to know if we're a person."""
+    def plain(s: str) -> str:
+        return " ".join(html.unescape(re.sub(r"<[^>]+>", "", s or "")).split())
+
+    out = []
+    for href, title, snippet in _DDG.findall(page):
+        link = urllib.parse.urlsplit(html.unescape(href))
+        url = urllib.parse.parse_qs(link.query).get("uddg", [""])[0] if link.path == "/l/" else link.geturl()
+        if not url.startswith(("http://", "https://")) or (urllib.parse.urlsplit(url).hostname or "").endswith(
+                "duckduckgo.com"):
+            continue  # an advert goes through their own address
+        out.append(Hit(plain(title)[:150], url, plain(snippet)[:400]))
+        if len(out) >= limit:
+            break
+    return out
+
+
+_SMALL = frozenset("a an and are as at be by did do does for from how in is it latest me of on or s the to was were "
+                   "what when where which who whom whose why will with".split())
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[^\W_]+", text.lower()) if w not in _SMALL}
+
+
+def on_topic(query: str, hits: list[Hit]) -> bool:
+    """Whether any result has at least half of what was asked for in it ("won" is not "won the last race")."""
+    want = _words(query)
+    return not want or any(2 * len(want & _words(f"{h.title} {h.snippet} {h.url}")) >= len(want) + (len(want) > 1)
+                           for h in hits)
+
+
+def same_name(asked: str, title: str) -> bool:
+    """Is this Wikipedia page the one asked for? "Allen Whitty" is not "witty alien"."""
+    a, b = ("".join(re.findall(r"[^\W_]+", re.sub(r"^the ", "", s.lower().strip()))) for s in (asked, title))
+    return bool(a) and difflib.SequenceMatcher(None, a, b).ratio() >= 0.85
 
 
 def search_url(query: str, locale: str = "en-GB") -> str:

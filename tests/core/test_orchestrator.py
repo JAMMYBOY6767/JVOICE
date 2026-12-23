@@ -1202,3 +1202,18 @@ async def test_it_says_when_the_holodeck_opens_or_closes_however_that_happened()
             assert said == ["open_changed"] * n
     finally:
         t.cancel()
+
+
+async def test_who_is_goes_to_the_model_when_wikipedia_hasnt_got_them():
+    from jammyvoice.tools.registry import ToolResult
+
+    a = make(client=(c := FakeClient("A chess streamer, sir.")))
+
+    async def nobody(x):
+        return ToolResult(False, {"not_found": True}, "Wikipedia has nothing on witty alien, sir.")
+
+    a.registry.get("lookup").__dict__["run"] = nobody
+    a.submit_text("who is witty alien")
+    await until(lambda: a._turn is not None and a._turn.done(), 5)
+    assert c.calls and "witty alien" in str(a.memory.window())
+    assert "Wikipedia has nothing" not in str(a.memory.window())

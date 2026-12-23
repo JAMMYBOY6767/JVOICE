@@ -31,6 +31,7 @@ from jammyvoice.tools.more import Ctx, register_more
 log = logging.getLogger(__name__)
 APPS_STALE_S = 300  # re-read the Start menu at most this often (and on a miss)
 CLIPBOARD_MAX = 4000  # what the model sees of the clipboard
+NO_TEXT = {"youtube.com", "twitch.tv", "tiktok.com", "instagram.com", "x.com", "facebook.com"}  # nothing to read there
 OUTPUT_MAX = 2000  # command output shown / given to the model
 
 
@@ -272,14 +273,31 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
 
     async def ask_web(x: A.WebSearch) -> ToolResult:
         """Search, then read the best page, so the answer can be said out loud."""
+        hits: list[web.Hit] = []
+        error = None
         try:
-            hits = web.parse_search((await get(web.search_url(x.query, loc)))[2])
+            _, ctype, body = await get(web.ddg_url(x.query, loc))
+            hits = web.parse_ddg(web._decode(body, ctype))
         except web.WebError as e:
-            return ToolResult(False, {"error": e.message}, f"I couldn't search the web: {e.message}, {a}.")
+            error = e
+        off_topic = False
+        if not hits:  # the second engine often matches one word only ("won" the currency): check it did better
+            try:
+                hits, error = web.parse_search((await get(web.search_url(x.query, loc)))[2]), None
+                off_topic = not web.on_topic(x.query, hits)
+            except web.WebError as e:
+                error = e
         if not hits:
+            if error is not None:
+                return ToolResult(False, {"error": error.message}, f"I couldn't search the web: {error.message}, {a}.")
             return ToolResult(False, {"query": x.query}, f"The web had nothing on {x.query}, {a}.")
+        if off_topic:
+            return ToolResult(False, {"query": x.query, "note": "The results were about something else. Try ask_web "
+                                      "once more with different or fewer words; if that fails too, say you don't "
+                                      "know. Never guess."}, f"I couldn't find anything on {x.query}, {a}.")
         page = None
-        for h in hits[:3]:
+        words_first = [h for h in hits if (urlsplit(h.url).hostname or "").removeprefix("www.") not in NO_TEXT]
+        for h in words_first[:3]:
             try:
                 final, ctype, body = await asyncio.wait_for(get(h.url), 6)
             except (web.WebError, TimeoutError):
@@ -293,7 +311,8 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
         results = [{"title": h.title, "site": urlsplit(h.url).hostname or "", "snippet": h.snippet} for h in hits]
         data = {"query": x.query, "results": results, "page": page,
                 "note": "Answer the user's question from this in one to three spoken sentences. Say which site it "
-                        "came from if it matters. If it doesn't answer it, say so."}
+                        "came from if it matters. If it doesn't answer it, try ask_web once more with other words, or "
+                        "say you don't know. Never guess."}
         return ToolResult(True, data, hits[0].snippet or f"I found {hits[0].title}, {a}.", show=hits[0].title)
 
     async def news(x: A.News) -> ToolResult:

@@ -157,11 +157,14 @@ def register_more(reg: Registry, c: Ctx, *, vision=None, spotify=None, link=None
     async def lookup(x: A.Lookup) -> ToolResult:
         try:
             title = web.parse_wiki_search((await c.get(web.wiki_search_url(x.query)))[2])
+            if title and not web.same_name(x.query, title):  # its nearest spelling is somebody else
+                title = None
             found = web.parse_wiki_summary((await c.get(web.wiki_summary_url(title)))[2]) if title else None
         except web.WebError as e:
             return ToolResult(False, {"error": e.message}, f"I couldn't look that up: {e.message}, {a}.")
         if not found:
-            return ToolResult(False, {}, f"Wikipedia has nothing on {x.query}, {a}.")
+            return ToolResult(False, {"not_found": True, "note": "Try ask_web."},
+                              f"Wikipedia has nothing on {x.query}, {a}.")
         title, text = found
         return ToolResult(True, {"title": title, "summary": text, "source": "Wikipedia"},
                           _sentences(text, 2), show=f"{title} (Wikipedia)")

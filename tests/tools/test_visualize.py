@@ -179,3 +179,19 @@ def test_asking_for_the_universe_is_understood():
         got = match(said, set())
         assert got is not None and got.tool == "knowledge_view" and got.args == {"view": view}, said
     assert match("visualize black holes", set()).tool == "visualize"
+
+
+async def test_the_knowledge_button_opens_it(tmp_path):
+    from tests.core.test_orchestrator import make
+
+    src = tmp_path / "models" / "constellation-three-d"
+    src.mkdir(parents=True)
+    (src / "main.js").write_text("//")
+    (src / "manifest.json").write_text(json.dumps({"id": "constellation-three-d", "version": "1"}))
+    a = make()
+    a.vault = Vault(tmp_path / "Jarvis", plugins=tmp_path / "models")
+    a.obsidian_config = tmp_path / "obsidian.json"
+    a.obsidian_config.write_text("{}")
+    res = await a.registry.get("knowledge_view").run(a.registry.validate("knowledge_view", {"view": "universe"}))
+    assert res.ok and "knowledge universe" in res.say
+    assert a.fake_platform.calls[-1] == ("launch", "obsidian://jarvis?vault=Jarvis&view=universe")

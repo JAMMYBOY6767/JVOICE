@@ -57,6 +57,17 @@ _CLAIM = re.compile(
     re.I)
 NUDGE = ("You did not call any tool, so nothing happened. If the user asked for an action, call the right tool now; "
          "if none fits, say you can't do that. Never say you did something you did not do.")
+# Asked who someone is, or told "no, I mean...": the model's memory is the wrong place to look. The fast one
+# would sooner invent an answer than search, so nothing it says is spoken until it has looked.
+_LOOK_UP = re.compile(
+    r"\b(?:who(?:'s|s| is| was| are| were)|do you know(?: who| of| about)?|(?:have you |ever )heard (?:of|about))\s+"
+    r"(?!(?:i|i'm|me|my|mine|you|your|we|us|our|this|that|there|here|who|of|about|how|what|when|where|why|if|the (?:time|date|day))\b)\w"
+    r"|^\W*(?:no+|nah|nope|wrong)\b.*\b(?:i mean|i meant|talking about|asking about|as in)\b"
+    r"|^\W*(?:i'?m|i am|i was) (?:talking|asking) about\b"
+    r"|\bthat(?:'s| is|s) (?:not (?:who|what|him|her|them)|the wrong (?:person|one|guy))\b", re.I)
+LOOK_UP = ("(Before answering: if this is about who or what something is, call ask_web now, with a short query made "
+           "from the name and what the user has said about it. Do not answer from memory. If they want something "
+           "done instead, do that.)")
 _SECRET_TEXT_TOOLS = {"type_text", "clipboard_write", "create_file"}  # log length + hash, never the text
 # The longest silence a round may have. Tool calls arrive in one piece once the model has written them, so
 # a long call (a part described for a 3D model) is a long quiet spell: the senior model, at 550B, needs
@@ -137,7 +148,9 @@ class Agent:
         rounds = 0
         held: list[str] = []  # first-round sentences that claim an action, kept until we know one ran
         nudged = False
-        self._nudge = None
+        # the user's own words only: a shortcut's stored action is never a question about somebody
+        look_up = bool(_LOOK_UP.search(self._said)) and "ask_web" in self._offered(tier)
+        self._nudge = LOOK_UP if look_up else None
         while True:
             if rounds >= self.cfg.max_tool_rounds:
                 line = f"I seem to be going in circles, {a}."
@@ -160,7 +173,7 @@ class Agent:
                         return
                     self._json_feedback = None
                     for s in reply.feed(text_out):
-                        if rounds == 0 and (held or _CLAIM.match(s)):
+                        if rounds == 0 and (look_up or held or _CLAIM.match(s)):
                             held.append(s)
                         else:
                             yield s
@@ -170,7 +183,7 @@ class Agent:
                         if kind == "text":
                             text_out += value
                             for s in reply.feed(value):
-                                if rounds == 0 and (held or _CLAIM.match(s)):
+                                if rounds == 0 and (look_up or held or _CLAIM.match(s)):
                                     held.append(s)
                                 else:
                                     yield s
@@ -193,6 +206,14 @@ class Agent:
                 return
 
             self._nudge = None
+            if look_up:  # whatever it said first was from memory
+                look_up, held = False, []
+                if not calls:
+                    log.info("answered without looking it up; asking again", extra={"turn_id": self._tid})
+                    reply = SpokenReply(self.cfg.max_spoken_sentences, a)
+                    self._nudge = LOOK_UP
+                    continue
+                reply = SpokenReply(self.cfg.max_spoken_sentences, a)
             if not calls:
                 tail = reply.flush()
                 if rounds == 0 and (held or any(_CLAIM.match(s) for s in tail)):

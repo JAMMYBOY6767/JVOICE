@@ -36,7 +36,7 @@ figure, no film branding. Launcher blades *say* their line to Jarvis, so the saf
 
 They need 3D graphics in a browser engine, so they stay full-screen rooms that open over the HUD, in the same
 frame and colours, with a way back ("Back to Jarvis"). Putting them inside the window itself would need
-Qt's own browser engine (`pyside6-addons`, a large download): not done.
+Qt's own browser engine (`pyside6-webengine` and `pyside6-addons`, about 170 MB): not done.
 
 ## Cost
 

@@ -25,6 +25,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+import psutil
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from jammyvoice.safety.policy import Policy, SafetyClass
@@ -202,8 +203,13 @@ class _Stdio:
         try:
             if p.stdin is not None:
                 p.stdin.close()
-            await asyncio.wait_for(p.wait(), 2)
+            await asyncio.wait_for(p.wait(), 1)
         except (TimeoutError, OSError, ConnectionError):
+            try:  # uvx and venv pythons are a launcher with the real program under it: both must go
+                for child in psutil.Process(p.pid).children(recursive=True):
+                    child.kill()
+            except psutil.Error:
+                pass
             try:
                 p.kill()
                 await asyncio.wait_for(p.wait(), 3)
@@ -365,14 +371,18 @@ class McpManager:
         await self.start(cfg)
 
     async def aclose(self) -> None:
-        for c in self.connections.values():
-            self._drop_tools(c)
-            if c.transport is not None:
+        async def close(c: Connection) -> None:
+            transport, c.transport = c.transport, None
+            if transport is not None:
                 try:
-                    await c.transport.close()
+                    await transport.close()
                 except Exception:  # closing must never raise
                     log.debug("mcp close failed", exc_info=True)
-                c.transport = None
+
+        for c in self.connections.values():
+            self._drop_tools(c)
+        await asyncio.gather(*(close(c) for c in self.connections.values()))
+        for c in self.connections.values():
             if c.status in ("connected", "connecting"):
                 c.status, c.detail = "off", "closed"
         self.on_change()

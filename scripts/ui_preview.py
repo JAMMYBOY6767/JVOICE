@@ -89,6 +89,7 @@ def main() -> None:
         ("compact_music", lambda: (page(-1), wins.showCompact())),
         ("compact_speaking", lambda: (ev("say", "d", text=LONG), ev("state", state="speaking"), level(0, 0.09))),
         ("compact_confirm", lambda: (level(), ev("state", state="confirming"), ev("confirm", "c", readback="Restart the computer, sir?"))),
+        ("compact_song", lambda: (ev("state", state="listening"), ev("state", state="idle"))),
         ("typing", lambda: (ev("state", state="idle"), wins.type_box.show())),
         ("fatal", lambda: (wins.type_box.hide(), wins.showMain(),
                            hub.on_core_event(Event("fatal", None, {"message": "RuntimeError: x. See the logs folder."})))),
@@ -117,6 +118,7 @@ def main() -> None:
     wins.main.resize(w, h)
     QTimer.singleShot(600, step)
     app.exec()
+    wins.dispose()
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 """MCP connections against a real stdio server (tests/fixtures/fake_mcp_server.py, run as a
 child process), and through the real agent, gate and policy."""
 
+import asyncio
 import json
 import sys
 from pathlib import Path
@@ -296,3 +297,30 @@ async def test_the_model_is_told_to_use_a_connected_apps_tools(log_file):
     agent2, *_ = make(script2)
     await run(agent2, "hello")
     assert "Connected apps" not in script2.requests[0]["messages"][0]["content"]  # none connected: no note
+
+
+async def test_closing_a_program_behind_a_launcher_is_quick_and_leaves_nothing():
+    import os
+    import sys
+    import time
+
+    import psutil
+
+    from jammyvoice.tools.mcp import _Stdio
+
+    s = _Stdio([sys.executable, "-c",
+                "import subprocess,sys;subprocess.run([sys.executable,'-c','import time;time.sleep(60)'])"],
+               dict(os.environ))
+    await s.start()
+    kids = []
+    for _ in range(100):
+        kids = psutil.Process(s.proc.pid).children(recursive=True)
+        if len(kids) >= (3 if os.name == "nt" and sys.prefix != sys.base_prefix else 1):
+            break
+        await asyncio.sleep(0.1)
+    assert kids
+    t = time.monotonic()
+    await s.close()
+    assert time.monotonic() - t < 3
+    psutil.wait_procs(kids, timeout=2)
+    assert not [k for k in kids if k.is_running() and k.status() != psutil.STATUS_ZOMBIE]

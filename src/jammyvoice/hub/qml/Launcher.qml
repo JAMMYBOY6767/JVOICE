@@ -6,6 +6,7 @@ import QtQuick.Shapes
 
 Item {
     id: dial
+    objectName: "launcher"
     readonly property var blades: [
         { id: "holodeck", label: "Holodeck", say: "open the holodeck", off: "close the holodeck" },
         { id: "hand_camera", label: "Hand camera", say: "open the hand camera", off: "hand camera off" },

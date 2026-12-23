@@ -58,6 +58,8 @@ class Windows(QObject):
         self._back_to = V.Maximized  # how the command centre was last shown
         self._placed = False
         self._typing_from = 0
+        self._asked = ""  # the question the orb has already come up for
+        self._beside = False  # the orb is up next to the command centre, for a question
         self.qml_problems: list[str] = []
         self.engine = QQmlApplicationEngine()
         self.engine.addImportPath(str(QML))
@@ -93,6 +95,7 @@ class Windows(QObject):
 
     @Slot()
     def showMain(self) -> None:  # noqa: N802
+        self._beside = False
         self.compact.hide()
         self.type_box.hide()
         if not self.main.isVisible() or self.main.visibility() == V.Minimized:
@@ -105,14 +108,18 @@ class Windows(QObject):
     @Slot()
     def showCompact(self) -> None:  # noqa: N802
         """Fold into the orb. It never takes the keyboard from the app you're in."""
+        self._beside = False
         self.main.hide()
+        self._show_orb()
+        self.changed.emit()
+
+    def _show_orb(self) -> None:
         if not self._placed:
             self._placed = True  # after this it stays where you drag it
             g = QGuiApplication.primaryScreen().availableGeometry()
             self.compact.setProperty("rightEdge", g.x() + g.width() - MARGIN)
             self.compact.setProperty("bottomEdge", g.y() + g.height() - MARGIN)
         self.compact.show()
-        self.changed.emit()
 
     @Slot()
     def hideAll(self) -> None:  # noqa: N802
@@ -133,9 +140,19 @@ class Windows(QObject):
         self.main.setVisibility(V.Maximized if self.main.visibility() == V.FullScreen else V.FullScreen)
 
     def _never_ask_unseen(self) -> None:
-        """A yes-or-no question must be on screen, even when you've hidden everything."""
-        if self.hub.confirmText and not self.main.isVisible() and not self.compact.isVisible():
-            self.showCompact()
+        """A yes-or-no question must be on screen, even when you've hidden everything or the command centre
+        is behind another app. The orb is always on top, so it asks; then it goes away again."""
+        q, new = self.hub.confirmText, self.hub.confirmText != self._asked
+        self._asked = q
+        if q and not self.compact.isVisible():
+            if not self.main.isVisible():
+                self.showCompact()
+            elif new and not self.main.isActive():
+                self._beside = True
+                self._show_orb()
+        elif not q and self._beside:
+            self._beside = False
+            self.compact.hide()
 
     # ---------- the microphone ----------
     @Slot(bool)

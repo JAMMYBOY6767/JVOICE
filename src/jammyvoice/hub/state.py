@@ -362,6 +362,8 @@ class HubState(QObject):
             self._feed("mcp", "Connections changed", f"{len(d.get('servers') or [])} MCP servers", True, ts)
             if not replay:
                 self.refresh()
+        elif ev == "open_changed":
+            self.refresh()
         elif ev in ("mic_lost", "mic_restored"):
             self._set(_mic_lost=ev == "mic_lost")  # from history too: it may have gone before the window was up
         elif ev == "error":

@@ -1182,3 +1182,23 @@ async def test_sketchfab_key_is_saved_never_echoed_and_never_logged(tmp_path, mo
     assert a.change_setting("sketchfab_key", "") is None  # clears it
     assert a.settings()["sketchfab_key_set"] is False
     assert "SKETCHFAB" not in (tmp_path / ".env").read_text()
+
+
+async def test_it_says_when_the_holodeck_opens_or_closes_however_that_happened():
+    from types import SimpleNamespace
+
+    from jammyvoice.core.orchestrator import Assistant
+
+    said = []
+    a = SimpleNamespace(hands=None, hud=None, holodeck=SimpleNamespace(is_open=False), emit=said.append)
+    a._open_now = lambda: Assistant._open_now(a)
+    t = asyncio.ensure_future(Assistant._watch_open(a, 0.01))
+    try:
+        await asyncio.sleep(0.05)
+        assert said == []
+        for n, on in ((1, True), (2, False)):
+            a.holodeck.is_open = on
+            await asyncio.sleep(0.1)
+            assert said == ["open_changed"] * n
+    finally:
+        t.cancel()

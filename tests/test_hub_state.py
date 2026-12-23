@@ -179,3 +179,10 @@ def test_the_line_under_the_orb_is_this_answer_only(hub):
 def test_weather_keeps_its_unit(hub):
     hub.on_message({"type": "weather", "place": "Lincoln", "now": 44, "unit": "fahrenheit"})
     assert hub.weather["unit"] == "fahrenheit" and "type" not in hub.weather
+
+
+def test_when_something_opens_or_closes_it_asks_again_what_is_on():
+    sent = []
+    h = HubState(lambda m: sent.append(m) or True)
+    ev(h, "open_changed")
+    assert sent == [{"type": "overview"}]

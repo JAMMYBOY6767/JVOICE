@@ -37,5 +37,6 @@ Column {
         text: w.d.no_town ? "Set your home town to see it here." : w.d.error ? "Couldn't get it. Trying again in a minute." : hub.linked ? "Checking…" : ""
         font.family: Theme.ui; font.pixelSize: Theme.type(13); color: Theme.haze
     }
+    Item { visible: w.d.no_town === true; width: 1; height: Theme.px(4) }
     PillButton { visible: w.d.no_town === true; text: "Set home town"; onClicked: w.setTown() }
 }

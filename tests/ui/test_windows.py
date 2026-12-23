@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 pytest.importorskip("PySide6.QtQuick")
-from PySide6.QtCore import QObject  # noqa: E402
+from PySide6.QtCore import QObject, QPointF  # noqa: E402
 
 from jammyvoice.brain import fastpath  # noqa: E402
 from jammyvoice.core.events import Event  # noqa: E402
@@ -119,6 +119,42 @@ def test_a_question_closes_the_page_in_front_of_it(wins, app):
     ev(wins, "confirm", readback="Restart the computer?")
     app.processEvents()
     assert wins.main.property("page") == -1
+
+
+def test_a_question_behind_another_app_brings_the_orb_up_too(wins, app, monkeypatch):
+    wins.showMain()
+    wins.hub.on_link(True)
+    app.processEvents()
+    monkeypatch.setattr(type(wins.main), "isActive", lambda self: False)
+    ev(wins, "state", state="confirming")
+    ev(wins, "confirm", readback="Restart the computer?")
+    assert wins.main.isVisible() and wins.compact.isVisible()
+    ev(wins, "confirm_done")
+    assert wins.main.isVisible() and not wins.compact.isVisible()
+
+
+@pytest.mark.parametrize("lit", [False, True])
+def test_a_click_on_each_blade_sends_its_own_line(wins, app, lit):
+    import math
+
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    wins.main.resize(1366, 700)
+    wins.main.setVisibility(wins.main.Visibility.Windowed)
+    wins.hub.on_link(True)
+    if lit:
+        wins.hub.on_message({"type": "overview", "running": [{"id": b["id"], "name": "x"} for b in blades()]})
+    app.processEvents()
+    dial = wins.main.findChild(QObject, "launcher")
+    p = dial.property
+    for i, b in enumerate(blades()):
+        a = math.radians(p("first") + (i + 0.5) * p("step"))
+        r = (p("r1") + p("r2")) / 2
+        at = dial.mapToScene(QPointF(p("cx") + r * math.cos(a), p("cy") + r * math.sin(a)))
+        QTest.mouseClick(wins.main, Qt.LeftButton, Qt.NoModifier, QPoint(round(at.x()), round(at.y())))
+        app.processEvents()
+        assert wins.sent[-1] == {"type": "command", "text": b.get("off", b["say"]) if lit else b["say"]}
 
 
 def test_typing_hands_the_keyboard_back_before_it_runs(wins, app):

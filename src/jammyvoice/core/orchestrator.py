@@ -363,6 +363,7 @@ class Assistant:
         self.emit("state", state=self.state.value)
         if self.scheduler is not None:
             self._ticker = asyncio.ensure_future(self._tick_scheduler())
+        self._open_watch = asyncio.ensure_future(self._watch_open())
         if self.cfg.mcp.servers:  # in the background: a slow server never holds up the wake word
             self._mcp_task = asyncio.ensure_future(self.mcp.start(self.cfg.mcp))
         if self.nexus is not None:  # the same: NEXUS being slow or absent never holds anything up
@@ -402,6 +403,8 @@ class Assistant:
     async def aclose(self) -> None:
         if getattr(self, "_ticker", None):
             self._ticker.cancel()
+        if getattr(self, "_open_watch", None):
+            self._open_watch.cancel()
         if getattr(self, "_tutor_task", None):
             self._tutor_task.cancel()
         self.dispatch(T.KILL, source="shutdown")
@@ -2408,6 +2411,22 @@ class Assistant:
         asyncio.ensure_future(go())
 
     # ---------- timers / reminders ----------
+    def _open_now(self) -> tuple[bool, ...]:
+        """Hand mouse, Holodeck, hand camera: on or off."""
+        hands, holo, hud = (getattr(self, n, None) for n in ("hands", "holodeck", "hud"))
+        return (bool(hands is not None and hands.running), bool(holo is not None and holo.is_open),
+                bool(hud is not None and hud.is_open))
+
+    async def _watch_open(self, every_s: float = 0.5) -> None:
+        """Tells the window when one of them opens or closes, however it happened: asked for, its own way
+        out, or its window closed by hand."""
+        was = self._open_now()
+        while True:
+            await asyncio.sleep(every_s)
+            if (now := self._open_now()) != was:
+                was = now
+                self.emit("open_changed")
+
     async def _tick_scheduler(self) -> None:
         while True:
             await asyncio.sleep(SCHEDULER_TICK_S)

@@ -312,10 +312,12 @@ async def test_it_opens_again_after_being_closed_even_by_the_page_or_the_window(
             await c.close()
         elif how == "exit":  # the Exit tab
             c.on_page_event({"type": "exit"})
-            await asyncio.sleep(0.05)
         else:  # Alt+F4
             c.window.alive = False
-            await asyncio.sleep(0.1)
+        for _ in range(200):  # up to 2 s: a busy PC is slow to get round to it
+            if not c.is_open and c.hands.hud_sink is None:
+                break
+            await asyncio.sleep(0.01)
         assert not c.is_open and c.hands.route == "pointer" and c.hands.hud_sink is None
         c.window.alive = True
     assert c.server.started == 1 and len(c.window.opened) == 3

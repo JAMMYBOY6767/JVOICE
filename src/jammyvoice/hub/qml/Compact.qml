@@ -55,7 +55,7 @@ Window {
             spacing: 6
             Text {
                 visible: cw.asking || cw.talking || cw.trouble
-                text: hub.micLost ? "No microphone" : Theme.word(cw.st)
+                text: hub.micLost ? "No microphone" : cw.st === "idle" ? "Jarvis" : Theme.word(cw.st)
                 font.family: Theme.display; font.pixelSize: Theme.lead
                 color: cw.asking ? Theme.amber : cw.trouble ? Theme.ember : Theme.cyan
             }

@@ -235,3 +235,11 @@ def test_tutorial_stop_phrases(text):
 def test_ordinary_questions_are_not_tutorials(text):
     r = m(text)
     assert not (isinstance(r, FastIntent) and r.tool.startswith("tutorial"))
+
+
+def test_a_model_of_something_is_a_3d_model():
+    from jammyvoice.brain.fastpath import match
+
+    assert match("make me a model of a chess piece", set()).tool == "model_3d"
+    got = match("make me a playlist of model songs", set())
+    assert got is None or got.tool != "model_3d"

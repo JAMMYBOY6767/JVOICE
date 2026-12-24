@@ -679,7 +679,7 @@ def _cad(text: str, t: str) -> FastIntent | None:
             return FastIntent("model_3d_edit", {"change": raw[:600]})
     mo = _CAD_MAKE.fullmatch(t)
     if mo and not _CAD_NOT.match(mo.group("d")) and not mo.group("d").startswith(("it ", "that ")):
-        if _CAD_UNIT.search(mo.group("d")) or _CAD_3D.search(t):
+        if _CAD_UNIT.search(mo.group("d")) or _CAD_3D.search(t) or re.match(r"(?:a|an) (?:\w+ ){0,3}model of ", mo.group("d")):
             return FastIntent("model_3d", {"description": raw[:600]})
     return None
 

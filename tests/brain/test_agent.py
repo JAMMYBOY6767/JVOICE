@@ -368,3 +368,46 @@ async def test_which_questions_are_looked_up(text, looks):
     agent, *_ = with_web(script)
     await run(agent, text)
     assert ("ask_web" in script.requests[0]["messages"][-1]["content"]) is looks
+
+
+# ---------- a call written as words, and work that isn't happening ----------
+@pytest.mark.parametrize("written", [
+    '{ "tool": "volume_set", "args": { "level": 40 } }',
+    '```json\n{"name": "volume_set", "arguments": {"level": 40}}\n```',
+    '{"type": "function", "function": {"name": "volume_set", "arguments": "{\\"level\\": 40}"}}'])
+async def test_a_call_written_as_text_is_run_not_read_out(written):
+    pieces = [TextDelta(written[i:i + 5]) for i in range(0, len(written), 5)] + [Done("stop")]
+    script = Script(pieces, say("Volume at 40, sir."))
+    agent, w, *_ = make(script)
+    out = await run(agent, "volume to forty please")
+    assert w.ran == [("volume_set", {"level": 40})]
+    assert out[-1] == "Volume at 40, sir." and "{" not in " ".join(out)
+
+
+async def test_a_written_call_still_goes_through_the_gate():
+    script = Script(say('{"tool": "format_disk", "args": {"drive": "C"}}'), say("I can't do that, sir."))
+    agent, w, *_ = make(script)
+    assert await run(agent, "format my disk") == ["I can't do that, sir."] and w.ran == []
+
+
+async def test_an_answer_with_braces_is_still_said():
+    agent, w, *_ = make(Script(say("A set is written {1, 2, 3}, sir.")))
+    assert "{1, 2, 3}" in " ".join(await run(agent, "how do you write a set")) and w.ran == []
+
+
+@pytest.mark.parametrize("fib", [
+    "The chess queen model is being crafted now - it should appear in your folder shortly.",
+    "Not quite yet, sir - the model is still rendering.",
+    "Not quite yet, sir - the model is still being generated and will be ready in a few moments.",
+    "I'll open it the moment it's ready in your Jarvis 3D folder."])
+async def test_made_up_progress_is_never_said_it_does_the_thing(fib):
+    script = Script(say(fib), call("volume_set", '{"level": 40}'), say("There we are, sir."))
+    agent, w, *_ = make(script)
+    assert await run(agent, "has it finished?") == ["There we are, sir."] and w.ran
+
+
+async def test_ordinary_talk_is_not_taken_for_progress():
+    line = "The sun is still burning, and the universe is now about 14 billion years old."
+    script = Script(say(line))
+    agent, *_ = make(script)
+    assert await run(agent, "tell me about the sun") == [line] and len(script.requests) == 1

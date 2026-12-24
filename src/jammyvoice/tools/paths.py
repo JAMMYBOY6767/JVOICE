@@ -42,6 +42,8 @@ def resolve_under_roots(raw: str, roots: list[Path]) -> Path:
     raw = os.path.expandvars(os.path.expanduser(raw.strip().strip('"')))
     p = Path(raw)
     candidates = [p] if p.is_absolute() else [r / p for r in roots]
+    if not p.is_absolute() and p.parts:  # "Documents/Jarvis 3D": the first part names a root itself
+        candidates += [r.joinpath(*p.parts[1:]) for r in roots if r.name.lower() == p.parts[0].lower()]
     for c in candidates:
         real = c.resolve()  # follows .., symlinks and junctions
         if any(_inside(real, r) for r in roots):
@@ -110,3 +112,31 @@ def find_files(query: str, roots: list[Path], limit: int = 5, budget_s: float = 
                 break
     hits.sort(key=lambda t: t[0], reverse=True)
     return [p for _, p in hits[:limit]]
+
+
+def find_folder(name: str, roots: list[Path], budget_s: float = 3.0, max_entries: int = 200_000) -> Path | None:
+    """The folder with this name ("jarvis 3d folder"), the nearest to a root first. None if there isn't one."""
+    def key(s: str) -> str:
+        return "".join(ch for ch in s.lower() if ch.isalnum())
+
+    last = Path(name.strip().strip('"')).name.strip()
+    want = {key(last), key(last.lower().removeprefix("my ").removesuffix(" folder"))} - {""}
+    seen, deadline, level = 0, time.monotonic() + budget_s, list(roots)
+    while level and want:
+        below: list[Path] = []
+        for folder in level:
+            try:
+                with os.scandir(folder) as it:
+                    subs = sorted((e for e in it if e.is_dir(follow_symlinks=False)), key=lambda e: e.name.lower())
+            except OSError:
+                continue
+            for e in subs:
+                seen += 1
+                if key(e.name) in want and any(_inside(Path(e.path).resolve(), r) for r in roots):
+                    return Path(e.path)
+                if e.name.lower() not in SKIP_DIRS and not e.name.startswith("."):
+                    below.append(Path(e.path))
+            if seen > max_entries or time.monotonic() > deadline:
+                return None
+        level = below
+    return None

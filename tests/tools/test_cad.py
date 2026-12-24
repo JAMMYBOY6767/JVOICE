@@ -14,11 +14,17 @@ difference() { cube([length, 12, 10]); translate([length/2, 6, -1]) cylinder(d=c
 """
 
 
+def _box(z, inside_out=False, size=(1, 1, 1)):
+    v = [(x * size[0], y * size[1], z + h * size[2]) for h in (0, 1) for y in (0, 1) for x in (0, 1)]
+    faces = [(0, 2, 1), (1, 2, 3), (4, 5, 6), (5, 7, 6), (0, 1, 4), (1, 5, 4),
+             (2, 6, 3), (3, 6, 7), (0, 4, 2), (2, 4, 6), (1, 3, 5), (3, 7, 5)]
+    return "".join("facet normal 0 0 0\nouter loop\n" + "".join(
+        "vertex %g %g %g\n" % v[i] for i in (f[::-1] if inside_out else f)) + "endloop\nendfacet\n" for f in faces)
+
+
 def box_stl(x: float, y: float, z: float) -> str:
-    """An ASCII STL whose bounding box is x by y by z (two facets are enough for the box)."""
-    return (f"solid t\n facet normal 0 0 1\n  outer loop\n   vertex 0 0 0\n   vertex {x} 0 0\n   vertex {x} {y} 0\n"
-            f"  endloop\n endfacet\n facet normal 0 0 1\n  outer loop\n   vertex 0 0 {z}\n   vertex {x} {y} {z}\n"
-            f"   vertex 0 {y} {z}\n  endloop\n endfacet\nendsolid t\n")
+    """An ASCII STL of a solid box, x by y by z."""
+    return "solid t\n" + _box(0, size=(x, y, z)) + "endsolid t\n"
 
 
 class FakeOpenSCAD:
@@ -418,3 +424,45 @@ def test_machina_requests_name_their_part():
     assert hit.tool == "model_3d_edit" and hit.args == {"change": "make the hole 6.5 mm", "model": "Cable Clip (2)"}
     hit = match("Make a 3D model: a 40 mm cable clip for a 6 mm cable", set())
     assert hit.tool == "model_3d" and "40 mm" in hit.args["description"]
+
+
+def test_floating_pieces_are_counted_but_a_hollow_is_not(tmp_path):
+    from jammyvoice.tools.cad import floating_pieces
+
+    f = tmp_path / "a.stl"
+    for body, n in ((_box(0), 0), (_box(0) + _box(5), 1), (_box(0) + _box(5) + _box(9), 2),
+                    (_box(0) + _box(5, inside_out=True), 0)):
+        f.write_text("solid x\n" + body + "endsolid x\n")
+        assert floating_pieces(f) == n
+    assert floating_pieces(tmp_path / "missing.stl") == 0
+
+
+class FloatingOpenSCAD(FakeOpenSCAD):
+    """A file that says "float" comes out as a box with another hanging over it."""
+
+    def run(self, argv, timeout):
+        self.runs.append(argv)
+        code = Path(argv[-1]).read_text()
+        if "broken" in code:
+            return 1, "ERROR: Parser error in line 3: syntax error"
+        Path(argv[argv.index("-o") + 1]).write_text(
+            "solid t\n" + _box(0) + (_box(5) if "float" in code else "") + "endsolid t\n")
+        return 0, ""
+
+
+async def test_a_design_with_floating_pieces_is_done_again(tmp_path):
+    fake = FloatingOpenSCAD()
+    a, asked = _assistant(tmp_path, fake, ["```openscad\n// title: Queen\n// float\ncube(1);\n```",
+                                           "```openscad\n// title: Queen\ncube(1);\n```"])
+    res = await _call(a, "model_3d", {"description": "a chess queen"})
+    assert res.ok and "isn't joined" not in res.say and "float in the air" in asked[1][1]
+    assert "float" not in (tmp_path / "Jarvis 3D" / "Queen.scad").read_text()
+
+
+async def test_the_one_that_did_render_is_kept_and_he_owns_up(tmp_path):
+    fake = FloatingOpenSCAD()
+    a, _ = _assistant(tmp_path, fake, ["```openscad\n// title: Queen\n// float\ncube(1);\n```"]
+                      + ["```openscad\n// title: Queen\n// broken\ncube(1);\n```"] * 2)
+    res = await _call(a, "model_3d", {"description": "a chess queen"})
+    assert res.ok and "isn't joined on properly" in res.say and len(fake.opened) == 1
+    assert "float" in (tmp_path / "Jarvis 3D" / "Queen.scad").read_text()

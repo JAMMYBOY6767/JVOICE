@@ -45,7 +45,7 @@ brain:
       reasoning_off_prompt: ""
       reasoning: false
     ultra:                  # tier 2: hard questions (phase 1: Ultra 3, 447 ms to first word)
-      id: ""                # "" = NVIDIA_MODEL from .env
+      id: "nvidia/nemotron-3.5-super-vl-120b-a12b"  # "" = NVIDIA_MODEL from .env (Ultra left the free service in Dec 2026)
       tool_mode: native
       reasoning_switch: kwargs
       reasoning_on_prompt: ""

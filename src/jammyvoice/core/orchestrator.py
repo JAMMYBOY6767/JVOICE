@@ -1598,8 +1598,11 @@ class Assistant:
                                   f"I can't find OpenSCAD on this PC, {a}. Once it's installed I can make models.")
             early(f"Designing it now, {a}. Big models can take a few minutes.")
             ask, path, done = request, None, None
+            usable: tuple[str, C.Rendered, int] | None = None  # rendered, but with pieces hanging in the air
+            floats = 0
             try:
-                for attempt in range(2):  # one more go with OpenSCAD's errors when the first doesn't render
+                was = await blocking(C.floating_pieces, old.with_suffix(".stl")) if old is not None else 0
+                for attempt in range(3):  # more goes with OpenSCAD's errors when it doesn't render or join up
                     try:
                         reply = await self._ask_senior(system, ask, C.MAX_TOKENS)
                     except Exception:  # noqa: BLE001
@@ -1623,11 +1626,22 @@ class Assistant:
                             return ToolResult(False, {}, f"I couldn't save the model in {cad.folder.name}, {a}.")
                         done = await blocking(cad.render, path)
                         if done.ok:
-                            break
-                        problem = done.errors
+                            floats = await blocking(C.floating_pieces, done.stl)
+                            if floats <= was:
+                                break
+                            if usable is None or floats < usable[2]:
+                                usable = (code, done, floats)
+                            problem = (f"it renders, but {floats} piece(s) float in the air, joined to nothing. Work "
+                                       "out the heights again so each shape sinks into the one below it")
+                        else:
+                            problem = done.errors
                     log.info("model_3d: try failed", extra={"attempt": attempt + 1, "problem": problem[:300]})
                     ask = (f"{request}\n\nYour last code failed: {problem}\nThe code was:\n```openscad\n{code}\n```\n"
                            "Fix it and reply with the whole file again.")
+                if usable is not None and not (done.ok and floats <= usable[2]):
+                    # out of goes: back to the best that did render, and he says what's wrong with it
+                    await blocking(cad.rewrite, path, usable[0])
+                    done, floats = await blocking(cad.render, path), usable[2]
             except asyncio.CancelledError:  # "stop" or a barge-in: end the render, leave no half-made model
                 cad.stop()  # not awaited: a second cancel mustn't leave the render running
                 if path is not None:
@@ -1652,6 +1666,8 @@ class Assistant:
             said = re.sub(r"\s*\(\d+\)$", "", title).lower()  # "Cable Clip (2)" is still the cable clip
             line = (f"Done, {a}: the {said} is now {size}.{opened}" if old is not None
                     else f"Here's your {said}, {a}: {size}.{opened}")
+            if floats > was:
+                line += " I'm afraid part of it isn't joined on properly. Ask me to try again before you print it."
             return ToolResult(True, {"title": title, "scad": str(path), "stl": str(done.stl),
                                      "size_mm": [round(v, 2) for v in done.size]}, line, show=str(done.stl))
 

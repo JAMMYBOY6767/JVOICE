@@ -79,3 +79,17 @@ def test_find_files(tree):
     assert [h.name for h in hits] == ["Resume 2026.pdf"]
     assert find_files("resume 2026", [root]) and not find_files("resume 1999", [root])
     assert not find_files("keys", [root])  # outside the root
+
+
+def test_a_folder_is_found_by_its_name_or_from_its_root(tmp_path):
+    from jammyvoice.tools.paths import find_folder, resolve_under_roots
+
+    docs = tmp_path / "Documents"
+    (docs / "Jarvis 3D").mkdir(parents=True)
+    (docs / "work" / "Plans").mkdir(parents=True)
+    roots = [docs]
+    assert resolve_under_roots("Documents/Jarvis 3D", roots) == (docs / "Jarvis 3D").resolve()
+    for said in ("Jarvis 3D", "jarvis3d", "my Jarvis 3D folder", "Documents/jarvis 3d"):
+        assert find_folder(said, roots) == docs / "Jarvis 3D", said
+    assert find_folder("plans", roots) == docs / "work" / "Plans"
+    assert find_folder("nothing here", roots) is None and find_folder("..", roots) is None

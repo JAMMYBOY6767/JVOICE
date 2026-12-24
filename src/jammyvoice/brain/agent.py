@@ -18,7 +18,7 @@ from datetime import datetime
 from pydantic import BaseModel
 
 from jammyvoice.brain.client import BrainError, TextDelta, ToolCallDelta
-from jammyvoice.brain.json_actions import JSON_INSTRUCTIONS, FinalText, ParseError, parse_action
+from jammyvoice.brain.json_actions import JSON_INSTRUCTIONS, FinalText, ParseError, parse_action, written_calls
 from jammyvoice.brain.memory import SessionMemory
 from jammyvoice.brain.prompts import request_options, system_prompt
 from jammyvoice.brain.router import Route
@@ -55,7 +55,18 @@ _CLAIM = re.compile(
     r"(?:playing|opening|opened|launching|launched|starting|started|removed|deleted|created|made|changed|updated|"
     r"edited|turned|queued|added|liked|skipped|paused|closed|muted|saved|set up|shuffling|resumed|stopped|pausing|stopping|resuming|skipping|muting|closing|deleting|removing|creating|changing|setting|turning|queuing|queueing|liking|saving)\b",
     re.I)
-NUDGE = ("You did not call any tool, so nothing happened. If the user asked for an action, call the right tool now; "
+# "The model is still rendering": tools finish before they answer, so with no tool called nothing is going on
+_PENDING = re.compile(
+    r"\b(?:still|now|currently|almost|nearly|just|not quite)\b.{0,60}\b(?:being (?:\w+ly )?(?:made|crafted|generated|"
+    r"rendered|created|built|designed|prepared|printed|processed)|rendering|generating|processing|finishing|"
+    r"crafting|designing|building it|working on (?:it|that|your))\b"
+    r"|\bbeing (?:made|crafted|generated|rendered|created|built|designed)\b.{0,20}\b(?:now|as we speak|right now)\b"
+    r"|\b(?:it'?ll|it will|it should|will|should) (?:be ready|appear|be done|be finished)\b.{0,60}"
+    r"\b(?:shortly|soon|moments?|minutes?)\b"
+    r"|\bi(?:'ll| will| certainly will)\b.{0,30}\b(?:the moment|when|once|as soon as) it(?:'s| is) (?:ready|done|finished)\b",
+    re.I)
+NUDGE = ("You did not call any tool, so nothing happened, and nothing is running in the background. If the user is "
+         "waiting for something you said you were making, it was never started: call the tool for it now. If the user asked for an action, call the right tool now; "
          "if none fits, say you can't do that. Never say you did something you did not do.")
 # Asked who someone is, or told "no, I mean...": the model's memory is the wrong place to look. The fast one
 # would sooner invent an answer than search, so nothing it says is spoken until it has looked.
@@ -85,6 +96,10 @@ MCP_NOTE = ("\nConnected apps ({apps}): to do something in one, use its mcp__<ap
             "and stop; never try the same thing another way.")
 DESK_MUSIC = frozenset({"spotify_play", "spotify_queue", "spotify_shuffle", "spotify_like", "spotify_now_playing",
                         "dj_play", "dj_why", "media"})
+
+
+def _claims(sentence: str) -> bool:
+    return bool(_CLAIM.match(sentence) or _PENDING.search(sentence))
 
 
 @dataclass(frozen=True)
@@ -173,22 +188,39 @@ class Agent:
                         return
                     self._json_feedback = None
                     for s in reply.feed(text_out):
-                        if rounds == 0 and (look_up or held or _CLAIM.match(s)):
+                        if rounds == 0 and (look_up or held or _claims(s)):
                             held.append(s)
                         else:
                             yield s
                 else:
                     text_out, calls = "", []
+                    braces = ""  # from the first "{" on: perhaps a tool call written out as words
                     async for kind, value in self._native_round(slot, tier, reasoning):
                         if kind == "text":
+                            if braces or "{" in value:
+                                before, brace, after = ("", "", value) if braces else value.partition("{")
+                                braces += brace + after
+                                value = before
                             text_out += value
                             for s in reply.feed(value):
-                                if rounds == 0 and (look_up or held or _CLAIM.match(s)):
+                                if rounds == 0 and (look_up or held or _claims(s)):
                                     held.append(s)
                                 else:
                                     yield s
                         else:
                             calls = value
+                    if braces and not calls:
+                        calls = written_calls(braces)
+                        if calls:
+                            log.info("tool call written as text; running it", extra={
+                                "turn_id": self._tid, "tools": [c.name for c in calls]})
+                        else:  # just an answer with a brace in it
+                            text_out += braces
+                            for s in reply.feed(braces):
+                                if rounds == 0 and (look_up or held or _claims(s)):
+                                    held.append(s)
+                                else:
+                                    yield s
             except _RoundFailed as rf:
                 e = rf.err
                 log.warning("brain error", extra={"turn_id": self._tid, "kind": e.kind, "model": slot.id})
@@ -216,7 +248,7 @@ class Agent:
                 reply = SpokenReply(self.cfg.max_spoken_sentences, a)
             if not calls:
                 tail = reply.flush()
-                if rounds == 0 and (held or any(_CLAIM.match(s) for s in tail)):
+                if rounds == 0 and (held or any(_claims(s) for s in tail)):
                     if not nudged:
                         nudged = True
                         log.info("claimed an action without a tool; asking again", extra={"turn_id": self._tid})

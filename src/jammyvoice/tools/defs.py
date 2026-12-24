@@ -20,7 +20,7 @@ from jammyvoice.config.schema import AppConfig
 from jammyvoice.tools import args as A
 from jammyvoice.tools.platform.base import Platform
 from jammyvoice.tools.apps import AppIndex
-from jammyvoice.tools.paths import PathDenied, expand_roots, find_files, is_runnable, new_path, resolve_under_roots
+from jammyvoice.tools.paths import PathDenied, expand_roots, find_files, find_folder, is_runnable, new_path, resolve_under_roots
 from jammyvoice.tools.power import COUNTDOWN_S, PowerControl
 from jammyvoice.tools.registry import Registry, Tool, ToolResult
 from jammyvoice.tools.scheduler import Scheduler, say_span
@@ -381,7 +381,11 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
     async def open_folder(x: A.OpenPath) -> ToolResult:
         p = _resolve(x.path)
         if isinstance(p, ToolResult):
-            return p
+            found = None if ".." in x.path or Path(x.path).is_absolute() else \
+                await asyncio.get_running_loop().run_in_executor(None, find_folder, x.path, roots)
+            if found is None:
+                return p
+            p = found
         if not p.is_dir():
             p = p.parent  # "open the folder with my resume"
         await run(platform.launch, str(p))
@@ -542,7 +546,8 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
         Tool("find_files", f"Find files or folders by name in the user's folders ({where}). Newest first.",
              A.FindFiles, find, untrusted_output=True),
         Tool("open_file", "Open a document by full path (from find_files) or a path inside the user's folders.", A.OpenPath, open_file),
-        Tool("open_folder", "Open a folder in Explorer, by path (a file path opens its folder).", A.OpenPath, open_folder),
+        Tool("open_folder", "Open a folder in Explorer, by its name ('Jarvis 3D') or path (a file path opens its "
+             "folder). Finds it itself: no need for find_files or open_app first.", A.OpenPath, open_folder),
         Tool("create_file", f"Create a NEW text file (txt, md, csv, json, html...) with the given text, in the user's "
              f"folders ({where}). Never overwrites: an existing name gets a number.", A.CreateFile, create_file),
         Tool("create_folder", f"Create a new folder in the user's folders ({where}).", A.CreateFolder, create_folder),

@@ -411,3 +411,11 @@ async def test_ordinary_talk_is_not_taken_for_progress():
     script = Script(say(line))
     agent, *_ = make(script)
     assert await run(agent, "tell me about the sun") == [line] and len(script.requests) == 1
+
+
+async def test_the_manner_note_goes_with_the_question_and_is_not_remembered():
+    script = Script(say("Four."))
+    agent, *_ = make(script)
+    agent.cfg = agent.cfg.model_copy(update={"sarcasm": 90})
+    await run(agent, "what's two and two")
+    assert "Note on manner" in str(script.requests[0]) and "Note on manner" not in str(agent.memory.window())

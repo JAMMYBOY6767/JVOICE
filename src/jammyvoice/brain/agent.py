@@ -20,6 +20,7 @@ from pydantic import BaseModel
 from jammyvoice.brain.client import BrainError, TextDelta, ToolCallDelta
 from jammyvoice.brain.json_actions import JSON_INSTRUCTIONS, FinalText, ParseError, parse_action, written_calls
 from jammyvoice.brain.memory import SessionMemory
+from jammyvoice.brain.manner import Sirs, reminder
 from jammyvoice.brain.prompts import request_options, system_prompt
 from jammyvoice.brain.router import Route
 from jammyvoice.brain.spoken import SpokenReply
@@ -265,7 +266,7 @@ class Agent:
                 if reply.full_text:
                     self.memory.add({"role": "assistant", "content": reply.full_text})
                 if reply.screen_text:
-                    self.emit(Event("show", self._tid, {"text": reply.screen_text}))
+                    self.emit(Event("show", self._tid, {"text": Sirs(a)(reply.screen_text, 0 if self.cfg.sir == 0 else 100)}))
                 return
 
             for s in held:
@@ -327,6 +328,10 @@ class Agent:
         self.memory.set_system({"role": "system", "content": prompt})
         self.last_extra_body = opts.get("extra_body")
         messages = self.memory.window()
+        if manner := reminder(self.cfg, self._text):  # on a copy: it's never kept in memory
+            i = next((i for i in range(len(messages) - 1, -1, -1) if messages[i].get("role") == "user"), None)
+            if i is not None:
+                messages = [*messages[:i], {**messages[i], "content": f"{messages[i]['content']}{manner}"}, *messages[i + 1:]]
         if self._nudge:
             messages = messages + [{"role": "user", "content": self._nudge}]
         return messages, self.last_extra_body
@@ -358,6 +363,7 @@ class Agent:
 
     _json_feedback: str | None = None
     _nudge: str | None = None
+    _text: str = ""  # what the user said this turn
 
     async def _json_round(self, slot: ModelSlot, tier: int, reasoning: bool):
         messages, extra = self._prepare(slot, tier, reasoning, json_mode=True)

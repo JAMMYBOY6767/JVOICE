@@ -1217,3 +1217,32 @@ async def test_who_is_goes_to_the_model_when_wikipedia_hasnt_got_them():
     await until(lambda: a._turn is not None and a._turn.done(), 5)
     assert c.calls and "witty alien" in str(a.memory.window())
     assert "Wikipedia has nothing" not in str(a.memory.window())
+
+
+async def test_the_personality_sliders(tmp_path):
+    a = make()
+    a.root = tmp_path
+    (tmp_path / "config.yaml").write_text("brain:\n  address: sir\n")
+    assert {"humour", "sarcasm", "sophistication", "sir"} <= set(a.settings())
+    assert a.change_setting("sarcasm", 80) is None and a.agent.cfg.sarcasm == 80  # the agent reads the same one
+    assert a.change_setting("sir", 0.0) is None and a.settings()["sir"] == 0
+    for bad in (101, -1, "lots", True, None):
+        assert "0 to 100" in a.change_setting("humour", bad)
+    saved = (tmp_path / "config.yaml").read_text()
+    assert "sarcasm: 80" in saved and "sir: 0" in saved and "address: sir" in saved
+    assert a._ack_lines() == ["Yes?", "Yes?", "You rang?", "At your service."]
+
+
+async def test_no_sir_reaches_the_voice_or_the_screen_when_its_off():
+    a = make()
+    a._loop = __import__("asyncio").get_running_loop()
+    heard, shown = [], []
+    real = a.tts.synthesize
+    a.tts.synthesize = lambda s: heard.append(s) or real(s)
+    emit = a.emit
+    a.emit = lambda t, tid=None, **d: (shown.append(d["text"]) if t == "say" else None, emit(t, tid, **d))
+    a.set_manner("sir", 0)
+    from jammyvoice.core.latency import TurnTimer
+
+    await a._speak_lines("t", TurnTimer("t"), ["Sir, your timer is done.", "It's four, sir."])
+    assert shown == ["Your timer is done.", "It's four."] and "It's four." in heard

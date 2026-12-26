@@ -29,6 +29,7 @@ from jammyvoice.audio.capture import MicStream
 from jammyvoice.audio.endpointer import Endpointer
 from jammyvoice.audio.gate import MicGate
 from jammyvoice.audio.playback import Player
+from jammyvoice.brain.manner import SLIDERS, Sirs
 from jammyvoice.brain.agent import Agent, ModelSlot, log_action
 from jammyvoice.brain.client import LLMClient
 from jammyvoice.brain.fastpath import FastIntent, KillIntent, classify_confirm, normalise
@@ -37,6 +38,7 @@ from jammyvoice.brain.router import Route, route
 from jammyvoice.config.loader import Secrets
 from jammyvoice.config.edit import set_mcp, set_values
 from jammyvoice.config.schema import AppConfig
+from jammyvoice.core.lines import Voice
 from jammyvoice.core.events import Event, EventBus
 from jammyvoice.core.latency import FIRST_AUDIO, FIRST_TOKEN, ROUTED, SPEECH_END, STT_DONE, TurnTimer
 from jammyvoice.core.greeting import welcome
@@ -85,6 +87,9 @@ COMMON_NAMES = ("Spotify", "Minecraft", "Fortnite", "Roblox", "Steam", "Discord"
 FRAME_MS = 32  # 512 samples at 16 kHz
 ACK_WAIT_S = 0.6  # quiet this long after "hey jarvis" -> say "Sir?"; a comma pause is ~0.4 s
 VOICED_KEEP, VOICED_CHARS = 64, 120  # short lines kept voiced in memory (about 8 MB at most)
+# everyday jobs he may add a dry remark to when the humour or sarcasm slider is up; never anything serious
+QUIP_AFTER = frozenset({"volume_set", "volume_step", "mute", "media", "open_app", "focus_app", "close_app", "open_folder",
+                        "spotify_play", "timer_set", "screenshot", "time_now"})
 HOLD_S = 0.8  # an action slower than this says "One moment, sir." first (the line is made at start)
 ACK_TAIL_S = 0.15  # mic stays shut this long after our ack ends
 REPLY_TAIL_S = 0.30  # ...and this long after a reply ends (room echo, output buffer)
@@ -202,6 +207,8 @@ class Assistant:
         self.web_home = cfg.web.home  # the weather's town; the settings window can change it
         self.speak = cfg.tts.speak  # False: answers on screen only
         self.speed = cfg.tts.speed
+        self.sirs = Sirs(cfg.brain.address)
+        self.manner = Voice(cfg.brain.address, manner=lambda: (cfg.brain.humour, cfg.brain.sarcasm))
         if vision is None and root is not None and not server:
             from jammyvoice.brain.vision import Vision
 
@@ -392,13 +399,21 @@ class Assistant:
             key = self.secrets.elevenlabs_api_key
             self.tts = make_tts(self.cfg.tts, key.get_secret_value() if key else None, self.root / "models")
             log.info("voice", extra={"tts": getattr(self.tts, "name", "piper")})
-        self._ack = [self.tts.synthesize(p) for p in self.cfg.brain.ack_phrases]  # pre-rendered once
+        self._ack = [self.tts.synthesize(p) for p in self._ack_lines()]  # pre-rendered once
         self._load_holds()
+
+    def _ack_lines(self) -> list[str]:
+        """"Sir?" and friends, with as many "sir"s as the slider allows."""
+        sirs = Sirs(self.cfg.brain.address)
+        return [sirs(p, self.cfg.brain.sir) for p in self.cfg.brain.ack_phrases]
 
     def _load_holds(self) -> None:
         a = self.cfg.brain.address
         self._holds = [f"One moment, {a}.", f"Right away, {a}.", f"Just a moment, {a}."]
-        self._canned = {h: self.tts.synthesize(h) for h in self._holds}
+        lines = set(self._holds)
+        if self.cfg.brain.sir < 100:
+            lines |= {Sirs(a)(h, 0) for h in self._holds}
+        self._canned = {h: self.tts.synthesize(h) for h in lines}
 
     async def aclose(self) -> None:
         if getattr(self, "_ticker", None):
@@ -856,6 +871,7 @@ class Assistant:
         sp = getattr(self, "spotify", None)
         return {"input": getattr(self.mic, "device", None), "output": getattr(self.player, "device", None),
                 "inputs": ins, "outputs": outs, "speed": self.speed, "speak": self.speak,
+                **{k: getattr(self.cfg.brain, k) for k in SLIDERS},
                 "home": self.web_home or "", "hearing": hearing_of(self.stt_cfg),
                 "spotify_control": self.spotify_control, "spotify_connected": bool(sp is not None and sp.connected),
                 "startup": startup, "sketchfab_key_set": bool(self.sketchfab_key())}
@@ -883,6 +899,10 @@ class Assistant:
                 self.set_speed(float(value))
             except (TypeError, ValueError):
                 return "speed must be a number"
+        elif key in SLIDERS:
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 100:
+                return f"{key} must be 0 to 100"
+            self.set_manner(key, round(value))
         elif key == "speak":
             self.set_speak(value is True)
         elif key == "home":
@@ -1303,6 +1323,9 @@ class Assistant:
             # headlines etc. are outside text: the next turn's model sees them as data, never as orders
             said = wrap_untrusted(intent.tool, said)
         self.memory.add({"role": "assistant", "content": said})
+        if res.ok and res.say and intent.tool in QUIP_AFTER and not res.say.rstrip().endswith("?"):
+            quip = self.manner.aside()  # not kept in memory: the model would copy it
+            return f"{res.say} {quip}" if quip else res.say
         return res.say
 
     # ---------- settings window ----------
@@ -1326,8 +1349,16 @@ class Assistant:
 
     async def _rerender_acks(self) -> None:
         tts = self.tts
-        self._ack = await self._loop.run_in_executor(None, lambda: [tts.synthesize(p) for p in self.cfg.brain.ack_phrases])
+        self._ack = await self._loop.run_in_executor(None, lambda: [tts.synthesize(p) for p in self._ack_lines()])
         await self._loop.run_in_executor(None, self._load_holds)
+
+    def set_manner(self, key: str, level: int, save: bool = True) -> None:
+        """Loop thread. One of the "how he talks" sliders: heard from the next reply."""
+        setattr(self.cfg.brain, key, level)
+        if key == "sir" and self.tts is not None:
+            asyncio.ensure_future(self._rerender_acks())
+        if save:
+            self._save("brain", {key: level})
 
     def set_speak(self, on: bool, save: bool = True) -> None:
         """Loop thread. False: answers on screen only."""
@@ -1434,7 +1465,6 @@ class Assistant:
     def _register_fun(self) -> None:
         """After Hours: the DJ, Music Roulette and the arcade."""
         from jammyvoice.arcade.games import Arcade
-        from jammyvoice.core.lines import Voice
         from jammyvoice.music.dj import DJ
         from jammyvoice.music.port import MusicPort
         from jammyvoice.music.taste import Taste
@@ -1442,7 +1472,7 @@ class Assistant:
 
         a = self.cfg.brain.address
         self.taste = Taste(self.root / "data" / "taste.json" if self.root is not None else None)
-        voice = Voice(a)
+        voice = self.manner
         port = MusicPort(self.registry)
         self.dj = DJ(self._ask_fast, port, self.taste, voice)
         self.arcade = Arcade(self._ask_fast, port, self.taste, voice)
@@ -2606,7 +2636,7 @@ class Assistant:
             try:
                 while (item := await sentences.get()) is not None:
                     s, played = item if isinstance(item, tuple) else (item, None)
-                    s = clean_for_speech(s)
+                    s = self.sirs(clean_for_speech(s), self.cfg.brain.sir)
                     if s and not (self.speak or always or played is not None):
                         self.emit("say", tid, text=s)  # text mode: on screen only
                     elif s:

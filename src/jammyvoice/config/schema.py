@@ -72,6 +72,11 @@ class BrainModels(_S):
 
 class BrainConfig(_S):
     address: str = "sir"
+    # how he talks, 0 to 100 (sliders in Settings; see brain/manner.py)
+    humour: int = Field(50, ge=0, le=100)
+    sarcasm: int = Field(50, ge=0, le=100)
+    sophistication: int = Field(75, ge=0, le=100)
+    sir: int = Field(100, ge=0, le=100)  # how often he says "sir"
     models: BrainModels = BrainModels()
     complexity_keywords: list[str] = ["explain", "compare", "plan", "write", "why"]
     think_harder_phrases: list[str] = ["think harder", "think carefully"]

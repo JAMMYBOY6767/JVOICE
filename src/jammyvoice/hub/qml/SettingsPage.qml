@@ -29,6 +29,56 @@ Glass {
         color: Theme.frost
     }
 
+    // one "how he talks" slider, 0 to 100
+    component Manner: RowLayout {
+        id: row
+        required property string key
+        required property string label
+        required property string low
+        required property string high
+        Layout.fillWidth: true
+        spacing: 12
+        Label {
+            text: row.label
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 0
+            Slider {
+                id: level
+                Layout.fillWidth: true
+                from: 0; to: 100; stepSize: 5
+                enabled: page.ready
+                value: page.s[row.key] !== undefined ? page.s[row.key] : 50
+                onMoved: levelSave.restart()
+                Accessible.name: row.label
+                background: Rectangle {
+                    x: level.leftPadding; y: level.topPadding + level.availableHeight / 2 - height / 2
+                    width: level.availableWidth; height: 4; radius: 2
+                    color: Qt.rgba(1, 1, 1, 0.08)
+                    Rectangle { width: level.visualPosition * parent.width; height: parent.height; radius: 2; color: Theme.cyan }
+                }
+                handle: Rectangle {
+                    x: level.leftPadding + level.visualPosition * (level.availableWidth - width)
+                    y: level.topPadding + level.availableHeight / 2 - height / 2
+                    width: 18; height: 18; radius: 9
+                    color: Theme.frost
+                    border.width: level.visualFocus ? 3 : 0
+                    border.color: Theme.cyan
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: 6; Layout.rightMargin: 6
+                Text { text: row.low; font.family: Theme.ui; font.pixelSize: Theme.small; color: Theme.haze }
+                Item { Layout.fillWidth: true }
+                Text { text: row.high; font.family: Theme.ui; font.pixelSize: Theme.small; color: Theme.haze }
+            }
+        }
+        Text { text: Math.round(level.value) + "%"; font.family: Theme.num; font.pixelSize: Theme.body; color: Theme.cyan; Layout.preferredWidth: 52 }
+        Timer { id: levelSave; interval: 350; onTriggered: hub.setSetting(row.key, Math.round(level.value)) }
+    }
+
     Flickable {
         id: flick
         anchors.fill: parent
@@ -88,6 +138,14 @@ Glass {
                 Text { text: speed.value.toFixed(2) + "×"; font.family: Theme.num; font.pixelSize: Theme.body; color: Theme.cyan; Layout.preferredWidth: 52 }
                 Timer { id: speedSave; interval: 350; onTriggered: hub.setSetting("speed", Math.round(speed.value * 100) / 100) }
             }
+
+            // ---------- how he talks ----------
+            Section { text: "Personality" }
+            Hint { text: "How Jarvis talks. You'll hear it from his next reply." }
+            Manner { key: "humour"; label: "Humour"; low: "All business"; high: "Comedian" }
+            Manner { key: "sarcasm"; label: "Sarcasm"; low: "Sincere"; high: "Merciless" }
+            Manner { key: "sophistication"; label: "Sophistication"; low: "Plain English"; high: "Royal butler" }
+            Manner { key: "sir"; label: "Says “sir”"; low: "Never"; high: "Every time" }
 
             Text { Layout.topMargin: 10; text: "Hearing"; font.family: Theme.ui; font.pixelSize: Theme.body; color: Theme.frost }
             Hint { text: "How Jarvis turns your voice into words. Faster means a shorter wait; more accurate gets names right more often." }

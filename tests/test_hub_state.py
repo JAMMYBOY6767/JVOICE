@@ -186,3 +186,33 @@ def test_when_something_opens_or_closes_it_asks_again_what_is_on():
     h = HubState(lambda m: sent.append(m) or True)
     ev(h, "open_changed")
     assert sent == [{"type": "overview"}]
+
+
+def test_a_search_shows_while_it_runs_then_its_pages(hub):
+    ev(hub, "transcript", "s1", text="build the suit")
+    ev(hub, "tool", "s1", name="ask_web", status="running", query="iron man suit")
+    assert hub.chat.rows[-1]["searches"] == [{"query": "iron man suit", "busy": True, "links": []}]
+    ev(hub, "action", "s1", tool="ask_web", result="ok", detail="...", web={"query": "iron man suit", "links": [
+        {"title": "Ironman-Suit", "url": "https://github.com/x/Ironman-Suit"}, {"title": "Bad", "url": "file:///C:/x.exe"},
+        {"title": "Worse", "url": "javascript:alert(1)"}]})
+    (s,) = hub.chat.rows[-1]["searches"]
+    assert s["busy"] is False and [(x["title"], x["site"]) for x in s["links"]] == [("Ironman-Suit", "github.com")]
+
+
+def test_a_search_that_failed_or_was_stopped_stops_saying_searching(hub):
+    ev(hub, "tool", "s2", name="ask_web", status="running", query="a")
+    ev(hub, "action", "s2", tool="ask_web", result="failed", detail="offline")
+    ev(hub, "tool", "s2", name="ask_web", status="running", query="b")
+    ev(hub, "turn_done", "s2", status="cancelled")
+    assert [(s["query"], s["busy"]) for s in hub.chat.rows[-1]["searches"]] == [("a", False), ("b", False)]
+
+
+def test_only_web_pages_are_opened(hub, monkeypatch):
+    from jammyvoice.hub import state
+
+    opened = []
+    monkeypatch.setattr(state.QDesktopServices, "openUrl", lambda u: opened.append(u.toString()) or True)
+    for u in ("https://github.com/a/b", "file:///C:/Windows/notepad.exe", "ms-settings:", "https://bank.com@evil.com/",
+              "javascript:1", "https://a b.com", ""):
+        hub.openLink(u)
+    assert opened == ["https://github.com/a/b"]

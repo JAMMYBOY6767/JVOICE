@@ -8,10 +8,12 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from datetime import datetime
+from urllib.parse import urlsplit
 
 from PySide6.QtCore import (
-    Property, QAbstractListModel, QByteArray, QModelIndex, QObject, Qt, QTimer, Signal, Slot,
+    Property, QAbstractListModel, QByteArray, QModelIndex, QObject, Qt, QTimer, QUrl, Signal, Slot,
 )
+from PySide6.QtGui import QDesktopServices
 
 from jammyvoice.ui.bridge import _FRIENDLY_TOOL
 
@@ -34,6 +36,25 @@ def tool_name(tool: str) -> str:
 
 def clock(ts: float | None) -> str:
     return datetime.fromtimestamp(ts or time.time()).strftime("%H:%M")
+
+
+def web_link(url) -> str:
+    """The address if it's an ordinary web page, else "". Links come from outside, so nothing else is opened."""
+    if not isinstance(url, str) or len(url) > 2000 or any(c.isspace() or ord(c) < 32 for c in url):
+        return ""
+    try:
+        u = urlsplit(url)
+        ok = u.scheme in ("http", "https") and bool(u.hostname) and "@" not in u.netloc
+    except ValueError:
+        return ""
+    return url if ok else ""
+
+
+def search_row(web: dict) -> dict:
+    links = [{"title": str(x.get("title") or "")[:150], "url": x["url"],
+              "site": (urlsplit(x["url"]).hostname or "").removeprefix("www.")}
+             for x in web.get("links") or [] if isinstance(x, dict) and web_link(x.get("url"))]
+    return {"query": str(web.get("query") or "")[:200], "busy": False, "links": links[:6]}
 
 
 class RowModel(QAbstractListModel):
@@ -95,7 +116,8 @@ class RowModel(QAbstractListModel):
 
 LEVEL_WORDS = {"SAFE": "runs on its own", "CONFIRM": "asks first", "BLOCKED": "never runs"}
 
-CHAT_KEYS = ["who", "text", "time", "turn", "chips", "live"]
+CHAT_KEYS = ["who", "text", "time", "turn", "chips", "live", "searches"]
+SEARCH_TOOLS = {"ask_web", "web_search", "lookup"}
 FEED_KEYS = ["kind", "title", "detail", "ok", "time"]
 
 
@@ -292,6 +314,23 @@ class HubState(QObject):
             i = len(self.chat.rows) - 1
         return i
 
+    def _searches(self, i: int) -> list[dict]:
+        return self.chat.rows[i]["searches"] or []
+
+    def _put_searches(self, i: int, rows: list[dict]) -> None:
+        self.chat.update(i, searches=rows[-5:])
+
+    def _searched(self, i: int, done: dict) -> None:
+        """A search is back: it takes the place of the line that said it was running."""
+        rows = list(self._searches(i))
+        k = next((k for k, s in enumerate(rows) if s["busy"]), None)
+        if k is None:
+            if done["query"] or done["links"]:
+                rows.append(done)
+        else:
+            rows[k] = {**done, "query": done["query"] or rows[k]["query"]}
+        self._put_searches(i, rows)
+
     def apply(self, ev: str, tid: str | None, d: dict, ts: float | None = None, replay: bool = False) -> None:
         if ev == "state":
             st = d.get("state") or "idle"
@@ -335,6 +374,12 @@ class HubState(QObject):
             i = self._jarvis_row(tid, ts)
             chips = list(self.chat.rows[i]["chips"] or []) + [{"label": tool_name(tool), "ok": ok}]
             self.chat.update(i, chips=chips[-6:])
+            if d.get("web") or tool in SEARCH_TOOLS:
+                self._searched(i, search_row(d.get("web") or {}))
+        elif ev == "tool":
+            if d.get("status") == "running" and d.get("query") and not replay:  # on screen while he looks
+                i = self._jarvis_row(tid, ts)
+                self._put_searches(i, [*self._searches(i), {"query": str(d["query"])[:200], "busy": True, "links": []}])
         elif ev == "confirm":
             text = d.get("readback") or "Shall I go ahead?"
             self._feed("confirm", "Asked for your yes", text, True, ts)
@@ -347,6 +392,8 @@ class HubState(QObject):
             i = self.chat.find_last(lambda r: r["who"] == "jarvis" and r["turn"] == tid)
             if i >= 0:
                 self.chat.update(i, live=False)
+                if any(s["busy"] for s in self._searches(i)):  # stopped half way
+                    self._put_searches(i, [{**s, "busy": False} for s in self._searches(i)])
             ms = (d.get("latency_ms") or {}).get("total")
             status = d.get("status") or "ok"
             if isinstance(ms, (int, float)):
@@ -395,6 +442,12 @@ class HubState(QObject):
             self._note("Jarvis isn't connected, so that wasn't sent.")
             return False
         return True
+
+    @Slot(str)
+    def openLink(self, url: str) -> None:  # noqa: N802
+        """A page from the log, in your own browser."""
+        if web_link(url) and not QDesktopServices.openUrl(QUrl(url)):
+            self._note("Windows couldn't open that link.")
 
     @Slot()
     def stop(self) -> None:

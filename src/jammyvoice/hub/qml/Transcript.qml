@@ -24,6 +24,7 @@ ListView {
         required property string time
         required property var chips
         required property bool live
+        required property var searches
         readonly property bool jarvis: who === "jarvis"
         width: ListView.view.width - 10
         height: col.implicitHeight
@@ -56,6 +57,44 @@ ListView {
                 font.pixelSize: row.who === "note" ? Theme.small + 1 : Theme.body
                 lineHeight: 1.2
                 color: row.jarvis ? Theme.frost : Theme.haze
+            }
+            // what he looked up on the web, and the pages he found: click one to open it
+            Repeater {
+                model: row.searches || []
+                Column {
+                    id: search
+                    required property var modelData
+                    property bool all: false
+                    readonly property var links: modelData.links || []
+                    width: col.width
+                    topPadding: 4
+                    spacing: 2
+                    Text {
+                        width: parent.width
+                        visible: search.modelData.query !== ""
+                        text: (search.modelData.busy ? "Searching: " : "Searched: ") + search.modelData.query
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        font.family: Theme.ui; font.pixelSize: Theme.small; color: Theme.haze
+                    }
+                    Repeater {
+                        model: search.all ? search.links : search.links.slice(0, 3)
+                        LogLink {
+                            required property var modelData
+                            width: search.width
+                            title: modelData.title
+                            site: modelData.site
+                            onClicked: hub.openLink(modelData.url)
+                        }
+                    }
+                    LogLink {
+                        visible: search.links.length > 3
+                        width: search.width
+                        title: search.all ? "Show fewer" : "Show " + (search.links.length - 3) + " more"
+                        plain: true
+                        onClicked: search.all = !search.all
+                    }
+                }
             }
             Flow {
                 visible: (row.chips || []).length > 0

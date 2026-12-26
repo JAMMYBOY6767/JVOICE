@@ -18,6 +18,9 @@ class ToolResult:
     data: dict[str, Any] = field(default_factory=dict)
     say: str = ""  # one short spoken line
     show: str | None = None  # longer text for the screen
+    # what was looked up, for the log in the window: {"query": ..., "links": [{"title": ..., "url": ...}]}.
+    # Never given to the model.
+    web: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)

@@ -419,3 +419,13 @@ async def test_the_manner_note_goes_with_the_question_and_is_not_remembered():
     agent.cfg = agent.cfg.model_copy(update={"sarcasm": 90})
     await run(agent, "what's two and two")
     assert "Note on manner" in str(script.requests[0]) and "Note on manner" not in str(agent.memory.window())
+
+
+async def test_a_tools_raw_data_is_never_read_out():
+    raw = '{"ok": true, "say": "Want a more challenging game mode?", "query": "iron man"}'
+    script = Script(call("ask_web", '{"query": "iron man"}'), say(raw), say("Start with a workshop."))
+    agent, *_ = with_web(script)
+    assert await run(agent, "i wanna become iron man") == ["Start with a workshop."]
+    script = Script(call("ask_web", '{"query": "iron man"}'), say(raw), say(raw))
+    agent, *_ = with_web(script)
+    assert await run(agent, "i wanna become iron man") == ["A chess streamer."]  # the tool's own line instead

@@ -5,6 +5,7 @@ LevelRuler 1.0 LevelRuler.qml
 WeatherBlock 1.0 WeatherBlock.qml
 Launcher 1.0 Launcher.qml
 Transcript 1.0 Transcript.qml
+LogLink 1.0 LogLink.qml
 Gauge 1.0 Gauge.qml
 HudButton 1.0 HudButton.qml
 PillButton 1.0 PillButton.qml

@@ -66,6 +66,10 @@ _PENDING = re.compile(
     r"\b(?:shortly|soon|moments?|minutes?)\b"
     r"|\bi(?:'ll| will| certainly will)\b.{0,30}\b(?:the moment|when|once|as soon as) it(?:'s| is) (?:ready|done|finished)\b",
     re.I)
+_SEARCHES = {"ask_web", "web_search", "lookup"}  # the window shows these while they run
+_RAW_RESULT = re.compile(r"""\s*\{\s*["']ok["']\s*:""")  # a tool's answer to the model, read back as if it were a reply
+OWN_WORDS = ("(You repeated a tool's raw data. The user must never see that. Answer what they asked, in your own words, "
+             "in one to three short sentences.)")
 NUDGE = ("You did not call any tool, so nothing happened, and nothing is running in the background. If the user is "
          "waiting for something you said you were making, it was never started: call the tool for it now. If the user asked for an action, call the right tool now; "
          "if none fits, say you can't do that. Never say you did something you did not do.")
@@ -160,7 +164,7 @@ class Agent:
         reply = SpokenReply(self.cfg.max_spoken_sentences, a)
         self.memory.add({"role": "user", "content": text})
         last_tool_say = ""
-        tried_other = rate_waited = json_retry = False
+        tried_other = rate_waited = json_retry = raw_retry = False
         rounds = 0
         held: list[str] = []  # first-round sentences that claim an action, kept until we know one ran
         nudged = False
@@ -215,6 +219,13 @@ class Agent:
                         if calls:
                             log.info("tool call written as text; running it", extra={
                                 "turn_id": self._tid, "tools": [c.name for c in calls]})
+                        elif _RAW_RESULT.match(braces):
+                            log.info("read back a tool's raw answer; asking again", extra={"turn_id": self._tid})
+                            if not raw_retry:
+                                raw_retry = True
+                                reply = SpokenReply(self.cfg.max_spoken_sentences, a)
+                                self._nudge = OWN_WORDS
+                                continue
                         else:  # just an answer with a brace in it
                             text_out += braces
                             for s in reply.feed(braces):
@@ -455,14 +466,15 @@ class Agent:
                 self._approved.add(c.name)
         assert isinstance(decision, (Allow, NeedConfirm))
         tool = self.registry.get(c.name)
-        self.emit(Event("tool", self._tid, {"name": c.name, "status": "running"}))
+        self.emit(Event("tool", self._tid, {"name": c.name, "status": "running",
+                                            **({"query": args.query} if c.name in _SEARCHES else {})}))
         try:
             res = await tool.run(args)
         except Exception as e:  # a broken tool must not break the turn
             log.exception("tool crashed", extra={"tool": c.name})
             self._log_action(c.name, args, "failed", type(e).__name__)
             return f"error: the {c.name} tool failed ({type(e).__name__}).", None
-        self._log_action(c.name, args, "ok" if res.ok else "failed", res.say)
+        self._log_action(c.name, args, "ok" if res.ok else "failed", res.say, web=res.web)
         payload = json.dumps({"ok": res.ok, "say": res.say, **res.data}, default=str)
         if tool.untrusted_output:
             self._tainted = True  # every later call this turn needs a confirm
@@ -478,9 +490,11 @@ class Agent:
             return True
         return any(w in heard or difflib.get_close_matches(w, heard, n=1, cutoff=0.75) for w in want)
 
-    def _log_action(self, tool: str, args: BaseModel | None, result: str, detail: str) -> None:
+    def _log_action(self, tool: str, args: BaseModel | None, result: str, detail: str,
+                    web: dict | None = None) -> None:
         log_action(self._tid, self._text, tool, args, result, detail, self._tainted, self._origin)
-        self.emit(Event("action", self._tid, {"tool": tool, "result": result, "detail": detail}))
+        self.emit(Event("action", self._tid, {"tool": tool, "result": result, "detail": detail,
+                                              **({"web": web} if web else {})}))
 
 
 def log_action(tid, transcript, tool: str, args: BaseModel | None, result: str, detail: str,

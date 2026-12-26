@@ -243,7 +243,8 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
     async def web_search(x: A.WebSearch) -> ToolResult:
         url = cfg.web.search_url.replace("{q}", quote_plus(x.query))
         await run(platform.launch, url)
-        return ToolResult(True, {"searched": x.query}, f"Searching for {x.query}, {a}.")
+        return ToolResult(True, {"searched": x.query}, f"Searching for {x.query}, {a}.",
+                          web=web.looked_up(x.query, [("Results in your browser", url)]))
 
     # ---------- reading the web ----------
     fetch_ = fetch or web.fetch
@@ -269,7 +270,8 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
         if not text:
             return ToolResult(False, {"title": title}, f"I couldn't find any words on that page, {a}.")
         return ToolResult(True, {"url": final, "title": title, "text": text},
-                          f"I've read {title or 'the page'}, {a}.", show=title or final)
+                          f"I've read {title or 'the page'}, {a}.",
+                          web=web.looked_up("", [(title, final)]))
 
     async def ask_web(x: A.WebSearch) -> ToolResult:
         """Search, then read the best page, so the answer can be said out loud."""
@@ -295,7 +297,7 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
             return ToolResult(False, {"query": x.query, "note": "The results were about something else. Try ask_web "
                                       "once more with different or fewer words; if that fails too, say you don't "
                                       "know. Never guess."}, f"I couldn't find anything on {x.query}, {a}.")
-        page = None
+        page = read = None
         words_first = [h for h in hits if (urlsplit(h.url).hostname or "").removeprefix("www.") not in NO_TEXT]
         for h in words_first[:3]:
             try:
@@ -307,13 +309,17 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
             title, text = web.page_text(web._decode(body, ctype), limit=3000)
             if len(text) >= 300:
                 page = {"title": title or h.title, "site": urlsplit(final).hostname or "", "text": text}
+                read = (page["title"], h.url)
                 break
         results = [{"title": h.title, "site": urlsplit(h.url).hostname or "", "snippet": h.snippet} for h in hits]
         data = {"query": x.query, "results": results, "page": page,
                 "note": "Answer the user's question from this in one to three spoken sentences. Say which site it "
                         "came from if it matters. If it doesn't answer it, try ask_web once more with other words, or "
-                        "say you don't know. Never guess."}
-        return ToolResult(True, data, hits[0].snippet or f"I found {hits[0].title}, {a}.", show=hits[0].title)
+                        "say you don't know. Never guess. The links are already in the user's log: never read out an "
+                        "address."}
+        pages = ([read] if read else []) + [(h.title, h.url) for h in hits]  # the one he read comes first
+        return ToolResult(True, data, hits[0].snippet or f"I found {hits[0].title}, {a}.",
+                          web=web.looked_up(x.query, pages))
 
     async def news(x: A.News) -> ToolResult:
         topic = x.topic or None
@@ -324,7 +330,8 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
             return ToolResult(False, {"error": e.message}, f"I couldn't get the news: {e.message}, {a}.")
         say = web.say_headlines(items, topic, a)
         return ToolResult(True, {"headlines": [{"title": h.title, "source": h.source} for h in items]}, say,
-                          show="\n".join(h.title for h in items[:5]))
+                          web=web.looked_up(f"News: {topic}" if topic else "Top news",
+                                            [(f"{h.title} ({h.source})" if h.source else h.title, h.url) for h in items]))
 
     async def weather(x: A.Weather) -> ToolResult:
         home = get_home()

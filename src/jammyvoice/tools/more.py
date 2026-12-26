@@ -11,6 +11,7 @@ import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 
 from jammyvoice.safety.gate import typing_target_denied
 from jammyvoice.tools import args as A
@@ -167,7 +168,8 @@ def register_more(reg: Registry, c: Ctx, *, vision=None, spotify=None, link=None
                               f"Wikipedia has nothing on {x.query}, {a}.")
         title, text = found
         return ToolResult(True, {"title": title, "summary": text, "source": "Wikipedia"},
-                          _sentences(text, 2), show=f"{title} (Wikipedia)")
+                          _sentences(text, 2), web=web.looked_up(x.query, [
+                              (f"{title} (Wikipedia)", "https://en.wikipedia.org/wiki/" + quote(title.replace(" ", "_")))]))
 
     async def define(x: A.Define) -> ToolResult:
         try:

@@ -180,6 +180,7 @@ def page_text(html: str, limit: int = PAGE_CHARS) -> tuple[str, str]:
 class Headline:
     title: str
     source: str
+    url: str = ""
 
 
 def parse_rss(xml: bytes, limit: int = 8) -> list[Headline]:
@@ -196,7 +197,7 @@ def parse_rss(xml: bytes, limit: int = 8) -> list[Headline]:
         elif not source and " - " in title:  # Google News: "Headline - BBC"
             title, source = title.rsplit(" - ", 1)
         if title:
-            out.append(Headline(title, source))
+            out.append(Headline(title, source, (item.findtext("link") or "").strip()))
         if len(out) >= limit:
             break
     return out
@@ -370,6 +371,15 @@ def parse_definition(body: bytes, limit: int = 3) -> list[tuple[str, str]]:
             if len(out) >= limit:
                 return out
     return out
+
+
+def looked_up(query: str, pages: list[tuple[str, str]], limit: int = 6) -> dict:
+    """What a tool looked up, for the window's log: the words, and (title, address) of each page."""
+    seen: dict[str, str] = {}
+    for title, url in pages:
+        if url.startswith(("http://", "https://")):
+            seen.setdefault(url, title or url)
+    return {"query": query, "links": [{"title": t[:150], "url": u} for u, t in list(seen.items())[:limit]]}
 
 
 # ---------- answering from a web search ----------

@@ -1272,9 +1272,9 @@ class Assistant:
         self.emit("turn_done", tid, status=status, latency_ms=timer.durations())
 
     # ---------- tier 0 ----------
-    def _action(self, tid, text, tool, args, result, detail, tainted, origin) -> None:
+    def _action(self, tid, text, tool, args, result, detail, tainted, origin, web=None) -> None:
         log_action(tid, text, tool, args, result, detail, tainted, origin)
-        self.emit("action", tid, tool=tool, result=result, detail=detail)
+        self.emit("action", tid, tool=tool, result=result, detail=detail, **({"web": web} if web else {}))
 
     async def _run_fast(self, tid: str, text: str, intent: FastIntent, origin: str,
                         on_slow: Callable[[], None] | None = None, may_pass: bool = False) -> str | None:
@@ -1313,7 +1313,7 @@ class Assistant:
             log.exception("tool crashed", extra={"tool": intent.tool})
             self._action(tid, text, intent.tool, args, "failed", type(e).__name__, False, origin)
             return f"That didn't work, {a}."
-        self._action(tid, text, intent.tool, args, "ok" if res.ok else "failed", res.say, False, origin)
+        self._action(tid, text, intent.tool, args, "ok" if res.ok else "failed", res.say, False, origin, web=res.web)
         if may_pass and res.data.get("not_found"):
             return None
         # keep the exchange in memory so "a bit louder" after "volume 40" has context

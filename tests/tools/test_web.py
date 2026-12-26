@@ -108,7 +108,7 @@ RSS = b"""<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><tit
 
 def test_parse_rss_splits_source():
     items = web.parse_rss(RSS)
-    assert items[0] == web.Headline("MI6 chief warns of sabotage", "BBC")
+    assert items[0] == web.Headline("MI6 chief warns of sabotage", "BBC", "https://news.google.com/a")
     assert items[1] == web.Headline("Markets rise on rate hopes", "Reuters")
 
 
@@ -196,6 +196,8 @@ async def test_ask_web_reads_the_top_page_and_marks_it_untrusted():
     res = await r.get("ask_web").run(r.validate("ask_web", {"query": "fortnite pirate token"}))
     assert res.ok and res.data["page"]["site"] == "beebom.com" and "Treasure Hunters" in res.data["page"]["text"]
     assert r.get("ask_web").untrusted_output
+    assert res.web["query"] == "fortnite pirate token" and res.web["links"][0]["url"].startswith("https://beebom.com")
+    assert len({x["url"] for x in res.web["links"]}) == len(res.web["links"])  # the page he read isn't listed twice
     assert not [c for c in p.calls if c[0] == "launch"]  # the browser stays shut
 
 

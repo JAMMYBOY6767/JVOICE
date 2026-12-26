@@ -2,7 +2,7 @@ import random
 
 import pytest
 
-from jammyvoice.brain.manner import SLIDERS, Sirs, band, reminder, style
+from jammyvoice.brain.manner import SLIDERS, Sirs, band, reminder, style, unlabel
 from jammyvoice.config.schema import BrainConfig
 from jammyvoice.core.lines import DROLL, LINES, SARCASTIC, Voice
 
@@ -71,3 +71,17 @@ def test_the_reminder_only_comes_with_a_slider_turned_up():
                                         ("play some sick beats", False)])
 def test_no_jokes_when_youre_upset(said, upset):
     assert ("no time for wit" in reminder(BrainConfig(humour=100, sarcasm=100), said)) is upset
+
+
+@pytest.mark.parametrize("text,said", [
+    ('A biting, withering sarcastic remark: "Oh, do stop. I\'m practically blushing."',
+     "Oh, do stop. I'm practically blushing."),
+    ("Good morning. Here's a joke: the toaster is on strike.", "Good morning. the toaster is on strike."),
+    ("The time is 10:30.", "The time is 10:30."), ("Two options: tea or coffee.", "Two options: tea or coffee."),
+    ('She said "hello".', 'She said "hello".')])
+def test_his_notes_are_never_read_out(text, said):
+    assert unlabel(text) == said
+
+
+def test_the_note_has_no_phrase_to_read_out():
+    assert "remark at" not in reminder(BrainConfig(humour=100, sarcasm=100))

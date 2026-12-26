@@ -35,10 +35,11 @@ class KokoroTTS:
         from kokoro_onnx import Kokoro
 
         model, voices = files(models_dir)
-        # onnxruntime uses one thread per *physical* core by default: on a 2-core, 4-thread laptop
-        # CPU, using all four makes a long sentence come out about a third sooner
+        # Measured on a 2-core, 4-thread laptop: all four threads, busy-waiting on each other (onnxruntime's
+        # default), took 85% of the CPU; three that sleep while they wait are just as fast at 33%.
         opts = ort.SessionOptions()
-        opts.intra_op_num_threads = os.cpu_count() or 0
+        opts.intra_op_num_threads = max(1, min(6, (os.cpu_count() or 2) - 1))
+        opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         session = ort.InferenceSession(str(model), opts, providers=["CPUExecutionProvider"])
         self._k = Kokoro.from_session(session, str(voices))

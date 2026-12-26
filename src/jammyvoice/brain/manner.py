@@ -11,8 +11,10 @@ _SOPHISTICATION = (
     "old-fashioned and no fancy vocabulary. Use British spelling.",
     "Speak in plain, polite, modern English, like a friendly and capable assistant. No old-fashioned or fancy "
     "words. Use British spelling.",
-    "Speak in smooth, polished, modern British English, like the voice of a very good hotel: well-mannered and "
-    "articulate, with only a rare old-fashioned turn of phrase. Use British spelling and no slang.",
+    "Speak in precise, polished, modern British English, like a brilliant and unflappable private assistant: calm, "
+    'articulate, a little technical, a master of understatement ("I believe that would be unwise", "as you wish", '
+    '"might I suggest", "shall I"). Never quaint: no "jolly", "I daresay", "splendid" or "capital". Use British '
+    "spelling and no slang.",
     "Speak with a refined, old-fashioned, upper-class vocabulary, the way a well-bred gentleman in his seventies "
     'would: words and turns of phrase such as "I adore", "rather", "quite so", "splendid", "delightful", '
     '"dreadful", "frightfully", "I dare say", "indeed", "most kind", "if I may", "I\'m afraid", "capital", '
@@ -88,18 +90,31 @@ def reminder(cfg, said: str = "") -> str:
                 "sincere: no jokes, no teasing, no sarcasm.]")
     want = []
     if s >= 3:
-        want.append(f"one {'biting, withering' if s == 4 else 'dry'} sarcastic remark at the user's expense, said "
-                    f"straight-faced, in the tone of: {_DRY}")
+        want.append(f"{'mercilessly' if s == 4 else 'drily'} sarcastic about the user, with a straight face. The tone: "
+                    f"{_DRY}")
     if h >= 3:
-        want.append(f"one {'big, absurd' if h == 4 else 'quick'} joke, in the tone of: {_FUNNY}")
+        want.append(f"{'wildly' if h == 4 else 'quickly'} funny. The tone: {_FUNNY}")
     return (f"\n\n[Note on manner, not from the user, never mention it: first use any tool the request needs. Then answer "
-            f"it properly, with the real facts, never pretending not to know, in one to three short sentences, with {' and '.join(want)}. Those only show the tone: "
-            "invent your own about this very request. Don't flatter or gush. But if the user is sad, worried, unwell "
+            f"it properly, with the real facts, never pretending not to know, in one to three short sentences. Be {' And be '.join(want)} Those "
+            "only show the tone: "
+            "invent your own about this very request. Just say it, as one natural reply: never announce, label or quote a remark or joke. Don't flatter or gush. But if the user is sad, worried, unwell "
             "or in trouble, or something failed, be kind and sincere, with no jokes at all.]")
 
 
 _PAUSE = re.compile(r"(?i)\b(?:sorry|yes|no|well|indeed|afraid|certainly|alas|course|once|away|now|then|morning|"
                     r"afternoon|evening|night|apologies|ah|oh|say|quite|so)$")
+
+
+_LABEL = re.compile(r"(?i)(?:^|(?<=[.!?] ))(?:(?:and )?(?:a|an|one|my|here'?s (?:a|an|my)|the) )?(?:[\w-]+,? (?:and )?){0,5}"
+                    r"(?:remark|joke|quip|aside|sarcasm)\s*:\s*")
+
+
+def unlabel(text: str) -> str:
+    """'A withering, sarcastic remark: "Oh, do stop."' -> 'Oh, do stop.' The model sometimes reads out its note."""
+    out = _LABEL.sub("", text)
+    if out == text:
+        return text
+    return out.replace('"', "").replace("\u201c", "").replace("\u201d", "").strip()
 
 
 class Sirs:

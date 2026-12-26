@@ -20,7 +20,7 @@ from pydantic import BaseModel
 from jammyvoice.brain.client import BrainError, TextDelta, ToolCallDelta
 from jammyvoice.brain.json_actions import JSON_INSTRUCTIONS, FinalText, ParseError, parse_action, written_calls
 from jammyvoice.brain.memory import SessionMemory
-from jammyvoice.brain.manner import Sirs, reminder
+from jammyvoice.brain.manner import Sirs, reminder, unlabel
 from jammyvoice.brain.prompts import request_options, system_prompt
 from jammyvoice.brain.router import Route
 from jammyvoice.brain.spoken import SpokenReply
@@ -264,9 +264,9 @@ class Agent:
                 if not reply.full_text and last_tool_say:
                     yield last_tool_say  # model said nothing after acting: use the tool's line
                 if reply.full_text:
-                    self.memory.add({"role": "assistant", "content": reply.full_text})
+                    self.memory.add({"role": "assistant", "content": unlabel(reply.full_text)})
                 if reply.screen_text:
-                    self.emit(Event("show", self._tid, {"text": Sirs(a)(reply.screen_text, 0 if self.cfg.sir == 0 else 100)}))
+                    self.emit(Event("show", self._tid, {"text": Sirs(a)(unlabel(reply.screen_text), 0 if self.cfg.sir == 0 else 100)}))
                 return
 
             for s in held:

@@ -29,7 +29,7 @@ from jammyvoice.audio.capture import MicStream
 from jammyvoice.audio.endpointer import Endpointer
 from jammyvoice.audio.gate import MicGate
 from jammyvoice.audio.playback import Player
-from jammyvoice.brain.manner import SLIDERS, Sirs
+from jammyvoice.brain.manner import SLIDERS, Sirs, unlabel
 from jammyvoice.brain.agent import Agent, ModelSlot, log_action
 from jammyvoice.brain.client import LLMClient
 from jammyvoice.brain.fastpath import FastIntent, KillIntent, classify_confirm, normalise
@@ -2636,7 +2636,7 @@ class Assistant:
             try:
                 while (item := await sentences.get()) is not None:
                     s, played = item if isinstance(item, tuple) else (item, None)
-                    s = self.sirs(clean_for_speech(s), self.cfg.brain.sir)
+                    s = self.sirs(unlabel(clean_for_speech(s)), self.cfg.brain.sir)
                     if s and not (self.speak or always or played is not None):
                         self.emit("say", tid, text=s)  # text mode: on screen only
                     elif s:

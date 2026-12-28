@@ -427,7 +427,7 @@ class Vault:
 
     def _idea(self, name: str, about: str, topic: str) -> bool:
         """An idea you've met before (in any folder) is added to, never rewritten. True if it was new."""
-        existing = next((p for p in self.root.rglob(f"{name}.md") if ".obsidian" not in p.parts), None)
+        existing = next((p for p in self.root.rglob(f"{name}.md") if ".obsidian" not in p.parts and K.MANUAL not in p.relative_to(self.root).parts), None)
         p = self._inside(existing or self.root / "Ideas" / f"{name}.md")
         made = not p.exists()
         if made:

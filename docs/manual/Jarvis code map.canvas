@@ -1,0 +1,319 @@
+{
+ "nodes": [
+  {
+   "id": "00",
+   "type": "text",
+   "text": "### [[00 Start here|Start here]]",
+   "x": -150,
+   "y": -300,
+   "width": 300,
+   "height": 80,
+   "color": "6"
+  },
+  {
+   "id": "01",
+   "type": "text",
+   "text": "### [[01 The big picture|The big picture]]",
+   "x": -150,
+   "y": -120,
+   "width": 300,
+   "height": 80,
+   "color": "5"
+  },
+  {
+   "id": "04",
+   "type": "text",
+   "text": "### [[04 Hearing|Hearing]]",
+   "x": -850,
+   "y": 80,
+   "width": 300,
+   "height": 80,
+   "color": "4"
+  },
+  {
+   "id": "05",
+   "type": "text",
+   "text": "### [[05 The brain|The brain]]",
+   "x": -500,
+   "y": 80,
+   "width": 300,
+   "height": 80,
+   "color": "4"
+  },
+  {
+   "id": "06",
+   "type": "text",
+   "text": "### [[06 Safety|Safety]]",
+   "x": -150,
+   "y": 80,
+   "width": 300,
+   "height": 80,
+   "color": "1"
+  },
+  {
+   "id": "07",
+   "type": "text",
+   "text": "### [[07 Tools|Tools]]",
+   "x": 200,
+   "y": 80,
+   "width": 300,
+   "height": 80,
+   "color": "4"
+  },
+  {
+   "id": "08",
+   "type": "text",
+   "text": "### [[08 Voice and personality|Voice and personality]]",
+   "x": 550,
+   "y": 80,
+   "width": 300,
+   "height": 80,
+   "color": "4"
+  },
+  {
+   "id": "03",
+   "type": "text",
+   "text": "### [[03 The conductor|The conductor]]",
+   "x": -150,
+   "y": 260,
+   "width": 300,
+   "height": 80,
+   "color": "5"
+  },
+  {
+   "id": "10",
+   "type": "text",
+   "text": "### [[10 Holodeck, hands and simulations|Holodeck, hands and simulations]]",
+   "x": -170,
+   "y": 460,
+   "width": 300,
+   "height": 80,
+   "color": "3"
+  },
+  {
+   "id": "11",
+   "type": "text",
+   "text": "### [[11 Music and games|Music and games]]",
+   "x": 170,
+   "y": 460,
+   "width": 300,
+   "height": 80,
+   "color": "3"
+  },
+  {
+   "id": "12",
+   "type": "text",
+   "text": "### [[12 NEXUS and connections|NEXUS and connections]]",
+   "x": 510,
+   "y": 460,
+   "width": 300,
+   "height": 80,
+   "color": "3"
+  },
+  {
+   "id": "09",
+   "type": "text",
+   "text": "### [[09 The window|The window]]",
+   "x": -510,
+   "y": 460,
+   "width": 300,
+   "height": 80,
+   "color": "3"
+  },
+  {
+   "id": "13",
+   "type": "text",
+   "text": "### [[13 Phone and server|Phone and server]]",
+   "x": -850,
+   "y": 460,
+   "width": 300,
+   "height": 80,
+   "color": "3"
+  },
+  {
+   "id": "14",
+   "type": "text",
+   "text": "### [[14 Memory and private files|Memory and private files]]",
+   "x": -850,
+   "y": 260,
+   "width": 300,
+   "height": 80,
+   "color": "2"
+  },
+  {
+   "id": "17",
+   "type": "text",
+   "text": "### [[17 Fix it without Claude|Fix it without Claude]]",
+   "x": 550,
+   "y": -300,
+   "width": 300,
+   "height": 80,
+   "color": "1"
+  },
+  {
+   "id": "16",
+   "type": "text",
+   "text": "### [[16 Change things yourself|Change things yourself]]",
+   "x": 550,
+   "y": -120,
+   "width": 300,
+   "height": 80,
+   "color": "2"
+  },
+  {
+   "id": "02",
+   "type": "text",
+   "text": "### [[02 Follow one command|Follow one command]]",
+   "x": -850,
+   "y": -120,
+   "width": 300,
+   "height": 80,
+   "color": "6"
+  }
+ ],
+ "edges": [
+  {
+   "id": "e0",
+   "fromNode": "00",
+   "fromSide": "bottom",
+   "toNode": "01",
+   "toSide": "top"
+  },
+  {
+   "id": "e1",
+   "fromNode": "00",
+   "fromSide": "bottom",
+   "toNode": "02",
+   "toSide": "top"
+  },
+  {
+   "id": "e2",
+   "fromNode": "00",
+   "fromSide": "right",
+   "toNode": "17",
+   "toSide": "left",
+   "label": "if he breaks"
+  },
+  {
+   "id": "e3",
+   "fromNode": "04",
+   "fromSide": "right",
+   "toNode": "05",
+   "toSide": "left",
+   "label": "your words"
+  },
+  {
+   "id": "e4",
+   "fromNode": "05",
+   "fromSide": "right",
+   "toNode": "06",
+   "toSide": "left",
+   "label": "wants a tool"
+  },
+  {
+   "id": "e5",
+   "fromNode": "06",
+   "fromSide": "right",
+   "toNode": "07",
+   "toSide": "left",
+   "label": "allowed"
+  },
+  {
+   "id": "e6",
+   "fromNode": "07",
+   "fromSide": "right",
+   "toNode": "08",
+   "toSide": "left",
+   "label": "result"
+  },
+  {
+   "id": "e7",
+   "fromNode": "03",
+   "fromSide": "top",
+   "toNode": "04",
+   "toSide": "bottom",
+   "label": "runs"
+  },
+  {
+   "id": "e8",
+   "fromNode": "03",
+   "fromSide": "top",
+   "toNode": "05",
+   "toSide": "bottom"
+  },
+  {
+   "id": "e9",
+   "fromNode": "03",
+   "fromSide": "top",
+   "toNode": "06",
+   "toSide": "bottom"
+  },
+  {
+   "id": "e10",
+   "fromNode": "03",
+   "fromSide": "top",
+   "toNode": "07",
+   "toSide": "bottom"
+  },
+  {
+   "id": "e11",
+   "fromNode": "03",
+   "fromSide": "top",
+   "toNode": "08",
+   "toSide": "bottom",
+   "label": "runs"
+  },
+  {
+   "id": "e12",
+   "fromNode": "03",
+   "fromSide": "bottom",
+   "toNode": "09",
+   "toSide": "top",
+   "label": "shows"
+  },
+  {
+   "id": "e13",
+   "fromNode": "03",
+   "fromSide": "bottom",
+   "toNode": "10",
+   "toSide": "top"
+  },
+  {
+   "id": "e14",
+   "fromNode": "03",
+   "fromSide": "bottom",
+   "toNode": "11",
+   "toSide": "top"
+  },
+  {
+   "id": "e15",
+   "fromNode": "03",
+   "fromSide": "bottom",
+   "toNode": "12",
+   "toSide": "top"
+  },
+  {
+   "id": "e16",
+   "fromNode": "13",
+   "fromSide": "right",
+   "toNode": "09",
+   "toSide": "left"
+  },
+  {
+   "id": "e17",
+   "fromNode": "14",
+   "fromSide": "top",
+   "toNode": "05",
+   "toSide": "bottom",
+   "label": "memories"
+  },
+  {
+   "id": "e18",
+   "fromNode": "16",
+   "fromSide": "bottom",
+   "toNode": "07",
+   "toSide": "top",
+   "label": "add your own"
+  }
+ ]
+}

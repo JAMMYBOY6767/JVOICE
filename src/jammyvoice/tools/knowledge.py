@@ -23,6 +23,7 @@ from pathlib import Path
 from jammyvoice.core.lexicon import likeness, sound_key
 
 REPORTS = "Reports"
+MANUAL = "Jarvis Manual"  # the guide to this code (docs/manual): never matched, merged or added to
 QUEUE = "Review Queue"
 LOG = "Knowledge Log"
 _WORD = re.compile(r"[a-z0-9][a-z0-9'+-]{2,}")
@@ -90,7 +91,7 @@ class Index:
         self.notes: list[Note] = []
         for p in sorted(root.rglob("*.md")):
             rel = p.relative_to(root)
-            if ".obsidian" in rel.parts or rel.parts[0] == REPORTS or p.stem in skip:
+            if ".obsidian" in rel.parts or rel.parts[0] in (REPORTS, MANUAL) or p.stem in skip:
                 continue
             try:
                 text = p.read_text(encoding="utf-8")

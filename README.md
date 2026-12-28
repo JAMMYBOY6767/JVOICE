@@ -5,6 +5,9 @@ speech recognition running on your own PC, thinks with NVIDIA Nemotron over the 
 British butler voice. It opens apps, controls Spotify, checks the weather and news, looks at your screen,
 shows 3D models in a "Holodeck", and can be steered with hand gestures through your webcam.
 
+New to the code? Start with the plain-English guide: [docs/manual](docs/manual/00%20Start%20here.md).
+Something broken? Run `uv run python scripts/doctor.py`.
+
 What it can do, and how to ask: [FEATURES.md](FEATURES.md). How it fits together: [docs/architecture.md](docs/architecture.md).
 
 ## What you need

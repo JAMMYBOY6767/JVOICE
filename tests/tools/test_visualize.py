@@ -195,3 +195,17 @@ async def test_the_knowledge_button_opens_it(tmp_path):
     res = await a.registry.get("knowledge_view").run(a.registry.validate("knowledge_view", {"view": "universe"}))
     assert res.ok and "knowledge universe" in res.say
     assert a.fake_platform.calls[-1] == ("launch", "obsidian://jarvis?vault=Jarvis&view=universe")
+
+
+def test_the_code_manual_is_left_alone(tmp_path):
+    from jammyvoice.tools.knowledge import MANUAL, Index
+
+    v = Vault(tmp_path / "Jarvis")
+    v.ensure()
+    page = v.root / MANUAL / "Supernova.md"
+    page.parent.mkdir()
+    page.write_text("the guide", encoding="utf-8")
+    v.draw(PLAN, "q")
+    assert page.read_text(encoding="utf-8") == "the guide"  # an idea with the same name goes in Ideas
+    assert (v.root / "Ideas" / "Supernova.md").exists()
+    assert all(n.path != page for n in Index(v.root).notes)

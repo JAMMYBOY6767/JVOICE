@@ -55,6 +55,26 @@ It only works while this PC is awake and online. The alerts go through ntfy.sh, 
 
 The code is in `core/serverwatch.py`.
 
+## Finding out what's wrong, and restarting him
+
+Once this PC can log in to the server, alerts come with a button: **Find the issue**. He looks, and sends what he found. If a restart could fix it, there's a second button: **Restart Jarvis**. Nothing is restarted unless you press it. You may need to press and hold the alert to see the button. Only the newest alert's button works, for six hours.
+
+By voice: "find the issue", "what's wrong with my server" or "restart Jarvis on the server".
+
+He also looks every ten minutes, and warns you if the server's disk is over 90 percent full, its memory is nearly gone, or it's too hot.
+
+To set it up:
+
+1. In Settings > Server alerts, press **Make the key**.
+2. Copy the command it shows, and run it in a terminal on the server.
+3. It prints a login name. Type that in Settings and press **Connect**.
+
+The key can only do two things: run one fixed check, and restart Jarvis there. It can't open a terminal or change files, and it only works over Tailscale. To take it away, delete the line ending `jarvis-pc` from `~/.ssh/authorized_keys` on the server.
+
+If the server is switched off or frozen, he can't log in. He'll tell you to go and look at it.
+
+The last lines of the server's log only ever show on this PC. They're never sent to your phone. The code is in `core/serverdoctor.py`, and the server's half is `deploy/allow-laptop.sh`.
+
 > [!note]
 > The PC and the server are two separate Jarvises. Each has its own memories and settings.
 

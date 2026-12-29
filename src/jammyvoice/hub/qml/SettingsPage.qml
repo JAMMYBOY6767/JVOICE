@@ -349,6 +349,57 @@ Glass {
                 text: "On your phone, install the free ntfy app, tap +, and type this code as the topic. Keep it to yourself: anyone who has it can read your alerts and send you fake ones."
             }
 
+            FormHint {
+                visible: !!page.s.server_name
+                text: page.s.server_login ? "Jarvis can log in to " + page.s.server_name + " as " + page.s.server_login + ". He can check what's wrong and restart Jarvis there, nothing else, and he asks before a restart." : page.s.server_setup ? "Paste this command into a terminal on " + page.s.server_name + " and press Enter. It prints a login name: type that below." : "To let Jarvis find out what's wrong on " + page.s.server_name + ", he needs a key to it. The key only lets him check things and restart Jarvis there."
+            }
+            FormButton {
+                text: "Make the key"
+                visible: !!page.s.server_name && !page.s.server_setup
+                enabled: page.ready
+                onClicked: hub.setSetting("server_key", true)
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+                visible: !!page.s.server_name && !!page.s.server_setup && !page.s.server_login
+                FormLabel { text: "Server command" }
+                FormField {
+                    id: srvCommand
+                    Layout.fillWidth: true
+                    readOnly: true
+                    text: page.s.server_setup || ""
+                    onTextChanged: cursorPosition = 0
+                    Accessible.name: "Command to run on the server"
+                }
+                FormButton {
+                    text: "Copy"
+                    onClicked: { srvCommand.selectAll(); srvCommand.copy() }
+                    Accessible.name: "Copy the server command"
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+                visible: !!page.s.server_name && !!page.s.server_setup
+                FormLabel { text: "Login name" }
+                FormField {
+                    id: srvLogin
+                    Layout.fillWidth: true
+                    enabled: page.ready
+                    placeholderText: page.s.server_login || "The name the command printed"
+                    onAccepted: tryLogin.clicked()
+                    Accessible.name: "Login name on the server"
+                }
+                FormButton {
+                    id: tryLogin
+                    text: "Connect"
+                    enabled: page.ready && srvLogin.text.length > 0
+                    onClicked: { hub.setSetting("server_login", srvLogin.text); srvLogin.text = "" }
+                    Accessible.name: "Connect to the server"
+                }
+            }
+
             // ---------- windows ----------
             FormSection { text: "Windows" }
             Toggle {

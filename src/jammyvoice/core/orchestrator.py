@@ -896,7 +896,8 @@ class Assistant:
                 "home": self.web_home or "", "hearing": hearing_of(self.stt_cfg),
                 "spotify_control": self.spotify_control, "spotify_connected": bool(sp is not None and sp.connected),
                 "startup": startup, "sketchfab_key_set": bool(self.sketchfab_key()),
-                "server_name": self.server_host or "", "alert_topic": self.alert_topic() or ""}
+                "server_name": self.server_host or "", "alert_topic": self.alert_topic() or "",
+                "server_login": self.server_login or "", "server_setup": self.server_setup()}
 
     def change_setting(self, key: str, value) -> str | None:
         """Loop thread. From the app's Settings page: applied now and saved. None = done (or started)."""
@@ -947,6 +948,11 @@ class Assistant:
             why = self._set_server(value)
             if why:
                 return why
+        elif key in ("server_key", "server_login"):
+            why = self._set_server_login(key, value, done)
+            if why:
+                return why
+            return None
         elif key == "alert_test":
             from jammyvoice.core.serverwatch import push
 
@@ -1046,6 +1052,41 @@ class Assistant:
         self._start_server_watch()
         return None
 
+    def server_setup(self) -> str:
+        from jammyvoice.core.serverdoctor import setup_command
+
+        return setup_command(self.root) if self.root is not None else ""
+
+    def _set_server_login(self, key: str, value, done) -> str | None:
+        """From Settings: make this PC's key, or save the login name once it has worked."""
+        from jammyvoice.core import serverdoctor as sd
+
+        if not self.server_host or self.root is None:
+            return "save your server's name first"
+        login = str(value or "").strip()
+        if key == "server_login" and login and not sd.LOGIN.fullmatch(login):
+            return "that doesn't look like a login name"
+
+        def work() -> None:
+            if key == "server_key":
+                sd.make_key(self.root)
+            elif login:
+                sd.Doctor(self.root, self.server_host, login).facts()
+
+        async def go() -> None:
+            try:
+                await self._loop.run_in_executor(None, work)
+            except sd.DoctorError as e:
+                done(False, e.message)
+                return
+            if key == "server_login":
+                self.server_login = login or None
+                self._save("server_watch", {"login": self.server_login})
+                self._start_server_watch()
+            done()
+        self._server_setup_task = asyncio.ensure_future(go())
+        return None
+
     def _start_server_watch(self) -> None:
         from jammyvoice.core.logging import add_secrets
         from jammyvoice.core.proactive import Notice
@@ -1053,6 +1094,7 @@ class Assistant:
 
         if self._server_task is not None:
             self._server_task.cancel()
+            self.server_watch.stop()
         self._server_task = self.server_watch = None
         if self.server or not self.server_host:
             return
@@ -1063,13 +1105,17 @@ class Assistant:
             if p is not None:
                 p._add(Notice("server", text), p.now())
 
-        self.server_watch = ServerWatch(self.server_host, self.alert_topic, tell,
+        from jammyvoice.core.serverdoctor import Doctor
+
+        doctor = Doctor(self.root, self.server_host, self.server_login) if self.root is not None and self.server_login else None
+        self.server_watch = ServerWatch(self.server_host, self.alert_topic, tell, doctor=doctor,
+                                        show=lambda text: self.emit("show", None, text=text),
                                         quiet=p.quiet_hours if p is not None else lambda: False,
                                         every_s=c.every_s, fails=c.fails)
         self._server_task = asyncio.ensure_future(self.server_watch.run())
 
     def _register_server_watch(self) -> None:
-        self.server_host = self.cfg.server_watch.host
+        self.server_host, self.server_login = self.cfg.server_watch.host, self.cfg.server_watch.login
         self.server_watch = None
         self._server_task: asyncio.Task | None = None
         a = self.cfg.brain.address
@@ -1084,6 +1130,37 @@ class Assistant:
             s = await w.check()
             return ToolResult(s in (UP, STOPPED, DOWN), {"server": s}, SAID[s].format(n=w.name))
 
+        def doctor():
+            return self.server_watch.doctor if self.server_watch is not None else None
+
+        not_yet = ToolResult(False, {"error": "not set up"},
+                             f"I can't log in to your server yet, {a}. Set that up in Settings, under Server alerts.")
+
+        async def restart(_: A.NoArgs) -> ToolResult:
+            d = doctor()
+            if d is None:
+                return not_yet
+            ok, text = await self._loop.run_in_executor(None, d.restart)
+            return ToolResult(ok, {"restarted": ok}, text)
+
+        async def investigate(x: A.NoArgs) -> ToolResult:
+            d = doctor()
+            if d is None:
+                return not_yet
+            f = await self._loop.run_in_executor(None, d.investigate)
+            shown = "The last lines of his log there:\n" + "\n".join(f.log) if f.log else None
+            if not f.restart:
+                return ToolResult(True, {"finding": f.text}, f.text, show=shown)
+            if shown:
+                self.emit("show", self._turn_id, text=shown)
+            if await self._confirm(f"{f.text} Shall I restart him there, {a}?"):
+                return await restart(x)
+            return ToolResult(True, {"finding": f.text, "restart": "the user said no"}, f"Left as it is, {a}.")
+
+        self.registry.register(Tool("server_investigate", "Find out what's wrong on the user's home server. It asks the "
+                                    "user itself before restarting anything.", A.NoArgs, investigate))
+        self.registry.register(Tool("server_restart", "Restart Jarvis on the user's home server.", A.NoArgs, restart,
+                                    readback=lambda _: "I'll restart Jarvis on your server."))
         self.registry.register(Tool("server_status", "Whether the user's home server is up, checked now.", A.NoArgs, status))
 
     def set_permission(self, tool: str, klass: str) -> str | None:

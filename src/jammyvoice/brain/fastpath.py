@@ -661,6 +661,12 @@ def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
     if re.fullmatch(r"(?:is|check|check on|how's|how is) (?:my |the )?(?:home )?(?:server|j ?server)(?: is| if it's)?"
                     r"(?: (?:up|down|ok|okay|online|offline|working|running|alive|doing|alright))?|(?:my |the )?server status", t):
         return FastIntent("server_status", {})
+    if re.fullmatch(r"(?:find|look for|look into|investigate) (?:the |what the )?(?:issue|problem)(?: is)?(?: (?:with|on) (?:my |the )?(?:j ?)?server)?"
+                    r"|(?:what's|what is) (?:wrong|the (?:problem|issue)|going on) with (?:my |the )?(?:home )?(?:j ?)?server"
+                    r"|(?:investigate|diagnose|look into) (?:my |the )?(?:home )?(?:j ?)?server", t):
+        return FastIntent("server_investigate", {})
+    if re.fullmatch(r"restart (?:jarvis|yourself) on (?:my |the )?(?:home )?(?:j ?)?server|restart (?:the )?server(?:'s)? jarvis", t):
+        return FastIntent("server_restart", {})
     mine = _settings(t)
     if mine is not None:
         return mine

@@ -336,6 +336,7 @@ class ProactiveConfig(_S):
 class ServerWatchConfig(_S):
     """Watching the home server from this PC (core/serverwatch.py). No name = off."""
     host: str | None = Field(None, pattern=r"^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$")  # its name in Tailscale
+    login: str | None = Field(None, pattern=r"^[a-z_][a-z0-9_-]{0,31}$")  # your user name on it: then I can investigate
     every_s: float = Field(60, ge=20, le=3600)
     fails: int = Field(3, ge=1, le=20)  # misses in a row before an alert
 

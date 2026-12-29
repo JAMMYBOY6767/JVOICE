@@ -462,6 +462,8 @@ ARG_MODELS: dict[str, type[BaseModel]] = {
     "screen_control": ScreenControl,
     "health_check": NoArgs,
     "server_status": NoArgs,
+    "server_investigate": NoArgs,
+    "server_restart": NoArgs,
     "change_settings": ChangeSettings,
     "tutorial_start": TutorialStart,
     "tutorial_stop": NoArgs,

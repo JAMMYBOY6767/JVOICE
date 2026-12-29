@@ -6,7 +6,10 @@ otherwise it's us, not them.
 
 The phone alert goes through ntfy.sh (docs.ntfy.sh). Their servers can read it, so it is one short line about the
 server and nothing else. There's no sign-up: the topic is the password, so it's long, random, kept in .env and
-sent in the body, never in an address or the log."""
+sent in the body, never in an address or the log.
+
+An alert can carry one button ("Find the issue", "Restart Jarvis"). Pressing it posts to a second topic made for
+that one button; this PC looks there, acts once, and forgets it."""
 
 from __future__ import annotations
 
@@ -91,8 +94,13 @@ def look(host: str, status: Callable[[], dict | None] = _tailscale, at: Callable
 
 
 # ---------- telling the phone
-def push(topic: str, title: str, text: str, priority: int = HIGH) -> bool:
-    body = json.dumps({"topic": topic, "title": title, "message": text, "priority": priority}).encode()
+def push(topic: str, title: str, text: str, priority: int = HIGH, button: tuple[str, str] | None = None) -> bool:
+    """button: (what it says, the one-time topic it posts to)."""
+    msg: dict = {"topic": topic, "title": title, "message": text, "priority": priority}
+    if button:
+        msg["actions"] = [{"action": "http", "label": button[0], "url": f"https://{NTFY}/", "method": "POST",
+                           "body": json.dumps({"topic": button[1], "message": "yes"}), "clear": True}]
+    body = json.dumps(msg).encode()
     c = http.client.HTTPSConnection(NTFY, 443, timeout=15)
     try:
         c.request("POST", "/", body, {"Content-Type": "application/json"})
@@ -104,6 +112,19 @@ def push(topic: str, title: str, text: str, priority: int = HIGH) -> bool:
     if not ok:
         log.warning("the phone alert didn't go")
     return ok
+
+
+def pressed(reply: str) -> bool:
+    """Has that button been pressed?"""
+    c = http.client.HTTPSConnection(NTFY, 443, timeout=15)
+    try:
+        c.request("GET", f"/{reply}/json?poll=1&since=all")
+        r = c.getresponse()
+        return r.status == 200 and any(json.loads(ln).get("message") == "yes" for ln in r.read(65536).splitlines() if ln.strip())
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+    finally:
+        c.close()
 
 
 def _span(s: float) -> str:
@@ -124,7 +145,10 @@ class ServerWatch:
     fails: int = 3
     looking: Callable[[str], str] = look
     online: Callable[[], Awaitable[bool]] | None = None
-    send: Callable[[str, str, str, int], bool] = push
+    send: Callable[..., bool] = push
+    pressed: Callable[[str], bool] = pressed
+    doctor: object | None = None  # serverdoctor.Doctor: then alerts offer to find the issue
+    show: Callable[[str], None] = lambda text: None  # the server's last log lines, on this PC's screen only
     now: Callable[[], float] = time.time
 
     def __post_init__(self) -> None:
@@ -136,7 +160,10 @@ class ServerWatch:
         self.state = UP  # what you were last told; nothing said = fine
         self._seen, self._count, self._first, self._last = UP, 0, 0.0, 0.0
         self._since = 0.0
-        self._unsent: tuple[str, int, float] | None = None
+        self._unsent: tuple[str, int, float, tuple[str, str] | None] | None = None
+        self._button: asyncio.Task | None = None
+        self._warned: dict[str, float] = {}
+        self._checked = 0.0
 
     async def check(self) -> str:
         s = await asyncio.get_running_loop().run_in_executor(None, self.looking, self.host)
@@ -154,6 +181,8 @@ class ServerWatch:
         if s != OFFLINE and s != self.state and self._count >= (1 if s == UP else self.fails):
             self._changed(s, now)
         await self._flush(now)
+        if s == UP:
+            await self._health(now)
 
     def _changed(self, s: str, now: float) -> None:
         was, self.state = self.state, s
@@ -165,18 +194,79 @@ class ServerWatch:
             if s in (DOWN, STOPPED) and was not in (DOWN, STOPPED):
                 self._since = self._first
         log.info("server watch", extra={"was": was, "is_now": s})
-        self._unsent = (text, LOW if s == UP or self.quiet() else HIGH, now)
-        self.tell(text)
+        offer = self.doctor is not None and s in (DOWN, STOPPED)
+        self.alert(text + (" Want me to find the issue?" if offer else ""), LOW if s == UP or self.quiet() else HIGH,
+                   ("Find the issue", self._find) if offer else None)
+        self.tell(text + (' Say "find the issue" and I\'ll look into it.' if offer else ""))
+
+    def alert(self, text: str, priority: int = HIGH, button: tuple[str, Callable[[], Awaitable[None]]] | None = None) -> None:
+        """To the phone. A new alert's button replaces the last one's: only the newest works."""
+        if self._button is not None and self._button is not asyncio.current_task():
+            self._button.cancel()
+        self._button, b = None, None
+        if button is not None:
+            b = (button[0], new_topic())
+            self._button = asyncio.ensure_future(self._wait(b[1], button[1]))
+        self._unsent = (text, priority, self.now(), b)
+
+    async def _wait(self, reply: str, then: Callable[[], Awaitable[None]], sleep=asyncio.sleep) -> None:
+        """Look for the press: often at first, then once a minute, for six hours."""
+        start = self.now()
+        while (age := self.now() - start) < 6 * 3600:
+            await sleep(8 if age < 900 else 60)
+            if await asyncio.get_running_loop().run_in_executor(None, self.pressed, reply):
+                log.info("phone button pressed")
+                await then()
+                return
+
+    async def _find(self) -> None:
+        f = await asyncio.get_running_loop().run_in_executor(None, self.doctor.investigate)
+        if f.log:
+            self.show("\n".join(f.log))
+        self.alert(f.text + (" Want me to restart him?" if f.restart else ""), HIGH,
+                   ("Restart Jarvis", self._restart) if f.restart else None)
+        await self._flush(self.now())
+
+    async def _restart(self) -> None:
+        _, text = await asyncio.get_running_loop().run_in_executor(None, self.doctor.restart)
+        self.alert(text)
+        await self._flush(self.now())
+
+    async def _health(self, now: float) -> None:
+        """Every ten minutes while it's up: warn before the disk, the memory or the heat takes it down. Once a day each."""
+        if self.doctor is None or not self.doctor.login or self.state != UP or now - self._checked < 600:
+            return
+        from jammyvoice.core.serverdoctor import DoctorError, warnings
+
+        self._checked = now
+        try:
+            facts = await asyncio.get_running_loop().run_in_executor(None, self.doctor.facts)
+        except DoctorError:
+            return
+        for which, text in warnings(facts):
+            if now - self._warned.get(which, -1e18) >= 24 * 3600:
+                self._warned[which] = now
+                said = f"Something to look at on {self.name}. {text}"
+                if self._unsent is None:
+                    self.alert(said, LOW if self.quiet() else 3)
+                    await self._flush(now)
+                self.tell(said)
+
+    def stop(self) -> None:
+        if self._button is not None:
+            self._button.cancel()
 
     async def _flush(self, now: float) -> None:
         """Kept until it goes: only the newest news, and not a day late."""
         if self._unsent is None:
             return
-        text, priority, at = self._unsent
+        unsent = self._unsent
+        text, priority, at, button = unsent
         topic = self.topic()
         if not topic or now - at > RETRY_MAX_S or await asyncio.get_running_loop().run_in_executor(
-                None, self.send, topic, "Jarvis", text, priority):
-            self._unsent = None
+                None, self.send, topic, "Jarvis", text, priority, button):
+            if self._unsent is unsent:  # nothing newer came while it was going
+                self._unsent = None
 
     async def run(self, sleep=asyncio.sleep) -> None:
         while True:

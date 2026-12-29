@@ -22,6 +22,7 @@ Running the show. See [[03 The conductor]].
 | `events.py` | The noticeboard every part reads. |
 | `proactive.py` | Speaking first: battery, downloads, breaks, rain. |
 | `serverwatch.py` | Watches your home server and alerts your phone. |
+| `serverdoctor.py` | Finds out what's wrong on the server, and restarts Jarvis there. |
 | `lexicon.py` | What you mean by what he hears ("Sean" is Chon). |
 | `lines.py` | Ready-made jokes and lines. |
 | `doctor.py` | The health check itself. |

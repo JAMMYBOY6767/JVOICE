@@ -14,14 +14,15 @@ from tests.core.test_orchestrator import make
 class Rig:
     def __init__(self, topic="t", **k):
         self.t, self.sees, self.net, self.sends = 1e6, UP, True, True
-        self.phone, self.said = [], []
+        self.phone, self.said, self.buttons = [], [], []
 
         async def online():
             return self.net
 
-        def send(topic, title, text, priority):
+        def send(topic, title, text, priority, button=None):
             if self.sends:
                 self.phone.append((text, priority))
+                self.buttons.append(button)
             return self.sends
 
         self.w = ServerWatch("jserver", lambda: topic, self.said.append, looking=lambda h: self.sees, online=online,

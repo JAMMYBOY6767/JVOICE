@@ -40,7 +40,7 @@ Open `src/jammyvoice/brain/prompts.py`. It's instructions in English between quo
 
 ## Easy: colours
 
-**Settings, then Appearance.** Pick a theme or slide to your own colours.
+**Settings, then Appearance.** Pick a theme, slide to your own colours, or paste colour codes like `#5CC8FF` into the boxes.
 
 To add a theme of your own, open `src/jammyvoice/hub/look.py`, find `THEMES` and copy one of the entries: a short id, the name, the main colour and the second colour. Colours look like `"#5CC8FF"`. Search the web for "colour picker" to get a code.
 

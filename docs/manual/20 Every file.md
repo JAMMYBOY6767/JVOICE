@@ -302,6 +302,7 @@ How each part of the window looks.
 | `AppearanceTab.qml` | Settings, Appearance |
 | `AdvancedTab.qml` | Settings, Advanced |
 | `HueSlider.qml` | The rainbow colour slider |
+| `ColourCode.qml` | The box for a colour's code |
 | `FormSection.qml`, `FormHint.qml`, `FormLabel.qml`, `FormButton.qml`, `FormField.qml` | The headings, help text, labels, buttons and boxes in Settings |
 
 ## The web pages (JavaScript)

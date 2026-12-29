@@ -14,7 +14,6 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 ACCENT, FRAME = "#5CC8FF", "#2E7BFF"  # the original pair; Theme.qml holds the same two
 ABYSS = "#02050E"
-HEX = re.compile(r"#[0-9A-Fa-f]{6}")
 # id, name, main colour, frame colour
 THEMES = (("arc", "Arc reactor", ACCENT, FRAME), ("iron", "Iron suit", "#FFC44D", "#FF3B30"),
           ("emerald", "Emerald", "#4DFFB0", "#12B76A"), ("violet", "Violet", "#C79BFF", "#8447FF"),
@@ -22,6 +21,20 @@ THEMES = (("arc", "Arc reactor", ACCENT, FRAME), ("iron", "Iron suit", "#FFC44D"
           ("matrix", "Matrix", "#6BFF5C", "#1FAF2E"), ("mono", "Mono", "#C8C8C8", "#8C8C8C"))
 BACKDROPS = ("tinted", "black")
 MOTION = {"windows": None, "on": False, "off": True}  # -> ui.reduced_motion
+
+
+def parse_color(text: str) -> str | None:
+    """"#RRGGBB" from what people paste: #5CC8FF, 5cc8ff, #5cf, rgb(92, 200, 255) or 92, 200, 255."""
+    t = text.strip()
+    if m := re.fullmatch(r"#?([0-9A-Fa-f]{6})", t):
+        return "#" + m[1].upper()
+    if m := re.fullmatch(r"#?([0-9A-Fa-f]{3})", t):
+        return "#" + "".join(c * 2 for c in m[1]).upper()
+    if m := re.fullmatch(r"(?:rgb\s*\(\s*)?([0-9]{1,3})[\s,]+([0-9]{1,3})[\s,]+([0-9]{1,3})\s*\)?", t, re.IGNORECASE):
+        rgb = [int(v) for v in m.groups()]
+        if max(rgb) <= 255:
+            return "#" + "".join(f"{v:02X}" for v in rgb)
+    return None
 
 
 def shift(color: str, to: str, was: str) -> str:
@@ -84,15 +97,19 @@ class Look(QObject):
             if i == name:
                 self._now(_accent=accent, _frame=frame)
 
-    @Slot(str)
-    def setAccent(self, color: str) -> None:  # noqa: N802
-        if HEX.fullmatch(color):
-            self._now(_accent=color.upper())
+    @Slot(str, result=bool)
+    def setAccent(self, color: str) -> bool:  # noqa: N802
+        c = parse_color(color)
+        if c is not None:
+            self._now(_accent=c)
+        return c is not None
 
-    @Slot(str)
-    def setFrame(self, color: str) -> None:  # noqa: N802
-        if HEX.fullmatch(color):
-            self._now(_frame=color.upper())
+    @Slot(str, result=bool)
+    def setFrame(self, color: str) -> bool:  # noqa: N802
+        c = parse_color(color)
+        if c is not None:
+            self._now(_frame=c)
+        return c is not None
 
     @Slot(str)
     def setBackdrop(self, name: str) -> None:  # noqa: N802

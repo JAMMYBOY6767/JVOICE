@@ -140,3 +140,13 @@ def test_the_look_is_saved_once_and_survives_a_restart(app, tmp_path):
     again.reset()
     again.flush()
     assert saves[-1] == {"accent": None, "frame": None, "backdrop": "tinted", "reduced_motion": False}
+
+
+def test_colour_codes_as_people_paste_them():
+    from jammyvoice.hub.look import parse_color
+
+    for text in ("#5CC8FF", "5cc8ff", " #5cc8ff ", "rgb(92, 200, 255)", "92, 200, 255", "RGB(92 200 255)"):
+        assert parse_color(text) == "#5CC8FF", text
+    assert parse_color("#0af") == "#00AAFF"
+    for text in ("", "#12", "#5CC8F", "blue", "rgb(300, 0, 0)", "#5CC8FG", "1, 2"):
+        assert parse_color(text) is None, text

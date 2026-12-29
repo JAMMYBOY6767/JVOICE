@@ -15,7 +15,16 @@ QtObject {
         const h = (Math.max(0, q.hslHue) - was.hslHue + Math.max(0, to.hslHue) + 1) % 1
         return Qt.hsla(h, q.hslSaturation * to.hslSaturation, q.hslLightness, q.a)
     }
-    function hi(c) { return shift(c, accent, accent0) }
+    // ...and as light or dark as the colour you picked, so the original accent becomes exactly yours
+    function exact(c, to, was, least) {
+        const q = shift(c, to, was)
+        if (Qt.colorEqual(to, was)) return q
+        const l = q.hslLightness, from = was.hslLightness, t = Math.max(least, to.hslLightness)
+        return Qt.hsla(Math.max(0, q.hslHue), q.hslSaturation, l <= from ? l * t / from : 1 - (1 - l) * (1 - t) / (1 - from), q.a)
+    }
+    // blue and violet look darker than they are, so they may not go as dark as the rest
+    readonly property real leastLit: 0.5 + 0.18 * Math.max(0, 1 - Math.abs(accent.hslHue - 0.67) / 0.09)
+    function hi(c) { return exact(c, accent, accent0, leastLit) }
     function lo(c) { return shift(c, frame, frame0) }
     function back(c) { return black ? Qt.color("#000000") : lo(c) }
 
@@ -23,13 +32,10 @@ QtObject {
     readonly property color deep: lo("#071126")
     readonly property color glass: lo(Qt.rgba(6 / 255, 18 / 255, 44 / 255, 0.72))
     readonly property color glassHi: lo(Qt.rgba(16 / 255, 48 / 255, 100 / 255, 0.70))
-    readonly property color edge: lo(Qt.rgba(46 / 255, 123 / 255, 1, 0.28))
+    readonly property color edge: exact(Qt.rgba(46 / 255, 123 / 255, 1, 0.28), frame, frame0, 0.4)
     readonly property color edgeHi: hi(Qt.rgba(92 / 255, 200 / 255, 1, 0.50))
-    readonly property color cyan: {   // blue and violet look darker than they are: lift them so text stays readable
-        const c = hi("#5CC8FF"), lift = 0.09 * Math.max(0, 1 - Math.abs(c.hslHue - 0.67) / 0.09)
-        return lift > 0 ? Qt.hsla(c.hslHue, c.hslSaturation, c.hslLightness + lift, 1) : c
-    }
-    readonly property color azure: lo("#3D8BFF")
+    readonly property color cyan: hi("#5CC8FF")
+    readonly property color azure: exact("#3D8BFF", frame, frame0, 0.5)
     readonly property color frost: lo("#E3F0FF")
     readonly property color haze: lo("#86A0C4")
     readonly property color ember: "#FF6B5E"

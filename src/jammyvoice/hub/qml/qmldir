@@ -28,3 +28,4 @@ FormField 1.0 FormField.qml
 HueSlider 1.0 HueSlider.qml
 AppearanceTab 1.0 AppearanceTab.qml
 AdvancedTab 1.0 AdvancedTab.qml
+ColourCode 1.0 ColourCode.qml

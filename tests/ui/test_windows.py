@@ -37,6 +37,11 @@ class Focus:
         self.log.append(("back", hwnd))
 
 
+# Windows already used. If one is freed, the next can land on its memory, and now and then Qt then takes the
+# new hub or look for the old and reads every value as undefined. Jarvis himself only ever makes one.
+USED = []
+
+
 @pytest.fixture
 def wins(app):
     from jammyvoice.config.schema import UiConfig
@@ -52,6 +57,7 @@ def wins(app):
                 Look(UiConfig(), lambda values: sent.append(("look", values)), on_motion=hub.set_reduced_motion),
                 Advanced(read=lambda: dict(INFO), mcp_status=lambda: STATUS),
                 on_mute=lambda on: sent.append(("mute", on)), focus=Focus())
+    USED.append(w)
     w.sent = sent
     yield w
     assert w.qml_problems == []
@@ -268,3 +274,26 @@ def test_every_theme_draws_and_the_original_comes_back_exactly(wins, app):
     look.reset()
     app.processEvents()
     assert wins.main.property("color").name() == before
+
+
+def test_a_typed_code_gives_exactly_that_colour(wins, app):
+    wins.hub.on_link(True)
+    wins.showSettings()
+    page = find(wins.main.contentItem(), lambda c: c.metaObject().className().startswith("SettingsPage"))
+    page.setProperty("tab", "appearance")
+    app.processEvents()
+    box = find(page, lambda c: c.metaObject().className().startswith("ColourCode"))
+    assert box.property("text") == "#5CC8FF"
+
+    def enter(text):
+        box.setProperty("text", text)
+        box.editingFinished.emit()
+        app.processEvents()
+
+    enter("e07a5f")
+    assert wins.look.accent == box.property("text") == "#E07A5F" and box.property("wrong") is False
+    enter("nonsense")
+    assert box.property("wrong") is True and wins.look.accent == "#E07A5F"
+    wins.look.setTheme("arc")
+    app.processEvents()
+    assert box.property("text") == "#5CC8FF" and box.property("wrong") is False

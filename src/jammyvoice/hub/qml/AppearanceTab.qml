@@ -66,15 +66,20 @@ Flickable {
             spacing: 12
             FormLabel { text: "Main colour" }
             HueSlider { Layout.fillWidth: true; shown: look.accent; Accessible.name: "Main colour"; onPicked: function (v) { look.setAccent(v) } }
+            ColourCode { id: mainCode; Layout.preferredWidth: 150; shown: look.accent; Accessible.name: "Main colour code"; apply: function (code) { return look.setAccent(code) } }
         }
-        FormHint { text: "The orb, buttons and anything lit up." }
+        FormHint { text: mainCode.wrong ? "That isn't a colour code. It should look like #5CC8FF." : "The orb, buttons and anything lit up."; color: mainCode.wrong ? Theme.ember : Theme.haze }
         RowLayout {
             Layout.fillWidth: true
             spacing: 12
             FormLabel { text: "Second colour" }
             HueSlider { Layout.fillWidth: true; shown: look.frame; Accessible.name: "Second colour"; onPicked: function (v) { look.setFrame(v) } }
+            ColourCode { id: secondCode; Layout.preferredWidth: 150; shown: look.frame; Accessible.name: "Second colour code"; apply: function (code) { return look.setFrame(code) } }
         }
-        FormHint { text: "The frame, panels and the glow behind everything." }
+        FormHint { text: secondCode.wrong ? "That isn't a colour code. It should look like #5CC8FF." : "The frame, panels and the glow behind everything."; color: secondCode.wrong ? Theme.ember : Theme.haze }
+        FormHint {
+            text: "Paste a colour code like #5CC8FF from anywhere. Very dark colours are brightened a little so you can still read things."
+        }
 
         FormSection { text: "Background" }
         Segmented {

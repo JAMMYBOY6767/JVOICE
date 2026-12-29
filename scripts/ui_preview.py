@@ -41,6 +41,8 @@ def main() -> None:
     look = Look(UiConfig(), lambda values: None, on_motion=hub.set_reduced_motion)
     look.setTheme(opt("theme", "arc"))
     look.setBackdrop(opt("backdrop", "tinted"))
+    look.setAccent(opt("accent", look.accent))
+    look.setFrame(opt("frame", look.frame))
     adv = Advanced(
         read=lambda: {"spotify_id": "0123456789abcdef", "spotify_connected": True, "ext_installed": False,
                       "ext_connected": False, "redirect_uri": "", "memory_count": 12,

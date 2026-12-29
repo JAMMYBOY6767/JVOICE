@@ -39,7 +39,7 @@ class Tray:
         menu.addSeparator()
         self.startup_action = item("Start with Windows", on_startup, checkable=True)
         self.startup_action.setChecked(startup_on)
-        item("Full settings…", on_settings)
+        item("Settings…", on_settings)
         item("Edit config file", on_edit_config)
         item("Open logs folder", on_logs)
         menu.addSeparator()

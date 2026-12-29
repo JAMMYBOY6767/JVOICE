@@ -19,9 +19,11 @@ class UI:
     def __init__(self, controls, exe="app.exe", title="App"):
         self.view = NS(hwnd=1, exe=exe, title=title, controls=controls, rect=(0, 0, 1366, 768))
         self.pressed, self.scrolled, self.covered, self.fail = [], [], [], None
+        self.moves, self.ours, self.late = "moved", False, None
 
     def read(self):
-        return self.view
+        now, self.view = self.view, self.late or self.view
+        return now
 
     def reachable(self, view, controls, limit=99):
         return [c for c in controls if c not in self.covered][:limit]
@@ -33,7 +35,13 @@ class UI:
 
     def scroll(self, n):
         self.scrolled.append(n)
-        return self.view is not None
+        return self.moves if self.view is not None else "none"
+
+    def ours_in_front(self):
+        return self.ours
+
+    def bring_back(self, view):
+        self.ours = False
 
     def bring_up_next(self):
         return False
@@ -60,7 +68,9 @@ class Rig:
 
 
 @pytest.fixture(autouse=True)
-def overlay():
+def overlay(monkeypatch):
+    real = asyncio.sleep
+    monkeypatch.setattr(screen.asyncio, "sleep", lambda s: real(0))
     shown = []
     screen.set_overlay(shown.append)
     yield shown
@@ -128,7 +138,8 @@ def test_a_number_that_was_never_shown_is_refused():
     assert not r({"action": "show_numbers"}, {"action": "click", "number": 9}).ok and not r.ui.pressed
 
 
-@pytest.mark.parametrize("name", ["Send", "Delete", "Post", "Install", "Don't save", "Don’t save", "I agree", "OK", "Log out", ""])
+@pytest.mark.parametrize("name", ["Send", "Delete", "Post", "Install", "Don't save", "Don’t save", "I agree", "OK", "Log out", "",
+                                  "Subscribe", "Checkout", "Book now", "Start free trial", "Renew"])
 def test_asks_first_when_it_matters(name):
     for yes in (False, True):
         r = Rig([ctl(name)], yes=yes)
@@ -136,10 +147,71 @@ def test_asks_first_when_it_matters(name):
         assert len(r.asked) == 1 and bool(r.ui.pressed) == yes
 
 
-@pytest.mark.parametrize("name", ["Pay now", "Buy it now", "Place your order", "PayPal", "Donate", "Withdraw"])
+@pytest.mark.parametrize("name", ["Pay now", "Buy it now", "Place your order", "PayPal", "Donate", "Withdraw", "£4.99", "$ 1,200"])
 def test_never_spends_money(name):
     r = Rig([ctl(name)])
     assert not r({"action": "click", "name": name}).ok and not r.ui.pressed and not r.asked
+
+
+def test_something_to_read_about_buying_is_asked_about_not_refused():
+    for role, name in (("link", "Best laptops to buy in 2027 so far"), ("tab", "Transfer news"), ("item", "payment.pdf")):
+        r = Rig([ctl(name, role)])
+        assert r({"action": "click", "name": name}).ok and len(r.asked) == 1
+
+
+def test_a_browser_that_lists_its_page_late_is_asked_twice():
+    r = Rig([ctl("Back")])
+    r.ui.late = UI([ctl("Search")]).view
+    assert r({"action": "click", "name": "search"}).ok
+    r = Rig([ctl("Back")])
+    r.ui.late = UI([ctl("Back"), ctl("Search", y=300)]).view
+    assert r({"action": "show_numbers"}).data == {"count": 2}
+
+
+def test_a_loose_match_isnt_taken_before_the_page_is_listed():
+    r = Rig([ctl("Tab search")])
+    r.ui.late = UI([ctl("Tab search"), ctl("Search", y=300)]).view
+    assert r({"action": "click", "name": "search"}).ok and r.ui.pressed == [("Search", False)]
+
+
+def test_a_yes_clicked_in_his_own_window_still_clicks_the_right_one():
+    r = Rig([ctl("Delete")])
+    r.ui.ours, aside = True, []
+    screen.set_overlay(lambda p: None, lambda: aside.append(1))
+    assert r({"action": "click", "name": "delete"}).ok and aside and not r.ui.ours
+
+
+@pytest.mark.parametrize("said,n", [("two", 2), ("number two", 2), ("the second one", 2), ("click to", 2), ("click for", 4),
+                                    ("7", 7), ("click the third one", 3)])
+def test_a_number_alone_only_counts_while_numbers_are_up(said, n):
+    from jammyvoice.brain import fastpath
+
+    fastpath.set_numbers_up(lambda: True)
+    try:
+        assert match(said, set()).args == {"action": "click", "number": n}
+        for other in ("stop", "what's the time", "to", "scroll down", "pause"):
+            i = match(other, set())
+            assert getattr(i, "args", {}).get("number") is None
+    finally:
+        fastpath.set_numbers_up(lambda: False)
+    i = match("two", set())
+    assert i is None or i.tool != "screen_control"
+
+
+@pytest.mark.parametrize("how,ok,word", [("moved", True, "Scrolled"), ("end", True, "already"), ("still", False, "didn't move"),
+                                         ("sent", True, "doesn't say")])
+def test_scrolling_is_only_claimed_when_it_happened(how, ok, word):
+    r = Rig([])
+    r.ui.moves = how
+    out = r({"action": "scroll"})
+    assert out.ok == ok and word in out.say
+
+
+def test_a_shortcut_can_unmute_or_click_as_its_second_step():
+    from jammyvoice.tools.shortcuts import split_steps
+
+    for second in ("unmute yourself", "click search", "scroll down"):
+        assert split_steps(f"open netflix and {second}", lambda n: n == "netflix") == ["open netflix", second]
 
 
 def test_a_message_box_is_only_somewhere_to_type():

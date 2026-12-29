@@ -540,8 +540,29 @@ _SCROLL = re.compile(r"scroll(?: (?:the )?(?:page|window))? (?:(?P<d>up|down)(?P
                      r"(?: of (?:the|this) (?:page|window))?")
 
 
+_numbers_up: Callable[[], bool] = lambda: False
+_HEARD = {"to": 2, "too": 2, "for": 4, "won": 1, "ate": 8}  # what the mic makes of a number
+_NTH = {w: i for i, w in enumerate("first second third fourth fifth sixth seventh eighth ninth tenth".split(), 1)}
+
+
+def set_numbers_up(fn: Callable[[], bool]) -> None:
+    """The assistant says whether numbers are on the screen: only then is "two" alone a choice."""
+    global _numbers_up
+    _numbers_up = fn
+
+
+def _chosen(t: str) -> int | None:
+    mo = re.fullmatch(r"(?:(?:click|press|tap|pick|choose|open)(?: on)? )?(?P<k>the |number )*(?P<n>[a-z0-9 -]+?)(?P<o> one)?(?: please)?", t)
+    if not mo:
+        return None
+    n = mo["n"]
+    return words_to_int(n) or _NTH.get(n) or (_HEARD.get(n) if t != n else None)
+
+
 def _screen(t: str) -> FastIntent | None:
     """Pressing what's on the screen, when it's said plainly."""
+    if _numbers_up() and (n := _chosen(t)):
+        return FastIntent("screen_control", {"action": "click", "number": n})
     if re.fullmatch(r"(?:show|give) (?:me )?(?:the |some )?numbers|number everything", t):
         return FastIntent("screen_control", {"action": "show_numbers"})
     if re.fullmatch(r"(?:hide|clear|remove|get rid of) (?:the |those )?numbers", t):

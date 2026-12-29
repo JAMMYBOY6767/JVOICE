@@ -236,14 +236,15 @@ def _press(hwnd: int, c: Control, double: bool, pressing: threading.Event) -> No
 
 
 def _mouse(x: int, y: int, clicks: int = 0, wheel: int = 0) -> None:
-    """Click or turn the wheel there, then put the pointer back."""
+    """Click or turn the wheel (notches, down is negative) there, then put the pointer back."""
     from jammyvoice.tools.platform.windows import _INPUT, _INPUTUNION, _MOUSEINPUT
 
     was = wintypes.POINT()
     _user32.GetCursorPos(ctypes.byref(was))
     _user32.SetCursorPos(x, y)
     time.sleep(0.03)
-    flags = [(0x0002, 0), (0x0004, 0)] * clicks + ([(0x0800, wheel)] if wheel else [])
+    flags = [(0x0002, 0), (0x0004, 0)] * clicks
+    flags += [(0x0800, 120 if wheel > 0 else -120)] * abs(wheel)  # one at a time: a browser caps a big turn at a page
     arr = (_INPUT * len(flags))(*(_INPUT(0, _INPUTUNION(mi=_MOUSEINPUT(0, 0, d & 0xFFFFFFFF, f, 0, 0))) for f, d in flags))
     sent = _user32.SendInput(len(flags), arr, ctypes.sizeof(_INPUT))
     time.sleep(0.06)  # the wheel goes to whatever is under the pointer when it arrives
@@ -275,27 +276,43 @@ def press(view: View, c: Control, double: bool = False) -> None:
             raise ControlsError("the app isn't answering") from None
 
 
-def scroll(notches: int) -> bool:
-    """Down is negative. False: no window to scroll."""
+def scroll(notches: int) -> str:
+    """Down is negative. "none": no window. "moved", "end" (already there) or "still" when the app says; else "sent"."""
     from jammyvoice.tools.platform.windows_ui import foreground
 
     hwnd = foreground()["hwnd"]
     if not hwnd:
-        return False
+        return "none"
 
-    at = _work(_scroll_point, hwnd)
-    _work(lambda: _mouse(*at, wheel=notches * 120))
-    return True
+    def percent(e) -> float:
+        return float(e.GetCurrentPropertyValue(_SCROLL_PERCENT))
+
+    def go() -> str:
+        spot, e = _scroll_point(hwnd)
+        was = percent(e) if e is not None else None
+        _mouse(*spot, wheel=notches)
+        if was is None:
+            return "sent"
+        for _ in range(8):  # pages glide, and say where they are a little late
+            time.sleep(0.1)
+            if abs(percent(e) - was) > 0.001:
+                return "moved"
+        return "end" if (was <= 0.5 if notches > 0 else was >= 99.5) else "still"
+
+    return _work(go)
 
 
-def _scroll_point(hwnd: int) -> tuple[int, int]:
-    """The middle of the biggest thing in the window that can scroll up and down; else your pointer, or the window's middle."""
+_SCROLL_PERCENT = 30055  # UIA_ScrollVerticalScrollPercentPropertyId
+
+
+def _scroll_point(hwnd: int) -> tuple[tuple[int, int], object]:
+    """Where to turn the wheel, and what should move (None: the app doesn't say). The middle of the biggest thing in the window that can scroll up and down; else your pointer, or the window's middle."""
     _setup()
     from comtypes.gen import UIAutomationClient as U
 
     r = wintypes.RECT()
     _user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(r))
-    best, spot = 0, ((r.left + r.right) // 2, (r.top + r.bottom) // 2)
+    best, part, spot = 0, None, ((r.left + r.right) // 2, (r.top + r.bottom) // 2)
     mouse = wintypes.POINT()
     _user32.GetCursorPos(ctypes.byref(mouse))
     over = _user32.WindowFromPoint(mouse)
@@ -305,13 +322,35 @@ def _scroll_point(hwnd: int) -> tuple[int, int]:
         found = _uia.ElementFromHandle(hwnd).FindAllBuildCache(
             U.TreeScope_Subtree, _uia.CreatePropertyCondition(U.UIA_ScrollVerticallyScrollablePropertyId, True), _cache)
         for i in range(min(found.Length, 50)):
-            b = found.GetElement(i).CachedBoundingRectangle
+            e = found.GetElement(i)
+            b = e.CachedBoundingRectangle
             left, top, right, bottom = max(b.left, r.left), max(b.top, r.top), min(b.right, r.right), min(b.bottom, r.bottom)
             if right > left and bottom > top and (right - left) * (bottom - top) > best:
-                best, spot = (right - left) * (bottom - top), ((left + right) // 2, (top + bottom) // 2)
+                best, part, spot = (right - left) * (bottom - top), e, ((left + right) // 2, (top + bottom) // 2)
     except Exception:  # noqa: BLE001 -- then the middle of the window will do
         log.debug("no scrollable part found", exc_info=True)
-    return spot
+    return spot, part
+
+
+def ours_in_front() -> bool:
+    import os
+
+    from jammyvoice.tools.platform.windows_ui import _pid_of
+
+    h = _user32.GetForegroundWindow()
+    return bool(h) and _pid_of(h) == os.getpid()
+
+
+def bring_back(view: View) -> None:
+    """Jarvis was clicked or typed in since: put the window he was reading in front again. Only from Jarvis."""
+    import win32gui
+
+    if ours_in_front():
+        try:
+            win32gui.SetForegroundWindow(view.hwnd)
+        except Exception:  # noqa: BLE001 -- press() checks what's in front
+            log.debug("couldn't bring the window back", exc_info=True)
+        time.sleep(0.1)
 
 
 def bring_up_next() -> bool:

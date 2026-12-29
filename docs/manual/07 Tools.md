@@ -45,7 +45,7 @@ This works on the window in front of you:
 
 Windows tells him what the buttons are called, so no picture of your screen is sent anywhere. If two things have the same name, he numbers them and asks which one.
 
-He asks first for buttons such as Send, Delete, Post, Install or OK. He won't press anything that spends money, and he can't see password boxes. He goes by the words on the button, in English, so a button with a misleading name could still fool him.
+He asks first for buttons such as Send, Delete, Post, Install or OK. He asks about Subscribe, Checkout and Book too, and won't press Pay, Buy or a price at all. He can't see password boxes. He goes by the words on the button, in English, so a button with a misleading name could still fool him.
 
 Some games and apps don't tell Windows what their buttons are. He can't click in those.
 

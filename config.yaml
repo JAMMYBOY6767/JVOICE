@@ -142,6 +142,8 @@ safety:
     calculate: SAFE          # sums, done exactly by a small parser; nothing is run as code
     health_check: SAFE       # asks each NVIDIA model for one word and looks at the sound devices; changes nothing
     server_status: SAFE      # knocks on your own server's Tailscale address; changes nothing
+    server_investigate: SAFE # runs one fixed check on your server; asks before restarting Jarvis there
+    server_restart: CONFIRM  # restarts Jarvis on your server, nothing else
     change_settings: SAFE    # his own look, manner and habits; never permissions, keys, devices or connections
     tutorial_start: SAFE     # tutorial mode: screenshots go to NVIDIA while it's on (a sign shows)
     tutorial_stop: SAFE
@@ -245,6 +247,7 @@ proactive:                  # I speak first about what this PC can see, at a qui
 
 server_watch:               # I watch your home server and tell your phone (ntfy.sh) when it goes down
   host: null                # its name in Tailscale; set it in Settings > Server alerts. null = off
+  login: null               # your user name on it, once the PC's key is allowed there (Settings)
   every_s: 60
   fails: 3                  # misses in a row before an alert
 

@@ -32,6 +32,29 @@ Commands to run on the server:
 
 The full setup is in `docs/server.md`.
 
+## Alerts when the server goes down
+
+This PC checks the server every minute. After three misses in a row, your phone gets an alert, and Jarvis says it too. You get another when it's back. At night the phone gets it without a sound.
+
+To set it up:
+
+1. On this PC, make sure Tailscale is open and connected.
+2. In Jarvis, go to Settings > Server alerts. Type the server's name in Tailscale, like `jserver`, and save it.
+3. On your phone, install the free app **ntfy**. Tap **+** and type the code Jarvis shows you as the topic.
+4. Back in Settings, press **Send a test**.
+
+You can also ask "is my server up?".
+
+| He says | It means |
+|---|---|
+| "jserver is down" | Nothing answers. It's off, frozen, or has no internet. |
+| "jserver is on, but Jarvis isn't answering there" | The machine is fine. Restart Jarvis with the command above. |
+| "Tailscale isn't connected on this PC" | Open Tailscale here. He can't check until you do. |
+
+It only works while this PC is awake and online. The alerts go through ntfy.sh, which can read them, so they only ever say things like "jserver is down". The code works like a password: it's in the `.env` file, so don't share it.
+
+The code is in `core/serverwatch.py`.
+
 > [!note]
 > The PC and the server are two separate Jarvises. Each has its own memories and settings.
 

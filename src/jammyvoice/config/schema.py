@@ -333,6 +333,13 @@ class ProactiveConfig(_S):
         return self
 
 
+class ServerWatchConfig(_S):
+    """Watching the home server from this PC (core/serverwatch.py). No name = off."""
+    host: str | None = Field(None, pattern=r"^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$")  # its name in Tailscale
+    every_s: float = Field(60, ge=20, le=3600)
+    fails: int = Field(3, ge=1, le=20)  # misses in a row before an alert
+
+
 class NexusConfig(_S):
     """NEXUS, the deeper-intelligence service (docs/nexus-integration.md). Off unless switched on; JARVIS
     works the same without it. Its connection is an MCP server whose tools are kept away from the model:
@@ -384,4 +391,5 @@ class AppConfig(_S):
     mcp: McpConfig = McpConfig()
     nexus: NexusConfig = NexusConfig()
     proactive: ProactiveConfig = ProactiveConfig()
+    server_watch: ServerWatchConfig = ServerWatchConfig()
     routines: dict[str, Routine] = {}

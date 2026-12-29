@@ -75,7 +75,8 @@ def main() -> None:
             "permissions": [{"tool": "weather", "class": "SAFE", "about": "The weather", "lock": None},
                             {"tool": "power", "class": "CONFIRM", "about": "Shut down or restart", "lock": "confirm"}]})
         hub.on_message({"type": "settings", "speed": 1.0, "speak": True, "hearing": "balanced", "inputs": ["Mic"],
-                        "outputs": ["Speakers"], "home": "Lincoln", "spotify_control": "web", "startup": True})
+                        "outputs": ["Speakers"], "home": "Lincoln", "spotify_control": "web", "startup": True,
+                        "server_name": "jserver", "alert_topic": "jarvis-example2example2"})
 
     def talk():
         ev("transcript", "a", text="play midnight city")
@@ -107,6 +108,12 @@ def main() -> None:
         app.processEvents()
         t.setProperty("contentY", max(0, min(y, t.property("contentHeight") - t.height())))
 
+    def general_end():
+        f = find(wins.main.contentItem(), "SettingsPage")
+        page(next(i for i in range(5) if (page(i), f.isVisible())[1]))
+        f = find(f, "QQuickFlickable")
+        f.setProperty("contentY", f.property("contentHeight") - f.height())
+
     scenes = [
         ("starting", lambda: None),
         ("offline", lambda: hub.on_link(False)),
@@ -121,6 +128,7 @@ def main() -> None:
         ("miclost", lambda: (ev("state", state="idle"), ev("mic_lost"))),
         ("notown", lambda: (ev("mic_restored"), hub.on_message({"type": "weather", "no_town": True}))),
         *[(f"page{i}", (lambda i=i: page(i))) for i in range(5)],
+        ("general_end", general_end),
         ("appearance", lambda: tab("appearance")),
         ("advanced", lambda: tab("advanced")),
         ("advanced_tools", lambda: scroll(330, opened="blender")),

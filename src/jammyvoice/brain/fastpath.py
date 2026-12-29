@@ -658,6 +658,9 @@ def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
         return FastIntent("calculate", {"sum": x})
     if _HEALTH.fullmatch(t):
         return FastIntent("health_check", {})
+    if re.fullmatch(r"(?:is|check|check on|how's|how is) (?:my |the )?(?:home )?(?:server|j ?server)(?: is| if it's)?"
+                    r"(?: (?:up|down|ok|okay|online|offline|working|running|alive|doing|alright))?|(?:my |the )?server status", t):
+        return FastIntent("server_status", {})
     mine = _settings(t)
     if mine is not None:
         return mine

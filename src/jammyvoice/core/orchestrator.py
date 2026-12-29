@@ -283,6 +283,7 @@ class Assistant:
         self._register_hud()
         self._register_nexus()
         self._register_proactive()
+        self._register_server_watch()
         self._register_phone()
         self._register_install()
         self.tutor = Tutor(cfg.tutorial, cfg.brain.address, self._tutor_fingerprint, self._tutor_look,
@@ -394,6 +395,7 @@ class Assistant:
             self._nexus_task = asyncio.ensure_future(self._nexus_start())
         if self.proactive is not None:
             self._proactive_task = asyncio.ensure_future(self.proactive.run())
+        self._start_server_watch()
         if self.spotify_link is not None:
             try:
                 await self.spotify_link.start()
@@ -450,6 +452,8 @@ class Assistant:
             self._nexus_task.cancel()
         if getattr(self, "_proactive_task", None) is not None:
             self._proactive_task.cancel()
+        if self._server_task is not None:
+            self._server_task.cancel()
         if getattr(self, "_nexus_mcp", None) is not None:
             await self._nexus_mcp.aclose()
         if getattr(self, "mcp", None) is not None:
@@ -891,7 +895,8 @@ class Assistant:
                 **{k: getattr(self.cfg.brain, k) for k in SLIDERS},
                 "home": self.web_home or "", "hearing": hearing_of(self.stt_cfg),
                 "spotify_control": self.spotify_control, "spotify_connected": bool(sp is not None and sp.connected),
-                "startup": startup, "sketchfab_key_set": bool(self.sketchfab_key())}
+                "startup": startup, "sketchfab_key_set": bool(self.sketchfab_key()),
+                "server_name": self.server_host or "", "alert_topic": self.alert_topic() or ""}
 
     def change_setting(self, key: str, value) -> str | None:
         """Loop thread. From the app's Settings page: applied now and saved. None = done (or started)."""
@@ -938,6 +943,22 @@ class Assistant:
             except Exception:  # noqa: BLE001
                 log.warning("start with windows failed", exc_info=True)
                 return "couldn't change start with Windows"
+        elif key == "server_name":
+            why = self._set_server(value)
+            if why:
+                return why
+        elif key == "alert_test":
+            from jammyvoice.core.serverwatch import push
+
+            topic = self.alert_topic()
+            if not topic:
+                return "save your server's name first"
+
+            async def test() -> None:
+                ok = await self._loop.run_in_executor(None, push, topic, "Jarvis", "Test alert. This is what it'll look like.")
+                done(ok, "" if ok else "the test alert didn't go; check this PC is online")
+            asyncio.ensure_future(test())
+            return None
         elif key == "sketchfab_key":
             why = self._set_sketchfab_key(value)
             if why:
@@ -990,6 +1011,80 @@ class Assistant:
         else:
             os.environ.pop("SKETCHFAB_API_TOKEN", None)
         return None
+
+    # ---------- watching the home server (core/serverwatch.py) ----------
+    def alert_topic(self) -> str | None:
+        """The ntfy topic your phone listens to. It works like a password: .env only, never logged."""
+        from jammyvoice.core.serverwatch import TOPIC_ENV
+
+        if self.root is None or not (self.root / ".env").exists():
+            return None
+        from dotenv import dotenv_values
+
+        return dotenv_values(self.root / ".env").get(TOPIC_ENV) or None
+
+    def _set_server(self, value) -> str | None:
+        """From Settings: watch this server from now on. Empty stops."""
+        from jammyvoice.config.edit import set_env
+        from jammyvoice.core.serverwatch import NAME, TOPIC_ENV, new_topic
+
+        name = re.sub(r"^https?://|/.*$", "", str(value or "").strip()).rstrip(".")
+        if name and not NAME.fullmatch(name):
+            return "that doesn't look like a server's name"
+        if name and self.root is not None and not self.alert_topic():
+            try:
+                set_env(self.root / ".env", TOPIC_ENV, new_topic())
+            except (OSError, ValueError):
+                log.warning("couldn't save the alert topic")
+                return "couldn't save the phone alert code"
+        self.server_host = name or None
+        if self.root is not None:
+            from jammyvoice.config.edit import ensure_section
+
+            ensure_section(self.root / "config.yaml", "server_watch")
+        self._save("server_watch", {"host": self.server_host})
+        self._start_server_watch()
+        return None
+
+    def _start_server_watch(self) -> None:
+        from jammyvoice.core.logging import add_secrets
+        from jammyvoice.core.proactive import Notice
+        from jammyvoice.core.serverwatch import ServerWatch
+
+        if self._server_task is not None:
+            self._server_task.cancel()
+        self._server_task = self.server_watch = None
+        if self.server or not self.server_host:
+            return
+        add_secrets([self.alert_topic() or ""])
+        c, p = self.cfg.server_watch, self.proactive
+
+        def tell(text: str) -> None:
+            if p is not None:
+                p._add(Notice("server", text), p.now())
+
+        self.server_watch = ServerWatch(self.server_host, self.alert_topic, tell,
+                                        quiet=p.quiet_hours if p is not None else lambda: False,
+                                        every_s=c.every_s, fails=c.fails)
+        self._server_task = asyncio.ensure_future(self.server_watch.run())
+
+    def _register_server_watch(self) -> None:
+        self.server_host = self.cfg.server_watch.host
+        self.server_watch = None
+        self._server_task: asyncio.Task | None = None
+        a = self.cfg.brain.address
+
+        async def status(_: A.NoArgs) -> ToolResult:
+            from jammyvoice.core.serverwatch import DOWN, SAID, STOPPED, UP
+
+            w = self.server_watch
+            if w is None:
+                return ToolResult(False, {"error": "no server set"},
+                                  f"I don't know your server's name yet, {a}. Add it in Settings.")
+            s = await w.check()
+            return ToolResult(s in (UP, STOPPED, DOWN), {"server": s}, SAID[s].format(n=w.name))
+
+        self.registry.register(Tool("server_status", "Whether the user's home server is up, checked now.", A.NoArgs, status))
 
     def set_permission(self, tool: str, klass: str) -> str | None:
         """Loop thread. From the app's Permissions page: applied now, saved to config.yaml. The locks

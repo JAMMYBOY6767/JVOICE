@@ -295,6 +295,60 @@ Glass {
             }
             FormHint { text: "The key stays on this PC, in the .env file. It's only used to download models from Sketchfab." }
 
+            // ---------- server ----------
+            FormSection { text: "Server alerts" }
+            FormHint { text: page.s.server_name ? "Jarvis checks " + page.s.server_name + " every minute while this PC is awake, and tells your phone if it goes down or comes back." : "Jarvis can watch your home server from this PC and tell your phone if it goes down. Type its name in Tailscale, like jserver." }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+                FormLabel { text: "Server name" }
+                FormField {
+                    id: srvName
+                    objectName: "ServerName"
+                    Layout.fillWidth: true
+                    enabled: page.ready
+                    placeholderText: page.s.server_name || "jserver"
+                    onAccepted: saveServer.clicked()
+                    Accessible.name: "Server name"
+                }
+                FormButton {
+                    id: saveServer
+                    text: "Save name"
+                    enabled: page.ready && srvName.text.length > 0
+                    onClicked: { hub.setSetting("server_name", srvName.text); srvName.text = "" }
+                    Accessible.name: "Save the server name"
+                }
+                FormButton {
+                    text: "Stop watching"
+                    visible: !!page.s.server_name
+                    enabled: page.ready
+                    onClicked: hub.setSetting("server_name", "")
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+                visible: !!page.s.server_name && !!page.s.alert_topic
+                FormLabel { text: "Phone code" }
+                FormField {
+                    Layout.fillWidth: true
+                    readOnly: true
+                    selectByMouse: true
+                    text: page.s.alert_topic || ""
+                    Accessible.name: "Phone alert code"
+                }
+                FormButton {
+                    text: "Send a test"
+                    enabled: page.ready
+                    onClicked: hub.setSetting("alert_test", true)
+                    Accessible.name: "Send a test alert to your phone"
+                }
+            }
+            FormHint {
+                visible: !!page.s.server_name && !!page.s.alert_topic
+                text: "On your phone, install the free ntfy app, tap +, and type this code as the topic. Keep it to yourself: anyone who has it can read your alerts and send you fake ones."
+            }
+
             // ---------- windows ----------
             FormSection { text: "Windows" }
             Toggle {

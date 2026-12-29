@@ -21,6 +21,7 @@ Running the show. See [[03 The conductor]].
 | `states.py` | His states (idle, listening, thinking...) and what moves him between them. |
 | `events.py` | The noticeboard every part reads. |
 | `proactive.py` | Speaking first: battery, downloads, breaks, rain. |
+| `serverwatch.py` | Watches your home server and alerts your phone. |
 | `lexicon.py` | What you mean by what he hears ("Sean" is Chon). |
 | `lines.py` | Ready-made jokes and lines. |
 | `doctor.py` | The health check itself. |

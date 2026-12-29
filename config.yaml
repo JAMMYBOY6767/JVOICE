@@ -144,6 +144,7 @@ safety:
     server_status: SAFE      # knocks on your own server's Tailscale address; changes nothing
     server_investigate: SAFE # runs one fixed check on your server; asks before restarting Jarvis there
     server_restart: CONFIRM  # restarts Jarvis on your server, nothing else
+    backup_now: SAFE         # sends an encrypted copy of my settings and memories to your own server
     change_settings: SAFE    # his own look, manner and habits; never permissions, keys, devices or connections
     tutorial_start: SAFE     # tutorial mode: screenshots go to NVIDIA while it's on (a sign shows)
     tutorial_stop: SAFE

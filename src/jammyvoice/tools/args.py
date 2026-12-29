@@ -9,6 +9,8 @@ from typing import Annotated, Literal
 
 from pydantic import AnyUrl, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
+from jammyvoice.core.palette import THEMES
+
 
 class _A(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -328,6 +330,34 @@ class VoiceSpeed(_A):
     speed: float | None = Field(None, ge=0.5, le=2.0, description="An exact speed, 1.0 = normal")
 
 
+class Calculate(_A):
+    sum: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)] = Field(
+        description="Numbers with + - * / ^, brackets, sqrt and %, e.g. (18.50*4)*1.2 or 15% of 80")
+
+
+Level = Annotated[int, Field(ge=0, le=100)] | Literal["more", "less"]
+Colour = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=40)]
+
+
+class ChangeSettings(_A):
+    """Only what the user could undo with a word. Permissions, keys, devices and connections aren't here."""
+    theme: Literal[tuple(i for i, *_ in THEMES)] | None = Field(
+        None, description="arc = the original blue, iron = Iron Man red and gold")
+    main_colour: Colour | None = Field(None, description="The orb and buttons, #RRGGBB or a plain colour name. Give second_colour too to recolour everything")
+    second_colour: Colour | None = Field(None, description="The frame and background tint: a name or #RRGGBB")
+    background: Literal["tinted", "black"] | None = None
+    animations: Literal["windows", "on", "off"] | None = None
+    humour: Level | None = Field(None, description="0-100, or more / less")
+    sarcasm: Level | None = None
+    sophistication: Level | None = Field(None, description="How posh your words are")
+    sir: Level | None = Field(None, description='How often you say "sir"; 0 = never')
+    speed: float | None = Field(None, ge=0.5, le=2.0, description="Talking speed, 1.0 = normal")
+    speak: bool | None = Field(None, description="false = answer on screen only")
+    home_town: Short | None = None
+    hearing: Literal["fast", "balanced", "accurate"] | None = None
+    start_with_windows: bool | None = None
+
+
 class FindFiles(_A):
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
     limit: int = Field(5, ge=1, le=20)
@@ -416,6 +446,8 @@ ARG_MODELS: dict[str, type[BaseModel]] = {
     "window": WindowAction,
     "spotify_play": SpotifyPlay,
     "voice_speed": VoiceSpeed,
+    "calculate": Calculate,
+    "change_settings": ChangeSettings,
     "tutorial_start": TutorialStart,
     "tutorial_stop": NoArgs,
     "tutorial_next": NoArgs,

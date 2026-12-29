@@ -143,10 +143,22 @@ def test_the_look_is_saved_once_and_survives_a_restart(app, tmp_path):
 
 
 def test_colour_codes_as_people_paste_them():
-    from jammyvoice.hub.look import parse_color
+    from jammyvoice.core.palette import parse_color
 
     for text in ("#5CC8FF", "5cc8ff", " #5cc8ff ", "rgb(92, 200, 255)", "92, 200, 255", "RGB(92 200 255)"):
         assert parse_color(text) == "#5CC8FF", text
     assert parse_color("#0af") == "#00AAFF"
     for text in ("", "#12", "#5CC8F", "blue", "rgb(300, 0, 0)", "#5CC8FG", "1, 2"):
         assert parse_color(text) is None, text
+
+
+def test_the_look_changes_when_jarvis_is_asked(app):
+    from jammyvoice.config.schema import UiConfig
+    from jammyvoice.hub.look import Look
+
+    look = Look(UiConfig(), lambda v: None)
+    look.apply({"theme": "iron", "background": "black", "animations": "off"})
+    assert look.now() == {"theme": "iron", "main_colour": "#FFC44D", "second_colour": "#FF3B30",
+                          "background": "black", "animations": "off"}
+    look.apply({"main_colour": "#E07A5F"})
+    assert look.now()["theme"] == "custom" and look.accent == "#E07A5F"

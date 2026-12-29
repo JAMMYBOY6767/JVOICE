@@ -149,12 +149,12 @@ async def until(pred, timeout=2.0):
 
 
 async def test_wake_then_question_runs_a_turn_and_enters_followup():
-    a = make(stt=FakeSTT(["Hey Jarvis, what is six plus seven?"]))
+    a = make(stt=FakeSTT(["Hey Jarvis, what is the capital of peru?"]))
     a.on_frame(FRAME, 0.99, 0.1)
     assert a.state is S.LISTENING
     await speak(a)
     await until(lambda: a.state is S.FOLLOWUP)
-    assert a.client.calls == ["what is six plus seven?"]  # wake phrase stripped
+    assert a.client.calls == ["what is the capital of peru?"]  # wake phrase stripped
 
 
 async def test_cancelled_turn_cannot_clobber_barge_in():
@@ -197,7 +197,7 @@ async def test_echo_in_followup_is_dropped_silently():
 
 
 async def test_followup_question_needs_no_wake_word():
-    a = make(stt=FakeSTT(["what's six plus seven"], quick=["and times two?"]))
+    a = make(stt=FakeSTT(["what's the capital of peru"], quick=["and times two?"]))
     wake(a)
     await speak(a)
     await until(lambda: a.state is S.FOLLOWUP)
@@ -657,10 +657,10 @@ async def test_settings_switch_devices_and_test_sound():
 # ---------- typed requests ----------
 async def test_typed_request_runs_a_turn_and_ends_idle():
     a = make()
-    assert a.submit_text("  what is six plus seven?  ") is None
+    assert a.submit_text("  what is the capital of peru?  ") is None
     assert a.state is S.THINKING
     await until(lambda: a.state is S.IDLE)
-    assert a.client.calls == ["what is six plus seven?"] and not a._recording
+    assert a.client.calls == ["what is the capital of peru?"] and not a._recording
 
 
 async def test_typing_over_a_reply_replaces_it():
@@ -744,7 +744,7 @@ async def test_text_only_mode_shows_but_does_not_speak():
     a = make()
     a.set_speak(False, save=False)
     q = a.bus.subscribe()
-    a.submit_text("what is six plus seven?")
+    a.submit_text("what is the capital of peru?")
     await until(lambda: a.state is S.IDLE)
     assert a.player.played == 0
     types = []
@@ -896,10 +896,10 @@ async def test_name_with_any_greeting_wakes():
 
 
 async def test_name_then_request_in_one_breath_runs_it():
-    a = make(stt=FakeSTT(quick=["Jarvis, what is six plus seven?"]))
+    a = make(stt=FakeSTT(quick=["Jarvis, what is the capital of peru?"]))
     await speak(a, voiced=20, score=0.3)
     await until(lambda: a.state is S.FOLLOWUP)
-    assert a.client.calls == ["what is six plus seven"]
+    assert a.client.calls == ["what is the capital of peru"]
 
 
 @pytest.mark.parametrize("heard", ["I told Jarvis about it yesterday", "harvest festival"])
@@ -1079,7 +1079,7 @@ async def test_reply_text_shows_when_its_sentence_is_heard():
         emit(type_, turn_id, **data)
 
     a.emit = logging_emit
-    a.submit_text("what is 6 plus 7")
+    a.submit_text("what is the capital of peru")
     await until(lambda: a.state in (S.IDLE, S.FOLLOWUP))
     says = [i for i, (k, _) in enumerate(log) if k == "say"]
     plays = [i for i, (k, _) in enumerate(log) if k == "play"]
@@ -1246,3 +1246,46 @@ async def test_no_sir_reaches_the_voice_or_the_screen_when_its_off():
 
     await a._speak_lines("t", TurnTimer("t"), ["Sir, your timer is done.", "It's four, sir."])
     assert shown == ["Your timer is done.", "It's four."] and "It's four." in heard
+
+
+async def test_he_changes_his_own_settings_when_asked():
+    a = make()
+    looks = []
+    a.look = (looks.append, lambda: {"theme": "arc"})
+    run = a.registry.get("change_settings").run
+
+    async def ask(**kw):
+        return await run(a.registry.validate("change_settings", kw))
+
+    res = await ask(theme="iron", sarcasm="less", speed=1.2)
+    assert res.ok and looks == [{"theme": "iron"}] and a.speed == 1.2 and a.cfg.brain.sarcasm == 30
+    assert "Iron suit" in res.say and "30 percent" in res.say
+    await ask(main_colour="red", second_colour="#3d405b")
+    assert looks[-1] == {"main_colour": "#FF5A5A", "second_colour": "#3D405B"}
+    await ask(main_colour="forest green")
+    assert looks.pop() == {"main_colour": "#5CFF8F"}
+    res = await ask(main_colour="blurple")
+    assert not res.ok and "blurple" in res.say and len(looks) == 2
+    now = (await ask()).data
+    assert now["theme"] == "arc" and now["sarcasm"] == 30 and now["speed"] == 1.2
+    await ask(sir=0, humour="more")
+    assert a.cfg.brain.sir == 0 and a.cfg.brain.humour == 70
+
+
+async def test_no_window_no_colours_and_no_way_to_the_sensitive_settings():
+    from jammyvoice.tools.registry import ToolArgError
+
+    a = make()
+    res = await a.registry.get("change_settings").run(a.registry.validate("change_settings", {"theme": "iron"}))
+    assert not res.ok
+    for bad in ({"sketchfab_key": "x"}, {"permission": "power"}, {"humour": 400}, {"theme": "../x"}, {"speed": 9}):
+        with pytest.raises(ToolArgError):
+            a.registry.validate("change_settings", bad)
+
+
+async def test_a_sum_is_answered_without_the_model():
+    a = make()
+    a.submit_text("hey jar, what is 90x5")
+    await until(lambda: a.state in (S.IDLE, S.FOLLOWUP) and a._turn_id is None)
+    assert a.client.calls == [] if hasattr(a, "client") else True
+    assert a.memory.window()[-1]["content"].startswith("That's 450")

@@ -87,7 +87,7 @@ async def run(agent, text="hi", tier=1, origin="voice", tainted=False, reasoning
 
 async def test_plain_answer_is_spoken():
     agent, *_ = make(Script(say("Thirteen, sir.")))
-    assert await run(agent, "six plus seven") == ["Thirteen, sir."]
+    assert await run(agent, "the capital of peru") == ["Thirteen, sir."]
 
 
 async def test_tool_call_runs_and_model_reports():
@@ -429,3 +429,40 @@ async def test_a_tools_raw_data_is_never_read_out():
     script = Script(call("ask_web", '{"query": "iron man"}'), say(raw), say(raw))
     agent, *_ = with_web(script)
     assert await run(agent, "i wanna become iron man") == ["A chess streamer."]  # the tool's own line instead
+
+
+async def test_thinking_gets_room_to_answer_and_only_happens_once():
+    script = Script(call("volume_set", '{"level": 40}'), say("Volume at 40, sir."))
+    seen = []
+    real = script.stream_chat
+
+    def spy(model, messages, **kw):
+        seen.append((kw["max_tokens"], kw["extra_body"]["chat_template_kwargs"]["enable_thinking"]))
+        return real(model, messages, **kw)
+
+    script.stream_chat = spy
+    agent, *_ = make(script)
+    assert await run(agent, "think harder", tier=2, reasoning=True) == ["Volume at 40, sir."]
+    assert seen == [(4096, True), (512, False)]
+
+
+async def test_thinking_that_runs_out_of_room_still_gets_an_answer():
+    script = Script([Done("length")], say("Five pence, sir."))
+    agent, *_ = make(script)
+    assert await run(agent, "think harder", tier=2, reasoning=True) == ["Five pence, sir."]
+    assert len(script.requests) == 2
+
+
+async def test_saying_he_changed_his_look_without_doing_it_is_never_spoken():
+    from jammyvoice.tools.args import ChangeSettings
+
+    lie = "Christmas colours? I've gone with red and green, sir."
+    script = Script(say(lie), call("change_settings", '{"main_colour": "red"}'), say("There we are, sir."))
+    agent, w, *_ = make(script)
+    agent.registry.register(w.tool("change_settings", ChangeSettings))
+    agent.policy.set("change_settings", S)
+    out = await run(agent, "change your colours to something that suits christmas")
+    assert out == ["There we are, sir."] and w.ran[0][1]["main_colour"] == "red"
+    assert "change_settings" in script.requests[1]["messages"][-1]["content"]
+    script.steps = [say(lie), say(lie)]  # still won't: he owns up
+    assert await run(agent, "make yourself look like iron man") == ["Sorry, sir, I couldn't do that."]

@@ -168,7 +168,7 @@ CONTAINED = frozenset({"spotify_play", "spotify_queue", "spotify_now_playing", "
 # SAFE tools that only read this PC and send nothing out: whatever outside text asks of them, the worst
 # is more text for the model to read. Reading a file, then searching for another, needs no yes each time.
 LOCAL_READS = frozenset({"find_files", "read_file", "clipboard_read", "recall", "list_shortcuts",
-                         "timer_list", "learned_list", "system_info", "time_now", "date_today"})
+                         "timer_list", "learned_list", "system_info", "time_now", "date_today", "calculate"})
 
 
 def check(tool: str, args: BaseModel, ctx: TurnContext, policy: Policy, allowlist: CommandAllowlist,

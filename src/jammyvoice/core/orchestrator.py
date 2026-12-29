@@ -91,6 +91,7 @@ VOICED_KEEP, VOICED_CHARS = 64, 120  # short lines kept voiced in memory (about 
 QUIP_AFTER = frozenset({"volume_set", "volume_step", "mute", "media", "open_app", "focus_app", "close_app", "open_folder",
                         "spotify_play", "timer_set", "screenshot", "time_now"})
 HOLD_S = 0.8  # an action slower than this says "One moment, sir." first (the line is made at start)
+THINKING = ("Let me think about that, {a}.", "One moment while I think it through, {a}.", "Allow me a moment to consider that, {a}.")
 ACK_TAIL_S = 0.15  # mic stays shut this long after our ack ends
 REPLY_TAIL_S = 0.30  # ...and this long after a reply ends (room echo, output buffer)
 # said during tutorial mode: "look again and tell me what's next" (otherwise "next" skips a song)
@@ -231,6 +232,11 @@ class Assistant:
                      link=spotify_link, get_control=lambda: self.spotify_control)
         self.registry.register(Tool("voice_speed", "Make your own voice faster, slower or normal (or an exact "
                                     "speed, 1.0 = normal).", A.VoiceSpeed, self._voice_speed_tool))
+        self.look = None  # the window's colours: (apply, now), set by __main__; None = no window
+        self.registry.register(Tool("calculate", "Work out a sum exactly.", A.Calculate, self._calculate_tool))
+        self.registry.register(Tool("change_settings", "Change your own settings: the window's theme and colours, how "
+                                    "you talk, and a few habits. Give only what should change. With nothing given, "
+                                    "it reads them out to you.", A.ChangeSettings, self._change_settings_tool))
         if long_memory is None and root is not None:
             from jammyvoice.tools.longmemory import LongMemory
 
@@ -1422,7 +1428,7 @@ class Assistant:
             log.info("shortcut", extra={"phrase": sc.phrase, "does": sc.does})
             text = sc.does
         r = route(text, self.cfg.brain, self.aliases, self._routines)
-        if self.arcade.active and r.tier in (1, 2):  # a game is on: what you say is your answer
+        if self.arcade.active and (r.tier in (1, 2) or getattr(r.intent, "tool", "") == "calculate"):  # a game is on: what you say is your answer
             return text, Route(0, FastIntent("game_answer", {"text": text[:200]}), "game")
         if r.intent is not None and getattr(r.intent, "tool", "") == "game_again" and self.arcade.last is None:
             return text, Route(1, reason="no game to replay")  # "play that again" about a song
@@ -2332,6 +2338,71 @@ class Assistant:
         new = self.set_speed(new)
         return ToolResult(True, {"speed": new}, f"Like this, {a}?" if new != 1.0 else f"Back to normal, {a}.")
 
+    async def _calculate_tool(self, x: A.Calculate) -> ToolResult:
+        from jammyvoice.tools.maths import SumError, work_out
+
+        a = self.cfg.brain.address
+        try:
+            answer, _ = work_out(x.sum)
+        except SumError as e:
+            return ToolResult(False, {"error": str(e)}, f"I'm afraid {e}, {a}.")
+        return ToolResult(True, {"answer": answer}, f"That's {answer}, {a}.")
+
+    async def _change_settings_tool(self, x: A.ChangeSettings) -> ToolResult:
+        """His own settings, by asking. Goes through the same change_setting as the Settings page."""
+        from jammyvoice.core.palette import THEMES, colour_of
+
+        a, want = self.cfg.brain.address, x.model_dump(exclude_none=True)
+        if not want:
+            now = {k: getattr(self.cfg.brain, k) for k in SLIDERS}
+            now |= {"speed": self.speed, "speak": self.speak, "home_town": self.web_home}
+            return ToolResult(True, now | (self.look[1]() if self.look is not None else {}), "")
+        done, wrong, look = [], [], {}
+        for key, second in (("main_colour", False), ("second_colour", True)):
+            if key in want:
+                code = colour_of(want[key], second)
+                if code is None:
+                    wrong.append(f"I don't know the colour {want[key]}; a code like #5CC8FF works")
+                else:
+                    look[key] = code
+        look |= {k: want[k] for k in ("theme", "background", "animations") if k in want}
+        if look and self.look is None:
+            wrong.append("there's no window here to recolour")
+        elif look:
+            self.look[0](look)
+            if "theme" in look:
+                done.append(f"the {next(n for i, n, *_ in THEMES if i == look['theme'])} theme is on")
+            if "main_colour" in look or "second_colour" in look:
+                done.append("I've changed colour")
+            if "background" in look:
+                done.append(f"the background is {look['background']}")
+            if "animations" in look:
+                done.append({"on": "animations are on", "off": "animations are off",
+                             "windows": "animations follow Windows"}[look["animations"]])
+        for key in SLIDERS:
+            if key in want:
+                v, was = want[key], getattr(self.cfg.brain, key)
+                v = {"more": min(100, was + 20), "less": max(0, was - 20)}.get(v, v)
+                if why := self.change_setting(key, v):
+                    wrong.append(why)
+                else:
+                    done.append(f'"{a}" is at {v} percent' if key == "sir" else f"{key} is at {v} percent")
+        for key, setting, line in (("speed", "speed", "I'm talking at {} times normal speed"),
+                                   ("speak", "speak", "answers are {}"), ("home_town", "home", "your home town is {}"),
+                                   ("hearing", "hearing", "I'm switching to {} hearing"),
+                                   ("start_with_windows", "startup", "starting with Windows is {}")):
+            if key in want:
+                if why := self.change_setting(setting, want[key]):
+                    wrong.append(why)
+                else:
+                    v = want[key]
+                    shown = {"speak": "spoken" if v else "on screen only", "start_with_windows": "on" if v else "off",
+                             "speed": f"{v:g}" if key == "speed" else ""}.get(key, v)
+                    done.append(line.format(shown))
+        log.info("settings changed by request", extra={"keys": sorted(want), "problems": wrong})
+        said = "; ".join([*done, *wrong])
+        return ToolResult(not wrong, {"done": done, "problems": wrong}, f"{said[:1].upper()}{said[1:]}, {a}.")
+
     def set_home(self, town: str | None) -> None:
         """Loop thread. The town 'what's the weather' means."""
         self.web_home = town or None
@@ -2554,6 +2625,8 @@ class Assistant:
             try:
                 if r.preface:
                     put(r.preface)
+                if r.reasoning:  # ten seconds or so: say why it's quiet
+                    put(random.choice(THINKING).format(a=a))
                 if r.tier is None:
                     status = "empty"
                     put(f"I'm afraid I didn't quite catch that, {a}.")

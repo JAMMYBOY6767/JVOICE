@@ -84,11 +84,23 @@ _LOOK_UP = re.compile(
 LOOK_UP = ("(Before answering: if this is about who or what something is, call ask_web now, with a short query made "
            "from the name and what the user has said about it. Do not answer from memory. If they want something "
            "done instead, do that.)")
+# "Make yourself look like Iron Man": the model likes to say it has, without doing it. Nothing it says to one
+# of these is spoken until a tool has run.
+_OWN_SETTINGS = re.compile(
+    r"\b(?:change|set|switch|turn|make|put|tone|dial|be|act|sound|look|go|use|reset|give|stop|start|talk|speak)\b.{0,60}"
+    r"\b(?:your(?:self)?(?: \w+)? (?:theme|colou?rs?|look|interface|background|animations?|humou?r|sarcasm|"
+    r"sophistication|voice|settings?)|yourself|(?:the|your) (?:theme|sarcasm|humou?r|interface|animations)|"
+    r"(?:more|less) (?:sarcastic|funny|posh|formal|sophisticated))\b", re.I)
+SETTINGS = ("(You did not call any tool, so nothing changed. Call change_settings now with every change they asked for. "
+            "You may choose the colours yourself: give #RRGGBB codes for main_colour and second_colour. If this isn't "
+            "about your own look or manner, call the right tool, or say you can't do it.)")
 _SECRET_TEXT_TOOLS = {"type_text", "clipboard_write", "create_file"}  # log length + hash, never the text
 # The longest silence a round may have. Tool calls arrive in one piece once the model has written them, so
 # a long call (a part described for a 3D model) is a long quiet spell: the senior model, at 550B, needs
 # more. Being offline still fails in seconds (the connect timeout).
 READ_TIMEOUT_S = {1: 15.0, 2: 45.0}
+# Thinking comes out of the same allowance as the answer: with the usual 512 it often used it all and said nothing.
+MAX_TOKENS, THINKING_TOKENS = 512, 4096
 
 
 PHONE_ONLY = frozenset({"phone_open_music"})
@@ -170,6 +182,7 @@ class Agent:
         nudged = False
         # the user's own words only: a shortcut's stored action is never a question about somebody
         look_up = bool(_LOOK_UP.search(self._said)) and "ask_web" in self._offered(tier)
+        must_act = (not look_up and bool(_OWN_SETTINGS.search(self._said)) and "change_settings" in self._offered(tier))
         self._nudge = LOOK_UP if look_up else None
         while True:
             if rounds >= self.cfg.max_tool_rounds:
@@ -193,7 +206,7 @@ class Agent:
                         return
                     self._json_feedback = None
                     for s in reply.feed(text_out):
-                        if rounds == 0 and (look_up or held or _claims(s)):
+                        if rounds == 0 and (look_up or must_act or held or _claims(s)):
                             held.append(s)
                         else:
                             yield s
@@ -208,7 +221,7 @@ class Agent:
                                 value = before
                             text_out += value
                             for s in reply.feed(value):
-                                if rounds == 0 and (look_up or held or _claims(s)):
+                                if rounds == 0 and (look_up or must_act or held or _claims(s)):
                                     held.append(s)
                                 else:
                                     yield s
@@ -229,7 +242,7 @@ class Agent:
                         else:  # just an answer with a brace in it
                             text_out += braces
                             for s in reply.feed(braces):
-                                if rounds == 0 and (look_up or held or _claims(s)):
+                                if rounds == 0 and (look_up or must_act or held or _claims(s)):
                                     held.append(s)
                                 else:
                                     yield s
@@ -250,6 +263,11 @@ class Agent:
                 return
 
             self._nudge = None
+            if reasoning and not calls and not text_out.strip() and not reply.full_text:
+                log.info("thought until it ran out of room; answering without", extra={"turn_id": self._tid})
+                reasoning = False
+                continue
+            reasoning = reasoning and not calls  # it has thought; using what a tool found is quick
             if look_up:  # whatever it said first was from memory
                 look_up, held = False, []
                 if not calls:
@@ -266,7 +284,7 @@ class Agent:
                         log.info("claimed an action without a tool; asking again", extra={"turn_id": self._tid})
                         held = []
                         reply = SpokenReply(self.cfg.max_spoken_sentences, a)
-                        self._nudge = NUDGE
+                        self._nudge = SETTINGS if must_act else NUDGE
                         continue
                     held, tail = [], []
                     yield f"Sorry, {a}, I couldn't do that."
@@ -360,6 +378,7 @@ class Agent:
         deltas: list[ToolCallDelta] = []
         try:
             async for d in self.client.stream_chat(slot.id, messages, tools=tools, extra_body=extra,
+                                                   max_tokens=THINKING_TOKENS if reasoning else MAX_TOKENS,
                                                    read_timeout=READ_TIMEOUT_S[tier]):
                 if isinstance(d, TextDelta):
                     if self._on_first_text is not None:
@@ -384,6 +403,7 @@ class Agent:
         raw = ""
         try:
             async for d in self.client.stream_chat(slot.id, messages, extra_body=extra,
+                                                   max_tokens=THINKING_TOKENS if reasoning else MAX_TOKENS,
                                                    read_timeout=READ_TIMEOUT_S[tier]):
                 if isinstance(d, TextDelta):
                     if self._on_first_text is not None:

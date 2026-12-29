@@ -9,7 +9,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
+from jammyvoice.core.palette import NAMED
 from jammyvoice.core.phrases import is_kill, strip_wake
+from jammyvoice.tools.maths import heard_sum
 
 
 @dataclass(frozen=True)
@@ -534,6 +536,34 @@ def _holodeck(t: str) -> FastIntent | None:
     return None
 
 
+_THEME = {"arc reactor": "arc", "arc": "arc", "original": "arc", "normal": "arc", "default": "arc", "iron man": "iron",
+          "iron suit": "iron", "iron": "iron", "emerald": "emerald", "violet": "violet", "sunset": "sunset",
+          "rose": "rose", "matrix": "matrix", "mono": "mono", "monochrome": "mono"}
+_LOOK = re.compile(r"(?:(?:change|set|switch|turn|make|use|put on|go back|go)(?: to)? )?(?:(?:yourself|your|the|my)(?: main)? ?)?"
+                   r"(?:(?:theme|look|colou?rs?|interface|ui) ?)?(?:(?:to|into) )?(?:the |your )?"
+                   r"(?P<n>[a-z ]+?)(?: (?:theme|mode|look|colou?rs?))?")
+_LOOK_WORD = re.compile(r"\b(?:theme|look|colou?rs?|mode|yourself|interface|ui)\b")
+_MORE_LESS = re.compile(r"(?:be|make yourself|act|sound)(?: a (?:bit|little)| much)? (?P<d>more|less) "
+                        r"(?P<w>sarcastic|funny|humorous|sophisticated|posh|formal)")
+_MANNER = {"sarcastic": "sarcasm", "funny": "humour", "humorous": "humour", "sophisticated": "sophistication",
+           "posh": "sophistication", "formal": "sophistication"}
+
+
+def _settings(t: str) -> FastIntent | None:
+    """His own look and manner, when it's said plainly. Anything looser goes to the model."""
+    mo = _MORE_LESS.fullmatch(t)
+    if mo:
+        return FastIntent("change_settings", {_MANNER[mo["w"]]: mo["d"]})
+    if re.fullmatch(r"(?:stop|don't|quit) (?:calling|call) me(?: sir)?", t):  # normalising drops a last "sir"
+        return FastIntent("change_settings", {"sir": 0})
+    mo = _LOOK.fullmatch(t) if _LOOK_WORD.search(t) else None
+    if mo and mo["n"] in _THEME:
+        return FastIntent("change_settings", {"theme": _THEME[mo["n"]]})
+    if mo and mo["n"] in NAMED and re.match(r"(?:change|set|switch|turn|make)\b", t):
+        return FastIntent("change_settings", {"main_colour": mo["n"], "second_colour": mo["n"]})
+    return None
+
+
 def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
     t = normalise(text)
     if not t:
@@ -550,6 +580,12 @@ def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
         hand = _hands(t)
         if hand is not None:
             return hand
+    x = heard_sum(strip_wake(text))
+    if x is not None:
+        return FastIntent("calculate", {"sum": x})
+    mine = _settings(t)
+    if mine is not None:
+        return mine
     made = _shortcut(text) or _tutorial(text) or _fun(t) or _fun(" ".join(re.sub(r"[^a-z0-9' ]+", " ", strip_wake(text).lower()).split()))
     if made is not None:
         return made

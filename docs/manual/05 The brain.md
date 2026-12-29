@@ -8,9 +8,13 @@ The folder is `src/jammyvoice/brain`.
 
 | Level | For | How |
 |---|---|---|
-| 0 | "volume 40", "open Steam", "what time is it" | A list of sentences in `fastpath.py`. No AI, no internet for the deciding. |
-| 1 | Normal questions and chat | The fast NVIDIA model |
-| 2 | Long or hard questions, or when you say "think harder" | The big NVIDIA model |
+| 0 | "volume 40", "open Steam", "what is 90x5" | A list of sentences in `fastpath.py`. No AI, no internet for the deciding. |
+| 1 | Things to do on the PC, and chat | The fast NVIDIA model. It's better at really doing things. |
+| 2 | Questions | The big NVIDIA model. It knows more. |
+
+The hardest questions (puzzles, "should I...", sums told as a story, or when you say "think harder") also get thinking time on level 2. He says he's thinking, then takes about 5 to 15 seconds.
+
+Sums never go to an AI at all: `tools/maths.py` works them out exactly.
 
 Words like "compare", "plan" and "write" push a question to level 2. You can change that list: `brain.complexity_keywords` in `config.yaml`. The fast model can also pass a question up by itself, with a tool called `escalate`.
 

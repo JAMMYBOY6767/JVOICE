@@ -43,11 +43,11 @@ def said(a, q):
 
 
 async def test_phone_audio_is_answered_on_the_phone_not_the_pc_speakers():
-    a = make(stt=FakeSTT(["what is six plus seven"]))
+    a = make(stt=FakeSTT(["what is the capital of peru"]))
     link = phone()
     assert a.submit_audio(PCM, link) is None
     await until(lambda: a.state is S.IDLE, timeout=4)
-    assert a.client.calls == ["what is six plus seven"]
+    assert a.client.calls == ["what is the capital of peru"]
     assert "audio" in kinds(link) and "pcm" in kinds(link) and kinds(link)[-1] == "audio_done"
     assert a.player.played == 0  # the laptop said nothing
     assert not a._phone_turns and not a._remote_players  # forgotten once the turn ends

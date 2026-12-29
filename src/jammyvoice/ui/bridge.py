@@ -32,6 +32,8 @@ class Bridge(QObject):
     typeRequested = Signal()  # hotkey: open the text box
     settingsRequested = Signal()  # something asked for the Settings page
 
+    lookRequested = Signal(object)  # Jarvis was asked to change his theme or colours
+
     def post(self, ev: Event) -> None:
         """Any thread."""
         self.event.emit(ev)

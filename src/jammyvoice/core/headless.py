@@ -16,7 +16,7 @@ import numpy as np
 # hand camera, the holodeck...) drives the PC's desktop and is left out, not just refused.
 SERVER_TOOLS = frozenset({
     "ask_web", "web_search", "read_webpage", "lookup", "define", "news", "weather", "escalate",
-    "time_now", "date_today", "voice_speed",
+    "time_now", "date_today", "voice_speed", "calculate",
     "remember", "recall", "forget",
     "learned_list", "learned_forget", "learned_clear",
     "phone_open_music", "pair_phone", "phones_forget",

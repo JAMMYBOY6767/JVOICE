@@ -168,6 +168,7 @@ class _Core:
         self.cfg, self.secrets, self.bridge = cfg, secrets, bridge
         self.loop = asyncio.new_event_loop()
         self.asst = None
+        self.look = None  # (change the window's colours, read them), for "change your theme"
         self._task: asyncio.Task | None = None
         self.thread = threading.Thread(target=self._run, name="jv-core", daemon=True)
 
@@ -176,6 +177,7 @@ class _Core:
 
     def _ready(self, asst, api_up: bool) -> None:
         self.asst = asst
+        asst.look = self.look
         self.bridge.ready.emit(api_up)
 
     def _run(self) -> None:
@@ -425,6 +427,8 @@ def _main_app() -> int:
     bridge.typeRequested.connect(wins.openTyping, queued)
     bridge.toggleRequested.connect(wins.toggle, queued)
     bridge.settingsRequested.connect(wins.showSettings, queued)
+    bridge.lookRequested.connect(look.apply, queued)
+    core.look = (bridge.lookRequested.emit, look.now)
 
     tray = Tray(
         on_open=wins.showMain,

@@ -23,6 +23,7 @@ Running the show. See [[03 The conductor]].
 | `proactive.py` | Speaking first: battery, downloads, breaks, rain. |
 | `lexicon.py` | What you mean by what he hears ("Sean" is Chon). |
 | `lines.py` | Ready-made jokes and lines. |
+| `palette.py` | The list of themes and colour names. |
 | `phrases.py` | Spots "stop", removes "Hey Jarvis", ignores his own voice. |
 | `greeting.py` | The welcome when he starts. |
 | `hotkeys.py` | Keyboard shortcuts. |
@@ -124,6 +125,7 @@ What he can do. See [[07 Tools]].
 | `power.py` | Sleep, shut down, restart. |
 | `install.py` | Installing apps, always asking. |
 | `shortcuts.py` | "When I say X, do Y". |
+| `maths.py` | Sums, worked out exactly. |
 | `longmemory.py` | "Remember that...". |
 | `visualize.py` | Writes notes into the Obsidian vault. |
 | `knowledge.py` | Stops the vault filling with duplicate notes. |
@@ -166,7 +168,7 @@ The window. See [[09 The window]].
 | `state.py` | Decides what the window shows. |
 | `client.py` | The window's connection to Jarvis. |
 | `windows.py` | Big window, small orb, typing box. |
-| `look.py` | The themes and colours. |
+| `look.py` | Applies and saves the theme and colours. |
 | `advanced.py` | Settings, Advanced: Spotify sign-in, MCP servers, memory. |
 | `vitals.py` | Processor, memory, disk, battery. |
 

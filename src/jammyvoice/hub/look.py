@@ -6,47 +6,11 @@ saved to the ui: section of config.yaml a moment later. Lives on the UI thread."
 
 from __future__ import annotations
 
-import colorsys
-import re
 from collections.abc import Callable
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
-ACCENT, FRAME = "#5CC8FF", "#2E7BFF"  # the original pair; Theme.qml holds the same two
-ABYSS = "#02050E"
-# id, name, main colour, frame colour
-THEMES = (("arc", "Arc reactor", ACCENT, FRAME), ("iron", "Iron suit", "#FFC44D", "#FF3B30"),
-          ("emerald", "Emerald", "#4DFFB0", "#12B76A"), ("violet", "Violet", "#C79BFF", "#8447FF"),
-          ("sunset", "Sunset", "#FF9A5C", "#E8418A"), ("rose", "Rose", "#FF8FC0", "#E0408A"),
-          ("matrix", "Matrix", "#6BFF5C", "#1FAF2E"), ("mono", "Mono", "#C8C8C8", "#8C8C8C"))
-BACKDROPS = ("tinted", "black")
-MOTION = {"windows": None, "on": False, "off": True}  # -> ui.reduced_motion
-
-
-def parse_color(text: str) -> str | None:
-    """"#RRGGBB" from what people paste: #5CC8FF, 5cc8ff, #5cf, rgb(92, 200, 255) or 92, 200, 255."""
-    t = text.strip()
-    if m := re.fullmatch(r"#?([0-9A-Fa-f]{6})", t):
-        return "#" + m[1].upper()
-    if m := re.fullmatch(r"#?([0-9A-Fa-f]{3})", t):
-        return "#" + "".join(c * 2 for c in m[1]).upper()
-    if m := re.fullmatch(r"(?:rgb\s*\(\s*)?([0-9]{1,3})[\s,]+([0-9]{1,3})[\s,]+([0-9]{1,3})\s*\)?", t, re.IGNORECASE):
-        rgb = [int(v) for v in m.groups()]
-        if max(rgb) <= 255:
-            return "#" + "".join(f"{v:02X}" for v in rgb)
-    return None
-
-
-def shift(color: str, to: str, was: str) -> str:
-    """`color` moved round the colour wheel the way `was` moves to `to`. Same sum as Theme.qml's."""
-    def hls(c: str) -> tuple[float, float, float]:
-        return colorsys.rgb_to_hls(*(int(c[i:i + 2], 16) / 255 for i in (1, 3, 5)))
-
-    if to.lower() == was.lower():
-        return color
-    (h, lum, s), (th, _, ts), (wh, _, _) = hls(color), hls(to), hls(was)
-    rgb = colorsys.hls_to_rgb((h - wh + th) % 1, lum, s * ts)
-    return "#" + "".join(f"{round(v * 255):02X}" for v in rgb)
+from jammyvoice.core.palette import ABYSS, ACCENT, BACKDROPS, FRAME, MOTION, THEMES, parse_color, shift
 
 
 class Look(QObject):
@@ -125,6 +89,19 @@ class Look(QObject):
     @Slot()
     def reset(self) -> None:
         self._now(_accent=ACCENT, _frame=FRAME, _backdrop="tinted")
+
+    def now(self) -> dict:
+        """Any thread: what it's set to, in the words change_settings uses."""
+        return {"theme": self.theme or "custom", "main_colour": self._accent, "second_colour": self._frame,
+                "background": self._backdrop, "animations": self.motion}
+
+    @Slot(object)
+    def apply(self, changes: dict) -> None:
+        """What Jarvis was asked to change, already checked. The same steps as a click."""
+        for key, do in (("theme", self.setTheme), ("main_colour", self.setAccent), ("second_colour", self.setFrame),
+                        ("background", self.setBackdrop), ("animations", self.setMotion)):
+            if changes.get(key) is not None:
+                do(changes[key])
 
     def flush(self) -> None:
         """Save now if something is waiting to be saved (also when Jarvis quits)."""

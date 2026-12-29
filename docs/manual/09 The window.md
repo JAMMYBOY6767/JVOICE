@@ -31,7 +31,8 @@ To change his colours you don't need any code: **Settings, then Appearance**. `T
 - `hub/windows.py`: switching between the big window and the small orb.
 - `hub/vitals.py`: the processor, memory, disk and battery numbers.
 - `ui/tray.py`: the icon by the clock. Right-click it to quit.
-- `hub/look.py`: the themes and colours in Settings, Appearance.
+- `core/palette.py`: the list of themes and colour names.
+- `hub/look.py`: applies and saves them (Settings, Appearance).
 - `hub/advanced.py`: Settings, Advanced (Spotify sign-in, MCP servers, memory, files).
 - `config/edit.py`: saves a setting into `config.yaml` without disturbing the rest of the file.
 

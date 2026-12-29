@@ -900,7 +900,9 @@ class Assistant:
                 "startup": startup, "sketchfab_key_set": bool(self.sketchfab_key()),
                 "server_name": self.server_host or "", "alert_topic": self.alert_topic() or "",
                 "server_login": self.server_login or "", "server_setup": self.server_setup(),
-                "backup_code": self.backup_code() or "", "backup_last": said_when(self.backup.last()) if self.backup else ""}
+                "backup_code": self.backup_code() or "", "backup_last": said_when(self.backup.last()) if self.backup else "",
+                "memories": [{"text": f.text, "added": f.added} for f in reversed(self.long_memory.facts)] if self.long_memory is not None else [],
+                "learned_words": [{"heard": e.heard, "meant": e.meant} for e in self.lexicon.entries] if self.lexicon is not None else []}
 
     def change_setting(self, key: str, value) -> str | None:
         """Loop thread. From the app's Settings page: applied now and saved. None = done (or started)."""
@@ -956,6 +958,12 @@ class Assistant:
             if why:
                 return why
             return None
+        elif key == "forget_memory":
+            if self.long_memory is None or not isinstance(value, str) or not self.long_memory.remove(value):
+                return "that one's already gone"
+        elif key == "forget_word":
+            if self.lexicon is None or not isinstance(value, str) or not self.lexicon.remove(value):
+                return "that one's already gone"
         elif key == "backup_now":
             return self._backup_from_settings(key, done)
         elif key == "alert_test":
@@ -1224,6 +1232,21 @@ class Assistant:
                 return ToolResult(False, {"error": e.message}, f"The backup didn't work, {a}: {e.message}.")
             return ToolResult(True, {"backed_up": True}, f"I'm backed up on {self.backup.doctor.name}, {a}.")
 
+        async def notify(x: A.PhoneNotify) -> ToolResult:
+            from jammyvoice.core.serverwatch import push
+
+            topic = self.alert_topic()
+            if not topic:
+                return ToolResult(False, {"error": "phone alerts aren't set up"},
+                                  f"Your phone isn't set up for that yet, {a}. It's in Settings, under Server alerts.")
+            ok = await asyncio.get_running_loop().run_in_executor(None, push, topic, "Jarvis", x.text)
+            if not ok:
+                return ToolResult(False, {"error": "it didn't go"}, f"That didn't reach your phone, {a}. Is this PC online?")
+            return ToolResult(True, {"sent": True}, f"Sent to your phone, {a}.")
+
+        self.registry.register(Tool("phone_notify", "Show a notification on the user's own phone, right now. Only when they "
+                                    "ask for one. It can't go to anyone else, and it isn't a reminder for later.",
+                                    A.PhoneNotify, notify))
         self.registry.register(Tool("backup_now", "Back up your own settings and memories, encrypted, to the user's "
                                     "home server.", A.NoArgs, backup))
         self.registry.register(Tool("server_investigate", "Find out what's wrong on the user's home server. It asks the "
@@ -2323,6 +2346,7 @@ class Assistant:
             return 0
         n = len(self.long_memory.forget("everything"))
         log.info("memory cleared", extra={"facts": n})
+        self.emit("setting", None, key="forget_all", ok=True, error="")  # so the page reads them again
         return n
 
     # ---------- MCP connections and installs ----------

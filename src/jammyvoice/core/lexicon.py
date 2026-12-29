@@ -228,6 +228,16 @@ class Lexicon:
                 self._save()
         return gone
 
+    def remove(self, heard: str) -> bool:
+        """Exactly this one (the Remove button)."""
+        with self._lock:
+            left = [e for e in self._entries if e.heard != heard]
+            if len(left) == len(self._entries):
+                return False
+            self._entries = left
+            self._save()
+        return True
+
     def clear(self) -> int:
         with self._lock:
             n = len(self._entries)

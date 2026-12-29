@@ -96,6 +96,11 @@ _TIMER = [
     re.compile(r"(?:set |start )?(?:a |an )?(?P<n>[a-z0-9 ]+?) (?P<u>second|minute|min|hour) timer"),
 ]
 _SEARCH = re.compile(r"(?:search (?:the web |the internet |google )?for|google|look up) (?P<q>.+)")
+# "send a notification on my phone saying dinner's ready" (from the raw words, to keep the capitals)
+_PHONE = r"(?:to|on|through|onto) (?:my |the )?(?:i ?)?phone"
+_NOTIFY = re.compile(rf"(?:please )?(?:(?:can|could|would) you )?(?:please )?(?:(?:send|push|show|put)(?: me)?(?: an?| the)? (?:phone )?"
+                     rf"(?:notification|alert|message)(?P<a> {_PHONE})?|notify (?P<b>(?:my |the )?(?:i ?)?phone))"
+                     rf"[,.:]? (?:saying|that says|which says|to say|that reads|with the (?:words|text|message))[,.:]? (?P<t>\S.*?)(?P<c>,? {_PHONE})?", re.I | re.S)
 _REMEMBER_RAW = re.compile(r"(?:remember|don't forget|keep in mind)(?: that|:)?[ ,]+(.+)$", re.I)
 # only these open the browser; any other search is answered out loud
 _SHOW_SEARCH = re.compile(r"(?:open|show me|show|pull up|bring up) (?:a |the )?(?:google |web |search )*(?:results |search )?"
@@ -136,13 +141,18 @@ _MORE: list[tuple[re.Pattern, str, Callable[[dict], dict]]] = [
     (re.compile(r"(?:please )?(?:remember|don't forget|keep in mind)(?: that|:)? (?!to )(?P<t>.{3,200})"),
      "remember", lambda g: {"text": g["t"]}),
     (re.compile(r"what do you (?:know|remember)(?: about me)?|what have i (?:told|asked) you(?: to remember)?"
-                r"|what's in your memory|list (?:your|my) memories"),
+                r"|what's in your memory|(?:list|show|read)(?: me)?(?: all)?(?: of)? (?:your|my|the) memories"
+                r"|what memories (?:do you have|have you got)(?: (?:of|about) me)?"),
      "recall", lambda g: {}),
     # Jammy Mobile (both ask first)
     (re.compile(r"(?:pair|connect|link) (?:my |a |the |an )?(?:i ?phone|phone)(?: (?:to|with) (?:you|jarvis|the pc|this pc))?"),
      "pair_phone", lambda g: {}),
     (re.compile(r"(?:forget|unpair|disconnect) (?:all )?(?:my |the )?(?:i ?phones?|phones?)"),
      "phones_forget", lambda g: {}),
+    (re.compile(r"(?:delete|remove|erase|clear|forget|wipe) (?P<all>all (?:of )?(?:your|my|the) memories|your memory|(?:your|my) memories)"
+                r"|(?:delete|remove|erase|forget) (?:the |that |your |my )?memory (?:about|of|that|where|saying) (?P<t>.{2,120})"
+                r"|(?:delete|remove|erase) (?P<t2>.{2,120}) from (?:your|the) memor(?:y|ies)"),
+     "forget", lambda g: {"what": "everything" if g.get("all") else g.get("t") or g["t2"]}),
     (re.compile(r"forget (?P<all>everything|all of it|everything about me|everything i told you)"
                 r"|forget (?:that |about |what i said about )?(?P<t>.{2,120})"),
      "forget", lambda g: {"what": "everything" if g.get("all") else g["t"]}),
@@ -669,6 +679,11 @@ def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
         return FastIntent("server_restart", {})
     if re.fullmatch(r"(?:back ?up yourself|back yourself up|(?:make|do|run|start) (?:a |the )?back ?up|back ?up|back ?up your (?:memory|memories|settings|data))(?: now)?", t):
         return FastIntent("backup_now", {})
+    mo = _NOTIFY.fullmatch(strip_wake(text).strip())
+    if mo and (mo["a"] or mo["b"] or mo["c"] or "notification" in t):
+        said = mo["t"].strip(" \"'\u201c\u201d")
+        if 0 < len(said) <= 500:
+            return FastIntent("phone_notify", {"text": said})
     mine = _settings(t)
     if mine is not None:
         return mine

@@ -30,3 +30,4 @@ AppearanceTab 1.0 AppearanceTab.qml
 AdvancedTab 1.0 AdvancedTab.qml
 ColourCode 1.0 ColourCode.qml
 HealthTab 1.0 HealthTab.qml
+MemoriesTab 1.0 MemoriesTab.qml

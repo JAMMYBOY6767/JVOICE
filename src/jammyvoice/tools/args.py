@@ -227,6 +227,10 @@ class SpotifyShuffle(_A):
     on: bool | None = Field(None, description="Leave out to flip it")
 
 
+class PhoneNotify(_A):
+    text: _s(1, 500) = Field(description="Exactly what the notification should say")
+
+
 class Remember(_A):
     text: _s(3, 200)
 
@@ -465,6 +469,7 @@ ARG_MODELS: dict[str, type[BaseModel]] = {
     "server_investigate": NoArgs,
     "server_restart": NoArgs,
     "backup_now": NoArgs,
+    "phone_notify": PhoneNotify,
     "change_settings": ChangeSettings,
     "tutorial_start": TutorialStart,
     "tutorial_stop": NoArgs,

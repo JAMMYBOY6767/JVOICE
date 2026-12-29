@@ -164,25 +164,6 @@ Flickable {
             FormButton { visible: advanced.dirty; text: "Undo changes"; enabled: advanced.busy !== "mcp"; onClicked: advanced.undoServers() }
         }
 
-        // ---------- memory ----------
-        FormSection { text: "Memory" }
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 12
-            FormHint {
-                readonly property int n: tab.i.memory_count || 0
-                text: n === 0 ? "Jarvis isn't remembering anything." : n === 1 ? "Jarvis remembers 1 thing about you." : "Jarvis remembers " + n + " things about you."
-            }
-            FormButton {
-                id: forget
-                property bool sure: false
-                visible: (tab.i.memory_count || 0) > 0
-                text: sure ? "Click again to forget it all" : "Forget everything"
-                onClicked: { if (sure) advanced.forgetAll(); else forgetTimer.restart(); sure = !sure }
-                Timer { id: forgetTimer; interval: 4000; onTriggered: forget.sure = false }
-            }
-        }
-
         // ---------- files ----------
         FormSection { text: "Files" }
         RowLayout {

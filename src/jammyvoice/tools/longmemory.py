@@ -120,6 +120,16 @@ class LongMemory:
                 self._save()
         return gone
 
+    def remove(self, text: str) -> bool:
+        """Exactly this one (the Remove button)."""
+        with self._lock:
+            left = [f for f in self._facts if f.text != text]
+            if len(left) == len(self._facts):
+                return False
+            self._facts = left
+            self._save()
+        return True
+
     def prompt_block(self) -> str:
         """The newest facts that fit, oldest first, for the system prompt."""
         lines, size = [], 0

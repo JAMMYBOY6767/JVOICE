@@ -23,6 +23,14 @@
 
 They're ordinary text. You can open them in Notepad, but quit Jarvis before changing one.
 
+## See and remove his memories
+
+Open Settings > **Memories**. It lists everything he remembers and every word he's learned. Press **Remove** next to one, then **Click again**.
+
+By voice: "show me your memories", "forget about chess", or "delete all your memories".
+
+If you removed one by mistake, last night's backup still has it ([[18 Moving, updating and undoing]]).
+
 ## How he learns words
 
 `core/lexicon.py` keeps a confidence for each swap. Telling him outright starts it at 95%. A correction ("I meant Chon") starts at 60% and climbs. Below 60% it's only a hint to the AI. Only your own words can teach him, never a web page.

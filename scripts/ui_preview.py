@@ -78,7 +78,9 @@ def main() -> None:
                         "outputs": ["Speakers"], "home": "Lincoln", "spotify_control": "web", "startup": True,
                         "server_name": "jserver", "alert_topic": "jarvis-example2example2",
                         "server_setup": "cd ~/jvoice && git fetch -q && git show origin/main:deploy/allow-laptop.sh | bash -s -- ssh-ed25519 AAAA",
-                        "server_login": "me", "backup_code": "ABCDE-FGHJK-MNPQR-STUVW-XYZ23", "backup_last": "today at 03:04"})
+                        "server_login": "me",
+                        "memories": [{"text": "Their brother is called Sam", "added": "2026-12-20"}, {"text": "Likes chess, and is learning the London System because a friend keeps beating them with it", "added": "2026-12-12"}],
+                        "learned_words": [{"heard": "sean", "meant": "Chon"}], "backup_code": "ABCDE-FGHJK-MNPQR-STUVW-XYZ23", "backup_last": "today at 03:04"})
 
     def talk():
         ev("transcript", "a", text="play midnight city")
@@ -135,6 +137,7 @@ def main() -> None:
         ("advanced", lambda: tab("advanced")),
         ("advanced_tools", lambda: scroll(330, opened="blender")),
         ("advanced_end", lambda: scroll(99999)),
+        ("memories", lambda: tab("memories")),
         ("health", lambda: (tab("health"), health._show([
             Finding("Settings", True, "config.yaml"), Finding("Settings", True, ".env"),
             Finding("Thinking", False, "NVIDIA is down", "Nothing is wrong on your PC, and your internet works. Try again in a "

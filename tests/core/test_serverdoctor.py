@@ -70,8 +70,18 @@ def test_investigate_and_restart():
     assert "Check its power" in doctor(fail, sw.DOWN).investigate().text
 
 
-def test_only_two_fixed_things_can_be_asked_for(tmp_path, monkeypatch):
-    ran = []
+@pytest.fixture
+def keyed(tmp_path, monkeypatch):
+    """A pretend key, already private."""
+    p = sd.key_path(tmp_path)
+    p.parent.mkdir(parents=True)
+    p.write_text("x")
+    monkeypatch.setattr(sd, "_lock", lambda p: None)
+    return tmp_path
+
+
+def test_only_two_fixed_things_can_be_asked_for(keyed, monkeypatch):
+    tmp_path, ran = keyed, []
 
     def run(argv, **k):
         ran.append(argv)
@@ -86,12 +96,13 @@ def test_only_two_fixed_things_can_be_asked_for(tmp_path, monkeypatch):
     assert len(ran) == 1
 
 
-@pytest.mark.parametrize("err,words", [(b"me@h: Permission denied (publickey).", "won't let me"),
+@pytest.mark.parametrize("err,words", [(b"UNPROTECTED PRIVATE KEY FILE! me@h: Permission denied", "my own key"),
+                                       (b"me@h: Permission denied (publickey).", "won't let me"),
                                        (b"REMOTE HOST IDENTIFICATION HAS CHANGED!", "same machine"), (b"", "couldn't log in")])
-def test_why_a_login_failed(tmp_path, monkeypatch, err, words):
+def test_why_a_login_failed(keyed, monkeypatch, err, words):
     monkeypatch.setattr(sd.subprocess, "run", lambda *a, **k: NS(returncode=255, stdout=b"", stderr=err))
     with pytest.raises(DoctorError) as e:
-        sd.ask(tmp_path, "h", "me", "check")
+        sd.ask(keyed, "h", "me", "check")
     assert words in e.value.message
 
 
@@ -102,6 +113,18 @@ def test_the_key_stays_here_and_only_its_public_half_is_shown(tmp_path):
     assert "bash -s -- ssh-ed25519 AAAA" in cmd and "PRIVATE KEY" in private and private.split("\n")[1] not in cmd
     sd.make_key(tmp_path)  # again: the same key
     assert sd.key_path(tmp_path).read_text() == private
+
+
+def test_ssh_will_open_the_key_even_if_the_folder_is_shared(tmp_path):
+    """The real one failed: the folder let another account in, and ssh ignores a key like that."""
+    import os
+    import subprocess
+
+    if os.name == "nt":  # S-1-5-32-545: everyone with an account here
+        subprocess.run(["icacls", str(tmp_path), "/grant", "*S-1-5-32-545:(OI)(CI)M"], check=True, capture_output=True)
+    sd.make_key(tmp_path)
+    r = subprocess.run([sd._tool("ssh-keygen"), "-y", "-P", "", "-f", str(sd.key_path(tmp_path))], capture_output=True)
+    assert r.returncode == 0 and r.stdout.startswith(b"ssh-ed25519")
 
 
 async def settle(n=30):

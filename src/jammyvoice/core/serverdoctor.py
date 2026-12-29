@@ -7,6 +7,7 @@ server's log is ever spoken, sent to the phone or shown to the model; the last l
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -54,9 +55,24 @@ def setup_command(root: Path) -> str:
     return SETUP.format(key=f"{kind} {body}")
 
 
+def _lock(p: Path) -> None:
+    """Only you may open the private key. ssh ignores one that other accounts can read, and a new file here can
+    inherit such permissions from the folder."""
+    if os.name != "nt":
+        p.chmod(0o600)
+        return
+    me = f"{os.environ.get('USERDOMAIN', '.')}\\{os.environ.get('USERNAME', '')}"
+    try:
+        subprocess.run([r"C:\Windows\System32\icacls.exe", str(p), "/inheritance:r", "/grant:r", f"{me}:F"], check=True,
+                       capture_output=True, timeout=15, creationflags=_HIDE)
+    except (OSError, subprocess.SubprocessError):
+        raise DoctorError("I couldn't make my key private on this PC") from None
+
+
 def make_key(root: Path) -> None:
     p = key_path(root)
     if p.exists():
+        _lock(p)
         return
     p.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -64,6 +80,7 @@ def make_key(root: Path) -> None:
                        check=True, capture_output=True, timeout=30, stdin=subprocess.DEVNULL, creationflags=_HIDE)
     except (OSError, subprocess.SubprocessError):
         raise DoctorError("I couldn't make a key on this PC") from None
+    _lock(p)
 
 
 def ask(root: Path, host: str, login: str, what: str, timeout: float = 75) -> dict:
@@ -71,6 +88,9 @@ def ask(root: Path, host: str, login: str, what: str, timeout: float = 75) -> di
     if not LOGIN.fullmatch(login) or not sw.NAME.fullmatch(host) or what not in ("check", "restart"):
         raise DoctorError("that login name doesn't look right")
     p = key_path(root)
+    if not p.exists():
+        raise DoctorError("I haven't got a key yet. Press Make the key in Settings")
+    _lock(p)
     argv = [_tool("ssh"), "-F", "none", "-i", str(p), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
             "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=10", "-o", "StrictHostKeyChecking=accept-new",
             "-o", f'UserKnownHostsFile="{p.parent / "known_hosts"}"', "-T", f"{login}@{host}", what]
@@ -80,6 +100,8 @@ def ask(root: Path, host: str, login: str, what: str, timeout: float = 75) -> di
         raise DoctorError("it didn't answer in time") from None
     err = r.stderr.decode("utf-8", "replace")
     if r.returncode == 255:
+        if "bad permissions" in err or "UNPROTECTED" in err:
+            raise DoctorError("Windows wouldn't let me use my own key")
         if "Permission denied" in err:
             raise DoctorError("it won't let me log in. Run the setup command on it again, and check the login name")
         if "HOST IDENTIFICATION HAS CHANGED" in err:

@@ -12,6 +12,7 @@ it can never clobber a barge-in that already moved us on.
 import asyncio
 import json
 import logging
+import os
 import random
 import re
 import time
@@ -274,6 +275,10 @@ class Assistant:
         self._register_cad()
         self._register_lab()
         self._register_hands()
+        if root is not None and not server and os.name == "nt":
+            from jammyvoice.tools.screen import register_screen
+
+            register_screen(self.registry, cfg.brain.address, self._confirm)
         self._register_holodeck()
         self._register_hud()
         self._register_nexus()

@@ -32,6 +32,7 @@ class Bridge(QObject):
     typeRequested = Signal()  # hotkey: open the text box
     settingsRequested = Signal()  # something asked for the Settings page
 
+    asideRequested = Signal()  # something behind the window is about to be clicked: shrink to the orb
     lookRequested = Signal(object)  # Jarvis was asked to change his theme or colours
 
     def post(self, ev: Event) -> None:

@@ -25,7 +25,7 @@ _VERBS = ("open", "launch", "start", "play", "load", "run", "activate")
 _JOIN = re.compile(r"\s*,\s*(?:and\s+)?(?:then\s+)?|\s+(?:and\s+then|and|then)\s+", re.I)
 _DO = re.compile(r"(?:(?:it|you|also|please) )*(?:(?:mute|unmute|pause)s?$|(?:open|launch|start|run|load|close|play|pause|resume|"
                  r"skip|stop|mute|unmute|silence|set|turn|put|change|switch|make|show|lock|take|remind|minimi[sz]e|maximi[sz]e|"
-                 r"shuffle|read|check|tell|say|give|find|search|unmute|keep|stay|go)(?:e?s)? \S)")
+                 r"shuffle|read|check|tell|say|give|find|search|click|tap|press|hit|scroll|type|keep|stay|go)(?:e?s)? \S)")
 _OPENS = re.compile(r"(open|launch|start|run|load)(?:s|es)?(?: up)? (?:the |my )?(.+)", re.I)
 # what comes after these is your own words, "and" included
 _WORDS = re.compile(r"(?:(?:take|make|write) (?:a )?note|note|remind|remember|type|write|add|search|google|look up|say|tell|"

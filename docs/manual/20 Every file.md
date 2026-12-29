@@ -134,6 +134,7 @@ What he can do. See [[07 Tools]].
 | `cad.py` | 3D models to print. |
 | `gesture.py` | Hand control: finds your hands and moves windows. |
 | `pointer.py` | Your hand as the mouse. |
+| `screen.py` | Clicking and scrolling by voice, and "show numbers". |
 | `fun.py` | Makes the DJ, games and taste into tools. |
 | `mcp.py` | Add-on servers. |
 
@@ -146,6 +147,7 @@ Talking to Windows.
 | `base.py` | What the tools need from any computer. |
 | `windows.py` | Volume, windows, clipboard, keys on Windows. |
 | `windows_ui.py` | What's in front, and moving it. |
+| `controls.py` | The buttons in the window in front, and pressing one. |
 
 ## tts
 
@@ -185,6 +187,7 @@ Tray icon and other Windows bits.
 | `bridge.py` | Passes messages from Jarvis to the window safely. |
 | `focus.py` | Gives the keyboard back to the app you were in. |
 | `handcursor.py` | The dot that follows your hand. |
+| `numbers.py` | The numbers for "show numbers". |
 | `icon.py` | Draws the icon. |
 | `motion.py` | Follows Windows' animation setting. |
 | `shortcuts.py` | Desktop and Start menu shortcuts. |

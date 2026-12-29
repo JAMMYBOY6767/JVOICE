@@ -360,6 +360,16 @@ class ChangeSettings(_A):
     start_with_windows: bool | None = None
 
 
+class ScreenControl(_A):
+    action: Literal["click", "scroll", "show_numbers", "hide_numbers"]
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)] | None = Field(
+        None, description="click: the words on the button, link, tab or box")
+    number: int | None = Field(None, ge=1, le=99, description="click: a number from show_numbers, instead of a name")
+    double: bool = False
+    direction: Literal["up", "down"] = "down"
+    amount: Literal["bit", "page", "lot", "end"] = "page"
+
+
 class FindFiles(_A):
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
     limit: int = Field(5, ge=1, le=20)
@@ -449,6 +459,7 @@ ARG_MODELS: dict[str, type[BaseModel]] = {
     "spotify_play": SpotifyPlay,
     "voice_speed": VoiceSpeed,
     "calculate": Calculate,
+    "screen_control": ScreenControl,
     "health_check": NoArgs,
     "change_settings": ChangeSettings,
     "tutorial_start": TutorialStart,

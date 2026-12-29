@@ -280,7 +280,9 @@ def _main_app() -> int:
     from jammyvoice.tools.spotify import REDIRECT_URI
     from jammyvoice.ui import focus, shortcuts
     from jammyvoice.ui.bridge import Bridge, meter
+    from jammyvoice.tools import screen
     from jammyvoice.ui.handcursor import HandCursor
+    from jammyvoice.ui.numbers import Numbers
     from jammyvoice.ui.icon import dial_icon
     from jammyvoice.ui.motion import reduced_motion_enabled
     from jammyvoice.ui.tray import Tray
@@ -436,6 +438,9 @@ def _main_app() -> int:
     bridge.toggleRequested.connect(wins.toggle, queued)
     bridge.settingsRequested.connect(wins.showSettings, queued)
     bridge.lookRequested.connect(look.apply, queued)
+    bridge.asideRequested.connect(wins.showCompact, queued)
+    numbers = Numbers(lambda: look.accent)
+    screen.set_overlay(numbers.shown.emit, bridge.asideRequested.emit)
     core.look = (bridge.lookRequested.emit, look.now)
 
     tray = Tray(

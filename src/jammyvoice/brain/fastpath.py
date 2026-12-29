@@ -533,6 +533,32 @@ def _hud(t: str) -> FastIntent | None:
     return None
 
 
+_CLICK = re.compile(r"(?P<d>double )?(?:click|tap)(?: on)?(?: (?:the )?number)? (?P<n>.{1,80})|(?:press|hit) (?:the )?(?P<b>.{1,70} button)")
+_CLICK_NOT = re.compile(r"(?:it|that|this|there|here|twice|on|off|once)(?: .*)?|.* (?:and|then) (?:then )?(?:type|click|tap|scroll|open|play|press|"
+                        r"go|tell|close|search|write|say) .*")
+_SCROLL = re.compile(r"scroll(?: (?:the )?(?:page|window))? (?:(?P<d>up|down)(?P<m> a (?:bit|little)| a lot)?|(?:back )?(?:(?:up|down) )?to the (?P<e>top|bottom))"
+                     r"(?: of (?:the|this) (?:page|window))?")
+
+
+def _screen(t: str) -> FastIntent | None:
+    """Pressing what's on the screen, when it's said plainly."""
+    if re.fullmatch(r"(?:show|give) (?:me )?(?:the |some )?numbers|number everything", t):
+        return FastIntent("screen_control", {"action": "show_numbers"})
+    if re.fullmatch(r"(?:hide|clear|remove|get rid of) (?:the |those )?numbers", t):
+        return FastIntent("screen_control", {"action": "hide_numbers"})
+    mo = _SCROLL.fullmatch(t)
+    if mo:
+        return FastIntent("screen_control", {
+            "action": "scroll", "direction": mo["d"] or ("up" if mo["e"] == "top" else "down"),
+            "amount": "end" if mo["e"] else {" a lot": "lot"}.get(mo["m"], "bit") if mo["m"] else "page"})
+    mo = _CLICK.fullmatch(t)
+    if not mo or _CLICK_NOT.fullmatch(name := (mo["n"] or mo["b"])):
+        return None
+    args = {"action": "click"} | ({"double": True} if mo["d"] else {})
+    n = words_to_int(name)
+    return FastIntent("screen_control", args | ({"number": n} if n else {"name": name}))
+
+
 def _holodeck(t: str) -> FastIntent | None:
     if _holo_open():
         for rx, make in _HOLO_OPEN:
@@ -603,6 +629,9 @@ def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
         hand = _hands(t)
         if hand is not None:
             return hand
+    pressed = _screen(t)
+    if pressed is not None:
+        return pressed
     x = heard_sum(strip_wake(text))
     if x is not None:
         return FastIntent("calculate", {"sum": x})

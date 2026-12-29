@@ -21,6 +21,7 @@ A tool is one thing Jarvis can do. The folder is `src/jammyvoice/tools`. There a
 | "Visualize this" notes in Obsidian | `visualize.py`, `knowledge.py` |
 | 3D models to print | `cad.py` |
 | Hand control | `gesture.py`, `pointer.py` |
+| Clicking and scrolling by voice | `screen.py`, `platform/controls.py` |
 | DJ, games, music taste | `fun.py` |
 | Add-on servers | `mcp.py` |
 
@@ -33,5 +34,21 @@ A tool is one thing Jarvis can do. The folder is `src/jammyvoice/tools`. There a
 ## Web search
 
 `web.py` is how he looks things up. Results are marked as outside text ([[06 Safety]]). What he searched for and the pages he found show in the window's log, and you can click them.
+
+## Clicking and scrolling by voice
+
+This works on the window in front of you:
+
+- "Click search", "press the play button", "double click downloads"
+- "Scroll down", "scroll up a bit", "scroll to the bottom"
+- "Show numbers" puts a number on everything he can click. Then say "click 7". They go away after 30 seconds, or say "hide numbers".
+
+Windows tells him what the buttons are called, so no picture of your screen is sent anywhere. If two things have the same name, he numbers them and asks which one.
+
+He asks first for buttons such as Send, Delete, Post, Install or OK. He won't press anything that spends money, and he can't see password boxes. He goes by the words on the button, in English, so a button with a misleading name could still fool him.
+
+Some games and apps don't tell Windows what their buttons are. He can't click in those.
+
+Parts of this come from Opensky by Saad Kamal, which is free to reuse as long as its notice stays: `licenses/opensky.txt`. Don't delete that file.
 
 Next: [[08 Voice and personality]]

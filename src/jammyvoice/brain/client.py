@@ -90,6 +90,7 @@ class LLMClient:
         extra_body: dict[str, Any] | None = None,
         max_tokens: int = 512,
         read_timeout: float | None = None,
+        must_call: str | None = None,
     ) -> AsyncIterator[Delta]:
         """read_timeout: the longest silence allowed in this stream (default: the client's). Tool calls arrive
         in one piece when the model has finished them, so a long call is a long silence."""
@@ -98,6 +99,8 @@ class LLMClient:
             kw["timeout"] = openai.Timeout(read_timeout, connect=self._connect_timeout)
         if tools:
             kw["tools"] = tools
+            if must_call:  # this answer has to be a call of this tool
+                kw["tool_choice"] = {"type": "function", "function": {"name": must_call}}
         if extra_body:
             kw["extra_body"] = extra_body
         try:

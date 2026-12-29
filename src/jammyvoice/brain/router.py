@@ -38,10 +38,24 @@ _HARD = re.compile(r"\b(?:solve|figure out|work out|prove|riddle|puzzle|brain ?t
 # "I bought 3 shirts at 12.50, what did I pay": the question comes at the end
 _ASKED_LATE = re.compile(r"\b(?:what|how (?:much|many|long|far|old|fast)|which|when (?:do|does|did|will|would))\b")
 _COMMAND = re.compile(r"^(?:set|open|close|remind|play|make|create|turn|start|stop|add|write|type|show|put|delete|move)\b")
+# his own look or manner...
+_HIS = (r"(?:your|ur|yr)\b.{0,30}\b(?:theme|colou?rs?|look|scheme|interface|ui|background|animations?|humou?r|sarcasm|"
+        r"sophistication|settings?|appearance|style|outfit)\b|(?:yourself|urself|yoself)\b"
+        r"|(?:the|a|an?other) (?:\w+ )?(?:theme|sarcasm|humou?r|interface|colou?r scheme)\b"
+        r"|(?:more|less) (?:sarcastic|funny|posh|formal|sophisticated)\b")
+_OWN_SETTINGS = re.compile(rf"\b(?:{_HIS})", re.I)
+_REMARK = re.compile(r"^\W*(?:(?:hey|ok|okay|so|and|jar|jarvis|wow|oh)\W+)*(?:what|why|how|who|when|where|which|is|are|do|does|did|"
+                     r"was|were|tell|describe|introduce|explain|behave|i (?:like|love|hate|see|think)|that|those|these|this|your|"
+                     r"ur|nice|love|cool|great)\b", re.I)
 _NUMBER = re.compile(r"\d+(?:[.:,]\d+)*")
 # "Visualize this. My routine is..." : the words after it are what to draw, no thinking needed first
 _DICTATE = re.compile(r"^\W*(?:(?:please|can you|could you|jarvis)[ ,]+)*visuali[sz]e (?:this|the following|that)"
                       r"\b[\s,.:;!-]*(?P<m>\S.{30,})$", re.I | re.S)
+
+
+def wants_restyle(text: str) -> bool:
+    """...and not a question or a remark about it. "make ur colours festive", "design yourself to look old"."""
+    return bool(_OWN_SETTINGS.search(text)) and not _REMARK.match(text)
 
 
 @dataclass(frozen=True)
@@ -79,6 +93,8 @@ def route(text: str, cfg: BrainConfig, aliases: set[str], routines: dict[str, st
         return Route(2, reason=f"keyword: {kw[0]}")
     if asks:
         return Route(2, reason="question")
+    if wants_restyle(text):
+        return Route(2, reason="his own look")  # it has better taste
     if len(w) > cfg.complex_word_count and _ASKS.search(text):
         return Route(2, reason=f"{len(w)} words")
     # the fast model handles the rest: things to do, chat, and long things you tell me

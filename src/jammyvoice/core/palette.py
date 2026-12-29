@@ -15,7 +15,7 @@ MOTION = {"windows": None, "on": False, "off": True}  # -> ui.reduced_motion
 
 
 # colours by name, chosen to glow on a dark background: (main, second)
-NAMED = {"red": ("#FF5A5A", "#D92B2B"), "orange": ("#FF9F45", "#E8640C"), "amber": ("#FFC44D", "#C98A00"),
+NAMED = {"red": ("#FF5A5A", "#D92B2B"), "crimson": ("#F0405A", "#B01030"), "scarlet": ("#FF4B3A", "#C8200F"), "orange": ("#FF9F45", "#E8640C"), "amber": ("#FFC44D", "#C98A00"),
          "gold": ("#FFD15C", "#B8860B"), "yellow": ("#FFE45C", "#C9A800"), "lime": ("#B6FF5C", "#6FB51A"),
          "green": ("#5CFF8F", "#1FAF4E"), "teal": ("#4DE8D0", "#128C7E"), "cyan": ("#5CE8FF", "#1296B8"),
          "blue": ("#5CC8FF", "#2E7BFF"), "navy": ("#7DA9FF", "#1F3A93"), "purple": ("#C79BFF", "#8447FF"),

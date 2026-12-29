@@ -22,7 +22,7 @@ from jammyvoice.brain.json_actions import JSON_INSTRUCTIONS, FinalText, ParseErr
 from jammyvoice.brain.memory import SessionMemory
 from jammyvoice.brain.manner import Sirs, reminder, unlabel
 from jammyvoice.brain.prompts import request_options, system_prompt
-from jammyvoice.brain.router import Route
+from jammyvoice.brain.router import Route, wants_restyle
 from jammyvoice.brain.spoken import SpokenReply
 from jammyvoice.brain.toolcalls import ToolCall, assemble
 from jammyvoice.config.schema import BrainConfig, ModelConfig
@@ -84,13 +84,14 @@ _LOOK_UP = re.compile(
 LOOK_UP = ("(Before answering: if this is about who or what something is, call ask_web now, with a short query made "
            "from the name and what the user has said about it. Do not answer from memory. If they want something "
            "done instead, do that.)")
-# "Make yourself look like Iron Man": the model likes to say it has, without doing it. Nothing it says to one
-# of these is spoken until a tool has run.
-_OWN_SETTINGS = re.compile(
-    r"\b(?:change|set|switch|turn|make|put|tone|dial|be|act|sound|look|go|use|reset|give|stop|start|talk|speak)\b.{0,60}"
-    r"\b(?:your(?:self)?(?: \w+)? (?:theme|colou?rs?|look|interface|background|animations?|humou?r|sarcasm|"
-    r"sophistication|voice|settings?)|yourself|(?:the|your) (?:theme|sarcasm|humou?r|interface|animations)|"
-    r"(?:more|less) (?:sarcastic|funny|posh|formal|sophisticated))\b", re.I)
+# "Make yourself look like Iron Man", "make ur colours festive": the model likes to say it has, without doing
+# it. Two nets: what was asked (router.wants_restyle)...
+# ...and what he says: "I've swapped the scheme for a Christmas jumper", however it was asked
+_SAID_LOOK = re.compile(
+    r"\b(?:i(?:'ve|\u2019ve| have)|i(?:'m|\u2019m| am) (?:now )?|consider it|there we are|now)\b.{0,40}\b(?:swapped|set|changed|"
+    r"switched|given|gone|turned|painted|recolou?red|redecorated|made|applied|dressed|put|designed|adjusted|updated|tuned|"
+    r"wearing|donned|adopted|dialled|toned|sporting)\b.{0,80}\b(?:theme|colou?rs?|scheme|palette|interface|sarcasm|humou?r|look|"
+    r"red|green|blue|gold|golden|purple|pink|orange|black|white|silver|butler|livery|attire|outfit)\b", re.I)
 SETTINGS = ("(You did not call any tool, so nothing changed. Call change_settings now with every change they asked for. "
             "You may choose the colours yourself: give #RRGGBB codes for main_colour and second_colour. If this isn't "
             "about your own look or manner, call the right tool, or say you can't do it.)")
@@ -116,7 +117,7 @@ DESK_MUSIC = frozenset({"spotify_play", "spotify_queue", "spotify_shuffle", "spo
 
 
 def _claims(sentence: str) -> bool:
-    return bool(_CLAIM.match(sentence) or _PENDING.search(sentence))
+    return bool(_CLAIM.match(sentence) or _PENDING.search(sentence) or _SAID_LOOK.search(sentence))
 
 
 @dataclass(frozen=True)
@@ -182,7 +183,8 @@ class Agent:
         nudged = False
         # the user's own words only: a shortcut's stored action is never a question about somebody
         look_up = bool(_LOOK_UP.search(self._said)) and "ask_web" in self._offered(tier)
-        must_act = (not look_up and bool(_OWN_SETTINGS.search(self._said)) and "change_settings" in self._offered(tier))
+        can_change = "change_settings" in self._offered(tier)
+        must_act = (can_change and not look_up and wants_restyle(self._said))
         self._nudge = LOOK_UP if look_up else None
         while True:
             if rounds >= self.cfg.max_tool_rounds:
@@ -281,10 +283,12 @@ class Agent:
                 if rounds == 0 and (held or any(_claims(s) for s in tail)):
                     if not nudged:
                         nudged = True
+                        wanted = held + tail
                         log.info("claimed an action without a tool; asking again", extra={"turn_id": self._tid})
                         held = []
                         reply = SpokenReply(self.cfg.max_spoken_sentences, a)
-                        self._nudge = SETTINGS if must_act else NUDGE
+                        said_look = any(_SAID_LOOK.search(s) for s in wanted)
+                        self._nudge = SETTINGS if can_change and (must_act or said_look) else NUDGE
                         continue
                     held, tail = [], []
                     yield f"Sorry, {a}, I couldn't do that."
@@ -375,9 +379,10 @@ class Agent:
     async def _native_round(self, slot: ModelSlot, tier: int, reasoning: bool):
         messages, extra = self._prepare(slot, tier, reasoning, json_mode=False)
         tools = self.registry.openai_schemas(self._offered(tier))
+        must = {"must_call": "change_settings"} if self._nudge is SETTINGS else {}
         deltas: list[ToolCallDelta] = []
         try:
-            async for d in self.client.stream_chat(slot.id, messages, tools=tools, extra_body=extra,
+            async for d in self.client.stream_chat(slot.id, messages, tools=tools, extra_body=extra, **must,
                                                    max_tokens=THINKING_TOKENS if reasoning else MAX_TOKENS,
                                                    read_timeout=READ_TIMEOUT_S[tier]):
                 if isinstance(d, TextDelta):

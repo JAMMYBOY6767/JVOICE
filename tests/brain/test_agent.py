@@ -33,10 +33,11 @@ class Script:
     def __init__(self, *steps):
         self.steps, self.requests = list(steps), []
 
-    async def stream_chat(self, model, messages, tools=None, extra_body=None, max_tokens=512, read_timeout=None):
+    async def stream_chat(self, model, messages, tools=None, extra_body=None, max_tokens=512, read_timeout=None,
+                          must_call=None):
         self.requests.append({"model": model, "messages": [dict(m) for m in messages],
                               "tools": [t["function"]["name"] for t in tools or []],
-                              "read_timeout": read_timeout})
+                              "read_timeout": read_timeout, "must_call": must_call})
         step = self.steps.pop(0) if self.steps else say("Done.")
         if isinstance(step, Exception):
             raise step
@@ -464,5 +465,13 @@ async def test_saying_he_changed_his_look_without_doing_it_is_never_spoken():
     out = await run(agent, "change your colours to something that suits christmas")
     assert out == ["There we are, sir."] and w.ran[0][1]["main_colour"] == "red"
     assert "change_settings" in script.requests[1]["messages"][-1]["content"]
+    assert [r["must_call"] for r in script.requests] == [None, "change_settings", None]
+    for asked in ("hey jarvis. design yourself to have festive colours", "make ur colours festive", "go festive"):
+        script.steps = [say("I've swapped the default scheme for deep pine green and holly red."),
+                        call("change_settings", '{"main_colour": "green"}'), say("Done, sir.")]
+        assert await run(agent, asked) == ["Done, sir."], asked
+    for remark in ("i love your colours", "what theme is your interface", "tell me about yourself"):
+        script.steps = [say("Most kind, sir.")]
+        assert await run(agent, remark) == ["Most kind, sir."], remark
     script.steps = [say(lie), say(lie)]  # still won't: he owns up
     assert await run(agent, "make yourself look like iron man") == ["Sorry, sir, I couldn't do that."]

@@ -90,6 +90,12 @@ def test_hard_questions_get_thinking_time(text):
     assert r.tier == 2 and r.reasoning
 
 
+@pytest.mark.parametrize("text", ["make ur colours festive", "hey jarvis. design yourself to have festive colours",
+                                  "i want you to change your theme to something spooky"])
+def test_restyling_him_goes_to_the_model_with_taste(text):
+    assert route(text, CFG, ALIASES).tier == 2
+
+
 def test_a_sum_never_reaches_a_model():
     r = route("hey jar, what is 90x5", CFG, ALIASES)
     assert r.tier == 0 and r.intent == FastIntent("calculate", {"sum": "90x5"})

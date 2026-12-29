@@ -297,3 +297,27 @@ def test_a_typed_code_gives_exactly_that_colour(wins, app):
     wins.look.setTheme("arc")
     app.processEvents()
     assert box.property("text") == "#5CC8FF" and box.property("wrong") is False
+
+
+def test_asking_jarvis_recolours_the_real_window(wins, app):
+    """From the assistant's thread, over the bridge, to the pixels."""
+    import threading
+    import time
+
+    from PySide6.QtCore import Qt
+
+    from jammyvoice.ui.bridge import Bridge
+
+    wins.showMain()
+    bridge = Bridge()
+    bridge.lookRequested.connect(wins.look.apply, Qt.ConnectionType.QueuedConnection)
+    t = threading.Thread(target=lambda: bridge.lookRequested.emit({"main_colour": "#FF5A5A", "second_colour": "#1FAF4E"}))
+    t.start()
+    t.join()
+    end = time.time() + 2
+    while wins.look.accent != "#FF5A5A" and time.time() < end:
+        app.processEvents()
+    app.processEvents()
+    assert (wins.look.accent, wins.look.frame) == ("#FF5A5A", "#1FAF4E")
+    c = wins.main.property("color")
+    assert c.green() > c.blue()  # the background went green too

@@ -35,6 +35,7 @@ def normalise(text: str) -> str:
     t = t.replace("%", " percent").replace("-", " ").replace("’", "'")
     t = re.sub(r"[^a-z0-9' ]+", " ", t)
     t = re.sub(r"\s+", " ", t).strip()
+    t = re.sub(r"\bur(self)?\b", r"your\1", t)  # typed the way people type
     t = _POLITE_START.sub("", t)
     return _POLITE_END.sub("", t).strip()
 

@@ -1,7 +1,7 @@
 """Finding out what's wrong on the home server, and restarting Jarvis there after a yes.
 
-This PC has a key of its own (data/ssh/) that the server lets do two things only: run a fixed check, or restart
-Jarvis (deploy/allow-laptop.sh). What comes back is facts. The sentences are all written here, so nothing from the
+This PC has a key of its own (data/ssh/) that the server lets do a few things only: run a fixed check, restart
+Jarvis, or keep and hand back his encrypted backups (core/backup.py; deploy/allow-laptop.sh). What comes back is facts. The sentences are all written here, so nothing from the
 server's log is ever spoken, sent to the phone or shown to the model; the last lines are only put on this screen."""
 
 from __future__ import annotations
@@ -83,9 +83,9 @@ def make_key(root: Path) -> None:
     _lock(p)
 
 
-def ask(root: Path, host: str, login: str, what: str, timeout: float = 75) -> dict:
-    """Run "check" or "restart" there. {"log": [...], name: value}."""
-    if not LOGIN.fullmatch(login) or not sw.NAME.fullmatch(host) or what not in ("check", "restart"):
+def run(root: Path, host: str, login: str, what: str, data: bytes | None = None, timeout: float = 75) -> bytes:
+    """One of the four things the key may do there. data: what a backup sends."""
+    if not LOGIN.fullmatch(login) or not sw.NAME.fullmatch(host) or what not in ("check", "restart", "backup", "latest"):
         raise DoctorError("that login name doesn't look right")
     p = key_path(root)
     if not p.exists():
@@ -95,7 +95,8 @@ def ask(root: Path, host: str, login: str, what: str, timeout: float = 75) -> di
             "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=10", "-o", "StrictHostKeyChecking=accept-new",
             "-o", f'UserKnownHostsFile="{p.parent / "known_hosts"}"', "-T", f"{login}@{host}", what]
     try:
-        r = subprocess.run(argv, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL, creationflags=_HIDE)
+        r = subprocess.run(argv, capture_output=True, timeout=timeout, creationflags=_HIDE,
+                           **({"input": data} if data is not None else {"stdin": subprocess.DEVNULL}))
     except (OSError, subprocess.SubprocessError):
         raise DoctorError("it didn't answer in time") from None
     err = r.stderr.decode("utf-8", "replace")
@@ -107,13 +108,20 @@ def ask(root: Path, host: str, login: str, what: str, timeout: float = 75) -> di
         if "HOST IDENTIFICATION HAS CHANGED" in err:
             raise DoctorError("it isn't the same machine as before, so I didn't log in")
         raise DoctorError("I couldn't log in to it")
+    if r.stdout.strip() == b"refused":
+        raise DoctorError("the server needs the newest setup command. Copy it from Settings, under Server alerts, and run it there again")
+    return r.stdout
+
+
+def ask(root: Path, host: str, login: str, what: str, data: bytes | None = None, timeout: float = 75) -> dict:
+    """What it answers, as {"log": [...], name: value}."""
     facts: dict = {"log": []}
-    for line in r.stdout.decode("utf-8", "replace").splitlines():
+    for line in run(root, host, login, what, data, timeout).decode("utf-8", "replace").splitlines():
         k, eq, v = line.partition("=")
         if eq and k == "log":
             facts["log"].append("".join(c for c in v if c.isprintable())[:300])
         elif eq and re.fullmatch(r"\w{1,30}", k):
-            facts[k] = v.strip()[:60]
+            facts[k] = v.strip()[:64]
     if len(facts) == 1:
         raise DoctorError("it let me in, but the check didn't run. Run the setup command on it again")
     return facts
@@ -218,6 +226,20 @@ class Doctor:
         if not self.login:
             raise DoctorError("I can't log in to it yet. Set that up in Settings, under Server alerts")
         return self._ask(self.root, self._where(), self.login, "check")
+
+    def _login(self) -> str:
+        if not self.login:
+            raise DoctorError("I can't log in to it yet. Set that up in Settings, under Server alerts")
+        return self.login
+
+    def send_backup(self, data: bytes) -> dict:
+        return self._ask(self.root, self._where(), self._login(), "backup", data)
+
+    def latest_backup(self) -> bytes:
+        data = run(self.root, self._where(), self._login(), "latest")
+        if not data:
+            raise DoctorError("there's no backup on it yet")
+        return data
 
     def investigate(self) -> Finding:
         try:

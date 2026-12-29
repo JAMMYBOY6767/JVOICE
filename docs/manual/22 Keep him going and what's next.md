@@ -13,6 +13,21 @@ Jarvis doesn't use Claude, so he keeps working after the subscription ends on 4 
 
 GitHub has his code. It doesn't have your keys, settings, memories or voice files. If the laptop dies, those are gone.
 
+### On the server, every night
+
+Turn it on in Settings > Backups. He sends an encrypted copy of his settings, keys and memories to the server every night, or as soon as he can after. He keeps the newest 30, in `jarvis-backups` there. If it hasn't worked for a day and a half, he tells you and your phone. You can also say "back yourself up".
+
+> [!danger] Write the recovery code down
+> It's in Settings > Backups. Keep it somewhere that isn't this PC, like on paper or in your phone's password app. Without it, nobody can open the backups, not even you.
+
+Not in the backup: voice files and 3D models (he can download those again), and your own notes and models in Documents.
+
+To put one back, see [[18 Moving, updating and undoing]].
+
+### On a USB stick
+
+This copies everything, including the big downloads.
+
 1. Quit Jarvis from his icon by the clock.
 2. Plug in a USB stick and see which letter it gets in File Explorer. These commands use `E:`, so change it if yours is different.
 3. Run these one at a time in PowerShell:
@@ -66,4 +81,3 @@ None of these is built yet. [[19 Get help from another AI]] has a message to sta
 ## Helpers that aren't built yet
 
 - **Automatic backup model:** he finds a working model himself when NVIDIA removes one, and tells you.
-- **Backup button:** does the USB steps above in one click.

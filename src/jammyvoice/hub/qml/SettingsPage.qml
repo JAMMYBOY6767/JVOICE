@@ -351,7 +351,7 @@ Glass {
 
             FormHint {
                 visible: !!page.s.server_name
-                text: page.s.server_login ? "Jarvis can log in to " + page.s.server_name + " as " + page.s.server_login + ". He can check what's wrong and restart Jarvis there, nothing else, and he asks before a restart." : page.s.server_setup ? "Paste this command into a terminal on " + page.s.server_name + " and press Enter. It prints a login name: type that below." : "To let Jarvis find out what's wrong on " + page.s.server_name + ", he needs a key to it. The key only lets him check things and restart Jarvis there."
+                text: page.s.server_login ? "Jarvis can log in to " + page.s.server_name + " as " + page.s.server_login + ". He can check what's wrong, restart Jarvis there and keep his backups there, nothing else, and he asks before a restart. After an update, he may ask you to run this command there again." : page.s.server_setup ? "Paste this command into a terminal on " + page.s.server_name + " and press Enter. It prints a login name: type that below." : "To let Jarvis find out what's wrong on " + page.s.server_name + ", he needs a key to it. The key only lets him check things, restart Jarvis there and keep his backups there."
             }
             FormButton {
                 text: "Make the key"
@@ -362,7 +362,7 @@ Glass {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 12
-                visible: !!page.s.server_name && !!page.s.server_setup && !page.s.server_login
+                visible: !!page.s.server_name && !!page.s.server_setup
                 FormLabel { text: "Server command" }
                 FormField {
                     id: srvCommand
@@ -398,6 +398,35 @@ Glass {
                     onClicked: { hub.setSetting("server_login", srvLogin.text); srvLogin.text = "" }
                     Accessible.name: "Connect to the server"
                 }
+            }
+
+            // ---------- backups ----------
+            FormSection { text: "Backups"; visible: !!page.s.server_login }
+            FormHint {
+                visible: !!page.s.server_login
+                text: !page.s.backup_code ? "Jarvis can keep an encrypted copy of his memories, settings and keys on " + page.s.server_name + ", made every night. If this PC breaks, you can put it all back." : (page.s.backup_last ? "Last backed up " + page.s.backup_last + ". " : "Not backed up yet. ") + "He does it every night, or as soon as he can after."
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+                visible: !!page.s.server_login
+                FormLabel { text: "Recovery code"; visible: !!page.s.backup_code }
+                FormField {
+                    Layout.fillWidth: true
+                    visible: !!page.s.backup_code
+                    readOnly: true
+                    text: page.s.backup_code || ""
+                    Accessible.name: "Backup recovery code"
+                }
+                FormButton {
+                    text: page.s.backup_code ? "Back up now" : "Turn on backups"
+                    enabled: page.ready
+                    onClicked: hub.setSetting("backup_now", true)
+                }
+            }
+            FormHint {
+                visible: !!page.s.server_login && !!page.s.backup_code
+                text: "Write this code down and keep it somewhere that isn't this PC. Without it nobody can open the backups, not even you."
             }
 
             // ---------- windows ----------

@@ -667,6 +667,8 @@ def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
         return FastIntent("server_investigate", {})
     if re.fullmatch(r"restart (?:jarvis|yourself) on (?:my |the )?(?:home )?(?:j ?)?server|restart (?:the )?server(?:'s)? jarvis", t):
         return FastIntent("server_restart", {})
+    if re.fullmatch(r"(?:back ?up yourself|back yourself up|(?:make|do|run|start) (?:a |the )?back ?up|back ?up|back ?up your (?:memory|memories|settings|data))(?: now)?", t):
+        return FastIntent("backup_now", {})
     mine = _settings(t)
     if mine is not None:
         return mine

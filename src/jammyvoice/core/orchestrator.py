@@ -452,8 +452,9 @@ class Assistant:
             self._nexus_task.cancel()
         if getattr(self, "_proactive_task", None) is not None:
             self._proactive_task.cancel()
-        if self._server_task is not None:
-            self._server_task.cancel()
+        for task in (self._server_task, self._backup_task):
+            if task is not None:
+                task.cancel()
         if getattr(self, "_nexus_mcp", None) is not None:
             await self._nexus_mcp.aclose()
         if getattr(self, "mcp", None) is not None:
@@ -875,6 +876,7 @@ class Assistant:
     # ---------- the desktop app: Settings and Permissions ----------
     def settings(self) -> dict:
         """Loop thread. What the app's Settings page shows."""
+        from jammyvoice.core.backup import said_when
         from jammyvoice.stt.factory import hearing_of
 
         try:
@@ -897,7 +899,8 @@ class Assistant:
                 "spotify_control": self.spotify_control, "spotify_connected": bool(sp is not None and sp.connected),
                 "startup": startup, "sketchfab_key_set": bool(self.sketchfab_key()),
                 "server_name": self.server_host or "", "alert_topic": self.alert_topic() or "",
-                "server_login": self.server_login or "", "server_setup": self.server_setup()}
+                "server_login": self.server_login or "", "server_setup": self.server_setup(),
+                "backup_code": self.backup_code() or "", "backup_last": said_when(self.backup.last()) if self.backup else ""}
 
     def change_setting(self, key: str, value) -> str | None:
         """Loop thread. From the app's Settings page: applied now and saved. None = done (or started)."""
@@ -953,6 +956,8 @@ class Assistant:
             if why:
                 return why
             return None
+        elif key == "backup_now":
+            return self._backup_from_settings(key, done)
         elif key == "alert_test":
             from jammyvoice.core.serverwatch import push
 
@@ -1095,7 +1100,9 @@ class Assistant:
         if self._server_task is not None:
             self._server_task.cancel()
             self.server_watch.stop()
-        self._server_task = self.server_watch = None
+        if self._backup_task is not None:
+            self._backup_task.cancel()
+        self._server_task = self.server_watch = self._backup_task = self.backup = None
         if self.server or not self.server_host:
             return
         add_secrets([self.alert_topic() or ""])
@@ -1113,11 +1120,60 @@ class Assistant:
                                         quiet=p.quiet_hours if p is not None else lambda: False,
                                         every_s=c.every_s, fails=c.fails)
         self._server_task = asyncio.ensure_future(self.server_watch.run())
+        if doctor is not None:
+            from jammyvoice.core.backup import Backup
+
+            w = self.server_watch
+            add_secrets([self.backup_code() or ""])
+
+            def failed(text: str) -> None:
+                tell(text)
+                w.alert(text, 3)
+
+            self.backup = Backup(self.root, doctor, self.backup_code, failed, server_up=lambda: w.state == "up")
+            self._backup_task = asyncio.ensure_future(self.backup.run())
+
+    # ---------- backups (core/backup.py) ----------
+    def backup_code(self) -> str | None:
+        """What opens the backups. In .env; you keep a copy somewhere that isn't this PC."""
+        from jammyvoice.core.backup import CODE_ENV
+
+        if self.root is None or not (self.root / ".env").exists():
+            return None
+        from dotenv import dotenv_values
+
+        return dotenv_values(self.root / ".env").get(CODE_ENV) or None
+
+    def _backup_from_settings(self, key: str, done) -> str | None:
+        from jammyvoice.config.edit import set_env
+        from jammyvoice.core.backup import CODE_ENV, new_code
+        from jammyvoice.core.serverdoctor import DoctorError
+
+        if self.backup is None:
+            return "connect Jarvis to your server first, above"
+        if not self.backup_code():
+            try:
+                set_env(self.root / ".env", CODE_ENV, new_code())
+            except (OSError, ValueError):
+                return "couldn't save the recovery code"
+            from jammyvoice.core.logging import add_secrets
+
+            add_secrets([self.backup_code() or ""])
+
+        async def go() -> None:
+            try:
+                await self.backup.run_now()
+                done()
+            except DoctorError as e:
+                done(False, e.message)
+        self._backup_now = asyncio.ensure_future(go())
+        return None
 
     def _register_server_watch(self) -> None:
         self.server_host, self.server_login = self.cfg.server_watch.host, self.cfg.server_watch.login
-        self.server_watch = None
+        self.server_watch = self.backup = None
         self._server_task: asyncio.Task | None = None
+        self._backup_task: asyncio.Task | None = None
         a = self.cfg.brain.address
 
         async def status(_: A.NoArgs) -> ToolResult:
@@ -1157,6 +1213,19 @@ class Assistant:
                 return await restart(x)
             return ToolResult(True, {"finding": f.text, "restart": "the user said no"}, f"Left as it is, {a}.")
 
+        async def backup(_: A.NoArgs) -> ToolResult:
+            from jammyvoice.core.serverdoctor import DoctorError
+
+            if self.backup is None:
+                return not_yet
+            try:
+                await self.backup.run_now()
+            except DoctorError as e:
+                return ToolResult(False, {"error": e.message}, f"The backup didn't work, {a}: {e.message}.")
+            return ToolResult(True, {"backed_up": True}, f"I'm backed up on {self.backup.doctor.name}, {a}.")
+
+        self.registry.register(Tool("backup_now", "Back up your own settings and memories, encrypted, to the user's "
+                                    "home server.", A.NoArgs, backup))
         self.registry.register(Tool("server_investigate", "Find out what's wrong on the user's home server. It asks the "
                                     "user itself before restarting anything.", A.NoArgs, investigate))
         self.registry.register(Tool("server_restart", "Restart Jarvis on the user's home server.", A.NoArgs, restart,

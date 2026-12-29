@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Run ON THE SERVER, once: lets Jarvis on your PC look at what's wrong here, and restart Jarvis here. Nothing else.
+# Run ON THE SERVER, once: lets Jarvis on your PC look at what's wrong here, restart Jarvis
+# here, and keep its encrypted backups here (~/jarvis-backups, the newest 30). Nothing else.
 # Settings > Server alerts on the PC gives you the whole command, with the PC's key in it.
 #
 # The key can't open a shell: sshd runs ~/.local/bin/jarvis-check whatever is asked for, and only from Tailscale.
@@ -42,6 +43,22 @@ restart)
     sleep 1
   done
   echo "restarted=no"
+  ;;
+backup)
+  umask 077
+  dir=~/jarvis-backups
+  mkdir -p "$dir" && cd "$dir" || exit 1
+  head -c 52428801 > .new
+  size=$(stat -c %s .new)
+  if [ "$size" -lt 32 ] || [ "$size" -gt 52428800 ]; then rm -f .new; echo "saved=no"; exit 1; fi
+  name="jarvis-$(date +%Y%m%d-%H%M%S).enc"
+  mv .new "$name" && ln -sfn "$name" latest.enc
+  ls -1 jarvis-*.enc | sort -r | tail -n +31 | xargs -r rm -f --
+  echo "saved=yes"
+  echo "sha256=$(sha256sum "$name" | cut -d' ' -f1)"
+  ;;
+latest)
+  cat ~/jarvis-backups/latest.enc
   ;;
 *)
   echo "refused"

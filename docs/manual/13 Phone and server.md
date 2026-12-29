@@ -69,7 +69,7 @@ To set it up:
 2. Copy the command it shows, and run it in a terminal on the server.
 3. It prints a login name. Type that in Settings and press **Connect**.
 
-The key can only do two things: run one fixed check, and restart Jarvis there. It can't open a terminal or change files, and it only works over Tailscale. To take it away, delete the line ending `jarvis-pc` from `~/.ssh/authorized_keys` on the server.
+The key can only do a few things: run one fixed check, restart Jarvis there, and store his encrypted backups. It can't open a terminal or change files, and it only works over Tailscale. To take it away, delete the line ending `jarvis-pc` from `~/.ssh/authorized_keys` on the server.
 
 If the server is switched off or frozen, he can't log in. He'll tell you to go and look at it.
 

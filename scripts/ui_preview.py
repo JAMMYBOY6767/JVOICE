@@ -77,7 +77,8 @@ def main() -> None:
         hub.on_message({"type": "settings", "speed": 1.0, "speak": True, "hearing": "balanced", "inputs": ["Mic"],
                         "outputs": ["Speakers"], "home": "Lincoln", "spotify_control": "web", "startup": True,
                         "server_name": "jserver", "alert_topic": "jarvis-example2example2",
-                        "server_setup": "cd ~/jvoice && git fetch -q && git show origin/main:deploy/allow-laptop.sh | bash -s -- ssh-ed25519 AAAA"})
+                        "server_setup": "cd ~/jvoice && git fetch -q && git show origin/main:deploy/allow-laptop.sh | bash -s -- ssh-ed25519 AAAA",
+                        "server_login": "me", "backup_code": "ABCDE-FGHJK-MNPQR-STUVW-XYZ23", "backup_last": "today at 03:04"})
 
     def talk():
         ev("transcript", "a", text="play midnight city")

@@ -12,6 +12,29 @@ All commands go in PowerShell, in the project folder.
 6. Run the health check from [[17 Fix it without Claude]].
 7. For your phone, install Tailscale and run `tailscale serve --bg http://127.0.0.1:8767`. Put the new PC's Tailscale name in `api.remote_host`, then pair the phone again.
 
+### Or from the server's backup
+
+If the old PC is broken, or you don't have a USB stick, use the copy on the server ([[22 Keep him going and what's next]]). You need your **recovery code**.
+
+1. On the new PC, install Tailscale and sign in.
+2. Follow **Install** in `README.md`, up to and including the `git clone` step, then double-click `install.bat`.
+3. In PowerShell, in the project folder, fetch the backup. Use your own login name for the server:
+
+```powershell
+scp YOURNAME@jserver:jarvis-backups/latest.enc .
+```
+
+4. Put it back. It asks for the recovery code, and whether this is a different PC (say yes):
+
+```powershell
+uv run python -m jammyvoice.restore latest.enc
+```
+
+5. Copy Kokoro's two voice files into `models\kokoro` (step 6 of `docs/server.md` says where they're from), or pick another voice. Backups leave out the big downloads.
+6. Open Jarvis and run the health check.
+
+To undo something on **this** PC, quit Jarvis and run `uv run python -m jammyvoice.restore` with nothing after it. It fetches the newest backup itself. Whatever it replaces is kept in `data\before-restore-...`.
+
 Then see if a better hearing setting is fast enough: a stronger PC can use Whisper `small.en`.
 
 ## Undoing a change

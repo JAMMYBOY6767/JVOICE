@@ -54,7 +54,7 @@ def doctor(ask, knock=sw.STOPPED, login="me"):
 def test_investigate_and_restart():
     asked = []
 
-    def ask(root, host, login, what):
+    def ask(root, host, login, what, data=None):
         asked.append((host, login, what))
         return CRASH if what == "check" else {"restarted": "yes"}
 

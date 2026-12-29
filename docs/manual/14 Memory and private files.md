@@ -1,7 +1,7 @@
 # Memory and private files
 
 > [!danger] These are NOT on GitHub
-> If the laptop dies, they're gone. **Copy them to a USB stick or a private cloud folder:**
+> If the laptop dies, they're gone, unless you've turned on **Backups** in Settings ([[22 Keep him going and what's next]]). Otherwise, **copy them to a USB stick or a private cloud folder:**
 > - `.env` (your keys)
 > - `config.yaml` (GitHub has a version, but not your latest personal settings)
 > - the `data` folder (everything he's learned about you)

@@ -10,6 +10,7 @@ Starting him.
 |---|---|
 | `__main__.py` | Runs first. Reads settings, opens the window, starts the conductor. |
 | `pair.py` | Pairs a phone when there's no screen (server). |
+| `restore.py` | Puts a backup back. |
 
 ## core
 
@@ -23,6 +24,7 @@ Running the show. See [[03 The conductor]].
 | `proactive.py` | Speaking first: battery, downloads, breaks, rain. |
 | `serverwatch.py` | Watches your home server and alerts your phone. |
 | `serverdoctor.py` | Finds out what's wrong on the server, and restarts Jarvis there. |
+| `backup.py` | The encrypted nightly backup to your server. |
 | `lexicon.py` | What you mean by what he hears ("Sean" is Chon). |
 | `lines.py` | Ready-made jokes and lines. |
 | `doctor.py` | The health check itself. |

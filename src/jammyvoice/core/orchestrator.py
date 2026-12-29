@@ -195,6 +195,7 @@ class Assistant:
         if scheduler is None and root is not None and not server:  # timers speak out loud: not on a server yet
             scheduler = Scheduler(root / "data" / "reminders.json", platform.now)
         self.scheduler = scheduler
+        self._phoned: dict[str, asyncio.Task | None] = {}  # reminders already sent to your phone
         self._power_pending: str | None = None  # a power tool ran this turn; scheduled at countdown start
         self._countdown: asyncio.Task | None = None
         self._confirm_waiter: asyncio.Future | None = None
@@ -2868,9 +2869,33 @@ class Assistant:
                 was = now
                 self.emit("open_changed")
 
+    def _reminders_to_phone(self) -> None:
+        """Each reminder whose time has come, once, if phone alerts are set up. He still says it here too."""
+        ready = [i for i in self.scheduler.waiting() if i.kind == "reminder" and i.id not in self._phoned]
+        if not ready:
+            return
+        topic = self.alert_topic()
+        for i in ready:
+            self._phoned[i.id] = asyncio.ensure_future(self._phone_reminder(topic, i)) if topic else None
+
+    async def _phone_reminder(self, topic: str, item, sleep=asyncio.sleep) -> None:
+        from jammyvoice.core.serverwatch import push
+
+        late = (self.scheduler.now().astimezone() - item.due_at).total_seconds() > 300  # this PC was off or asleep
+        text = f"{item.text} (this was for {item.due_at.astimezone():%H:%M on %d %B})" if late else item.text
+        for wait in (0, 15, 60, 300, 900):  # the internet may be out for a moment
+            await sleep(wait)
+            if await asyncio.get_running_loop().run_in_executor(None, push, topic, "Reminder", text):
+                return
+        log.warning("a reminder didn't reach the phone")
+
     async def _tick_scheduler(self) -> None:
         while True:
             await asyncio.sleep(SCHEDULER_TICK_S)
+            try:
+                self._reminders_to_phone()  # on time, even while he's muted or busy
+            except Exception:  # noqa: BLE001
+                log.exception("reminders to the phone failed")
             if self.state is not S.IDLE or self._turn_id is not None:
                 continue  # never talk over a turn: it waits (and stays due) a moment
             try:

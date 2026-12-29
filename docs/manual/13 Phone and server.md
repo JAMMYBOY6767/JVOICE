@@ -36,6 +36,12 @@ The full setup is in `docs/server.md`.
 
 Say "send a notification on my phone saying dinner's ready". It uses the same ntfy app as the server alerts, so set those up first (below). It only goes to your phone. It passes through ntfy.sh, so don't put passwords in it.
 
+## Reminders on your phone
+
+When a reminder is due ("remind me to call Sam at 5"), he says it on the PC and sends it to your phone, through the same ntfy app. It goes on time even if he's muted. Timers stay on the PC.
+
+This PC has to be awake and online at that moment. If it's asleep, the reminder comes when it wakes, and says when it was for.
+
 ## Alerts when the server goes down
 
 This PC checks the server every minute. After three misses in a row, your phone gets an alert, and Jarvis says it too. You get another when it's back. At night the phone gets it without a sound.

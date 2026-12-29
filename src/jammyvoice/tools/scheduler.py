@@ -72,6 +72,11 @@ class Scheduler:
     def upcoming(self) -> "list[Item]":
         return sorted(self._items, key=lambda i: i.due_at)
 
+    def waiting(self) -> "list[Item]":
+        """Items whose time has come but haven't been announced yet. Left where they are."""
+        now = self.now().astimezone()
+        return [i for i in self.upcoming() if i.due_at <= now]
+
     def due(self) -> "list[Item]":
         """Items whose time has come; removed as they are returned (each fires once)."""
         now = self.now().astimezone()  # naive clock = local time

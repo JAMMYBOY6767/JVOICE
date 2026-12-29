@@ -447,6 +447,7 @@ ARG_MODELS: dict[str, type[BaseModel]] = {
     "spotify_play": SpotifyPlay,
     "voice_speed": VoiceSpeed,
     "calculate": Calculate,
+    "health_check": NoArgs,
     "change_settings": ChangeSettings,
     "tutorial_start": TutorialStart,
     "tutorial_stop": NoArgs,

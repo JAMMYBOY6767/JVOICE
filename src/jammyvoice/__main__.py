@@ -270,6 +270,7 @@ def _main_app() -> int:
     from jammyvoice.core.states import Trigger
     from jammyvoice.hub.advanced import Advanced
     from jammyvoice.hub.client import HubClient
+    from jammyvoice.hub.health import Health
     from jammyvoice.hub.look import Look
     from jammyvoice.hub.state import HubState
     from jammyvoice.hub.vitals import Vitals
@@ -423,7 +424,14 @@ def _main_app() -> int:
     )
     look = Look(cfg.ui, save_look, windows_reduced=lambda: reduced_motion_enabled(None),
                 on_motion=hub.set_reduced_motion)
-    wins = Windows(hub, Vitals(), look, advanced, on_mute=mute, focus=focus)
+    def check_health() -> list:
+        from jammyvoice.core.doctor import check
+
+        return asyncio.run(check(ROOT))
+
+    health = Health(check_health)
+    health.healthy.connect(hub.brain_is_back)
+    wins = Windows(hub, Vitals(), look, advanced, health, on_mute=mute, focus=focus)
     bridge.typeRequested.connect(wins.openTyping, queued)
     bridge.toggleRequested.connect(wins.toggle, queued)
     bridge.settingsRequested.connect(wins.showSettings, queued)

@@ -23,6 +23,7 @@ Running the show. See [[03 The conductor]].
 | `proactive.py` | Speaking first: battery, downloads, breaks, rain. |
 | `lexicon.py` | What you mean by what he hears ("Sean" is Chon). |
 | `lines.py` | Ready-made jokes and lines. |
+| `doctor.py` | The health check itself. |
 | `palette.py` | The list of themes and colour names. |
 | `phrases.py` | Spots "stop", removes "Hey Jarvis", ignores his own voice. |
 | `greeting.py` | The welcome when he starts. |
@@ -168,6 +169,7 @@ The window. See [[09 The window]].
 | `state.py` | Decides what the window shows. |
 | `client.py` | The window's connection to Jarvis. |
 | `windows.py` | Big window, small orb, typing box. |
+| `health.py` | Settings, Health. |
 | `look.py` | Applies and saves the theme and colours. |
 | `advanced.py` | Settings, Advanced: Spotify sign-in, MCP servers, memory. |
 | `vitals.py` | Processor, memory, disk, battery. |
@@ -303,6 +305,7 @@ How each part of the window looks.
 | `DarkCombo.qml` | A drop-down list |
 | `AppearanceTab.qml` | Settings, Appearance |
 | `AdvancedTab.qml` | Settings, Advanced |
+| `HealthTab.qml` | Settings, Health |
 | `HueSlider.qml` | The rainbow colour slider |
 | `ColourCode.qml` | The box for a colour's code |
 | `FormSection.qml`, `FormHint.qml`, `FormLabel.qml`, `FormButton.qml`, `FormField.qml` | The headings, help text, labels, buttons and boxes in Settings |

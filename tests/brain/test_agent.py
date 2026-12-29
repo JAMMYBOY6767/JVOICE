@@ -475,3 +475,23 @@ async def test_saying_he_changed_his_look_without_doing_it_is_never_spoken():
         assert await run(agent, remark) == ["Most kind, sir."], remark
     script.steps = [say(lie), say(lie)]  # still won't: he owns up
     assert await run(agent, "make yourself look like iron man") == ["Sorry, sir, I couldn't do that."]
+
+
+async def test_the_window_hears_when_he_cant_think_and_when_he_can_again():
+    script = Script(BrainError("network"), say("Hello."), say("Hello."))
+    agent, _, _, events, _ = make(script)
+
+    def told():
+        return [e.data["ok"] for e in events if e.type == "brain"]
+
+    await run(agent)
+    assert told() == [False]
+    await run(agent)
+    await run(agent)
+    assert told() == [False, True]
+
+
+async def test_one_model_down_is_not_all_of_them():
+    agent, _, _, events, _ = make(Script(BrainError("server"), say("Hello.")))
+    assert await run(agent) == ["Hello."]
+    assert not [e for e in events if e.type == "brain"]

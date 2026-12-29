@@ -4,7 +4,9 @@
 
 **1. Restart him.** Right-click his icon by the clock, **Quit Jarvis**, then open him from the desktop.
 
-**2. Run the health check.** Open PowerShell and run these one at a time:
+**2. Run the health check.** Say "run a health check", or go to **Settings, Health** and press the button. It works even when NVIDIA is down. If he can't reach NVIDIA, a **Check what's wrong** button also shows under the orb.
+
+If he won't open at all, open PowerShell and run these one at a time:
 
 ```powershell
 cd "$HOME\Desktop\APPS\jammyvoice"

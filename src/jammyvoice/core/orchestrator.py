@@ -234,6 +234,10 @@ class Assistant:
                                     "speed, 1.0 = normal).", A.VoiceSpeed, self._voice_speed_tool))
         self.look = None  # the window's colours: (apply, now), set by __main__; None = no window
         self.registry.register(Tool("calculate", "Work out a sum exactly.", A.Calculate, self._calculate_tool))
+        if root is not None and not server:
+            self.registry.register(Tool("health_check", "Check that you're working: NVIDIA, the AI models, your voice, the "
+                                        "microphone and speaker. Only when asked about yourself.", A.NoArgs,
+                                        self._health_tool))
         self.registry.register(Tool("change_settings", "Change your own settings: the window's theme and colours, how "
                                     "you talk, and a few habits. Give only what should change. With nothing given, "
                                     "it reads them out to you.", A.ChangeSettings, self._change_settings_tool))
@@ -2347,6 +2351,20 @@ class Assistant:
         except SumError as e:
             return ToolResult(False, {"error": str(e)}, f"I'm afraid {e}, {a}.")
         return ToolResult(True, {"answer": answer}, f"That's {answer}, {a}.")
+
+    async def _health_tool(self, _: A.NoArgs) -> ToolResult:
+        """Said without the model, so it works when NVIDIA doesn't."""
+        from jammyvoice.core.doctor import check
+
+        a = self.cfg.brain.address
+        found = await check(self.root)
+        wrong = [f for f in found if not f.ok]
+        if not wrong:
+            return ToolResult(True, {"problems": []}, f"Everything is working, {a}: my models, my voice, the microphone and the speaker.")
+        self.emit("show", self._turn_id, text="\n\n".join(f"{f.what}. {f.fix}" for f in wrong))
+        count = "" if len(wrong) == 1 else f"I've found {len(wrong)} problems, {a}. The first: "
+        say = f"{count}{wrong[0].what}{f', {a}' if not count else ''}. {wrong[0].fix}"
+        return ToolResult(True, {"problems": [f.what for f in wrong]}, say)
 
     async def _change_settings_tool(self, x: A.ChangeSettings) -> ToolResult:
         """His own settings, by asking. Goes through the same change_setting as the Settings page."""

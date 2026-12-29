@@ -52,10 +52,14 @@ class WindowFailure(RuntimeError):
 class Windows(QObject):
     changed = Signal()
 
-    def __init__(self, hub, vitals, look, advanced, *, on_mute: Callable[[bool], None] = lambda on: None, focus=None, parent=None):
+    def __init__(self, hub, vitals, look, advanced, health=None, *, on_mute: Callable[[bool], None] = lambda on: None, focus=None, parent=None):
         super().__init__(parent)
         self.hub, self.vitals, self._on_mute, self._focus = hub, vitals, on_mute, focus
-        self.look, self.advanced = look, advanced  # QML keeps no hold on them
+        if health is None:
+            from jammyvoice.hub.health import Health
+
+            health = Health()
+        self.look, self.advanced, self.health = look, advanced, health  # QML keeps no hold on them
         self._back_to = V.Maximized  # how the command centre was last shown
         self._placed = False
         self._typing_from = 0
@@ -70,6 +74,7 @@ class Windows(QObject):
         ctx.setContextProperty("vitals", vitals)
         ctx.setContextProperty("look", look)
         ctx.setContextProperty("advanced", advanced)
+        ctx.setContextProperty("health", health)
         ctx.setContextProperty("ctl", self)
         for name in ("Main", "Compact", "TypeBox"):
             self.engine.load(str(QML / f"{name}.qml"))

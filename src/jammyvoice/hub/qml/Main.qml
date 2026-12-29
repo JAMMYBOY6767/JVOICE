@@ -41,6 +41,7 @@ Window {
         if (page === 4) hub.loadSettings()
         else if (page >= 0) hub.refresh()
     }
+    function checkHealth() { settings_.tab = "health"; page = 4; health.run() }
     function focusInput() { input.forceActiveFocus() }
 
     Connections {   // a question that needs your yes is never behind a page
@@ -139,10 +140,17 @@ Window {
                 : win.st === "speaking" && hub.reply !== "" ? hub.reply
                 : win.busy && hub.heard !== "" ? "“" + hub.heard + "”"
                 : hub.tutorial !== "" ? "Watching your screen: " + hub.tutorial
+                : hub.brainDown && !win.busy ? "NVIDIA, which does his thinking, isn't answering. Simple commands still work."
                 : win.st === "muted" ? "He can't hear you. You can still type."
                 : hub.hint
             font.family: Theme.ui; font.pixelSize: Theme.type(14)
             color: win.busy || !hub.linked ? Theme.frost : Theme.haze
+        }
+        PillButton {   // his brain's away, or he's crashed
+            visible: hub.confirmText === "" && !win.busy && (hub.brainDown || win.st === "error")
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: "Check what's wrong"
+            onClicked: win.checkHealth()
         }
         Row {   // yes or cancel, when he asks
             visible: hub.confirmText !== ""

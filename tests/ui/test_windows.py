@@ -247,7 +247,7 @@ def test_settings_tabs_live_in_the_one_window(wins, app):
     app.processEvents()
     assert wins.main.property("page") == 4 and {"type": "settings"} in wins.sent
     page = find(wins.main.contentItem(), lambda c: c.metaObject().className().startswith("SettingsPage"))
-    for tab in ("general", "appearance", "advanced"):
+    for tab in ("general", "appearance", "health", "advanced"):
         page.setProperty("tab", tab)
         app.processEvents()
     advanced = find(page, lambda c: c.metaObject().className().startswith("AdvancedTab"))
@@ -321,3 +321,61 @@ def test_asking_jarvis_recolours_the_real_window(wins, app):
     assert (wins.look.accent, wins.look.frame) == ("#FF5A5A", "#1FAF4E")
     c = wins.main.property("color")
     assert c.green() > c.blue()  # the background went green too
+
+
+def test_the_health_check_button_shows_when_nvidia_is_down_and_finds_out_why(wins, app):
+    import time
+
+    from jammyvoice.core.doctor import Finding
+    from jammyvoice.core.events import Event
+
+    answers = [[Finding("Settings", True, "config.yaml"), Finding("Thinking", False, "NVIDIA is down", "Try later.")],
+               [Finding("Thinking", True, "Questions: big")]]
+    wins.health._check = lambda: answers.pop(0)
+    wins.health.healthy.connect(wins.hub.brain_is_back)
+    wins.hub.on_link(True)
+    ev(wins, "state", state="idle")
+    wins.showMain()
+
+    def button():
+        app.processEvents()
+        return find(wins.main.contentItem(), lambda c: c.property("text") == "Check what's wrong")
+
+    def wait():
+        end = time.time() + 3
+        while wins.health.running and time.time() < end:
+            app.processEvents()
+
+    assert not button().isVisible()
+    wins.hub.on_core_event(Event("brain", "t", {"ok": False}))
+    assert button().isVisible()
+    button().clicked.emit()
+    wait()
+    assert wins.main.property("page") == 4
+    assert [r["what"] for r in wins.health.rows] == ["NVIDIA is down", "config.yaml"]  # the problem first
+    assert wins.health.summary == "1 problem found." and wins.hub.brainDown
+    wins.health.run()
+    wait()
+    assert wins.health.ok and not wins.hub.brainDown
+
+
+def test_the_button_is_there_when_jarvis_has_crashed(wins, app):
+    from jammyvoice.core.events import Event
+
+    wins.showMain()
+    wins.hub.on_core_event(Event("fatal", None, {"message": "It broke."}))
+    app.processEvents()
+    assert find(wins.main.contentItem(), lambda c: c.property("text") == "Check what's wrong").isVisible()
+
+
+def test_a_check_that_breaks_still_says_something(app):
+    import time
+
+    from jammyvoice.hub.health import Health
+
+    h = Health(lambda: 1 / 0)
+    h.run()
+    end = time.time() + 3
+    while h.running and time.time() < end:
+        app.processEvents()
+    assert not h.ok and h.rows[0]["fix"]

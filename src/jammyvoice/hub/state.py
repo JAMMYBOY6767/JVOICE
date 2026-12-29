@@ -135,6 +135,7 @@ class HubState(QObject):
         self._hint, self._stop_key, self._type_key = hint, stop_key, type_key
         self._fatal = False
         self._mic_lost = False
+        self._brain_down = False  # the last question got no answer from NVIDIA
         self._weather: dict = {}
         self._reply = ""
         self._settings: dict = {}
@@ -179,6 +180,7 @@ class HubState(QObject):
     stopKey = Property(str, lambda s: s._stop_key, constant=True)  # noqa: N815
     typeKey = Property(str, lambda s: s._type_key, constant=True)  # noqa: N815
     micLost = Property(bool, lambda s: s._mic_lost, notify=changed)  # noqa: N815
+    brainDown = Property(bool, lambda s: s._brain_down, notify=changed)  # noqa: N815
     weather = Property("QVariantMap", lambda s: s._weather, notify=weatherChanged)
     confirmText = _p("_confirm")  # noqa: N815
     tutorial = _p("_tutorial")
@@ -229,7 +231,9 @@ class HubState(QObject):
     @Slot(object)
     def on_core_event(self, ev) -> None:
         """Straight from the assistant's thread, for what must show even when the link never came up."""
-        if ev.type == "fatal":
+        if ev.type == "brain":
+            self._set(_brain_down=not ev.data.get("ok"))
+        elif ev.type == "fatal":
             self._fatal = True
             self._set(_linked=False, _state="error", _confirm="",
                       _problem=str(ev.data.get("message") or "Something went wrong. See the logs folder."))
@@ -496,6 +500,9 @@ class HubState(QObject):
     @Slot()
     def clearNotice(self) -> None:  # noqa: N802
         self._set(_notice="")
+
+    def brain_is_back(self) -> None:
+        self._set(_brain_down=False)
 
     def set_reduced_motion(self, on: bool) -> None:
         self._set(_reduced=on)

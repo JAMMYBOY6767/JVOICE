@@ -160,6 +160,7 @@ class Agent:
         self.last_model = ""
         self.notes: Callable[[], str] | None = None  # what the user asked to be remembered
         self._last_say = ""
+        self._down = False  # the last question got no answer from any model
 
     # ---------- public ----------
     async def run(self, text: str, route: Route, ctx: TurnContext, turn_id: str | None = None,
@@ -260,11 +261,14 @@ class Agent:
                     tried_other = True
                     tier = 1 if tier == 2 else 2
                     continue
+                if e.kind != "rate_limit":
+                    self._brain(False)
                 if not reply.full_text:
                     yield ERROR_LINES[e.kind].format(a=a)
                 return
 
             self._nudge = None
+            self._brain(True)
             if reasoning and not calls and not text_out.strip() and not reply.full_text:
                 log.info("thought until it ran out of room; answering without", extra={"turn_id": self._tid})
                 reasoning = False
@@ -324,6 +328,12 @@ class Agent:
                 raise
             if escalated:
                 log.info("escalate", extra={"turn_id": self._tid})
+
+    def _brain(self, ok: bool) -> None:
+        """Tell the window when he can't think, and when he can again: it offers a health check meanwhile."""
+        if not ok or self._down:
+            self._down = not ok
+            self.emit(Event("brain", self._tid, {"ok": ok}))
 
     async def _answer_call(self, c: ToolCall, tier: int, slot: ModelSlot, answered: set[str]) -> None:
         self._last_say = ""

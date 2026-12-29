@@ -41,5 +41,6 @@ Jarvis is a Python program of about 24,000 lines. It listens to your mic, turns 
 - [[19 Get help from another AI]]: a message to copy and paste
 - [[20 Every file]]: one line on each file
 - [[21 Word list]]: the jargon, explained
+- [[22 Keep him going and what's next]]: backups, what to do before 4 January, and ideas for the new PC
 
 There's also a picture of how it all connects: open **Jarvis code map** in this folder.

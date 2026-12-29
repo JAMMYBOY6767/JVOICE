@@ -550,6 +550,16 @@ _MANNER = {"sarcastic": "sarcasm", "funny": "humour", "humorous": "humour", "sop
            "posh": "sophistication", "formal": "sophistication"}
 
 
+_HEALTH = re.compile(
+    r"(?:(?:run|do|start|perform|give me) )?(?:a |an |the |your )?(?:full |quick )?(?:health ?check(?: ?up)?|check ?up|diagnostics?(?: check)?|"
+    r"self (?:test|check)|system check|doctor)(?: on yourself)?"
+    r"|check (?:nvidia|yourself|your systems|your health|if (?:you're|you are|everything is|everything's|nvidia is|nvidia's) "
+    r"(?:working|ok|okay|down|alright))"
+    r"|is (?:nvidia|your brain|everything) (?:down|working|up|ok|okay|broken|alright|offline|online)"
+    r"|are you (?:broken|working|working properly|ok|okay)|are (?:all )?(?:your )?systems (?:working|operational|ok|okay|online)"
+    r"|what's wrong with you")
+
+
 def _settings(t: str) -> FastIntent | None:
     """His own look and manner, when it's said plainly. Anything looser goes to the model."""
     mo = _MORE_LESS.fullmatch(t)
@@ -584,6 +594,8 @@ def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
     x = heard_sum(strip_wake(text))
     if x is not None:
         return FastIntent("calculate", {"sum": x})
+    if _HEALTH.fullmatch(t):
+        return FastIntent("health_check", {})
     mine = _settings(t)
     if mine is not None:
         return mine

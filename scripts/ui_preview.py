@@ -13,6 +13,8 @@ from PySide6.QtWidgets import QApplication
 from jammyvoice.config.schema import UiConfig
 from jammyvoice.core.events import Event
 from jammyvoice.hub.advanced import Advanced
+from jammyvoice.core.doctor import Finding
+from jammyvoice.hub.health import Health
 from jammyvoice.hub.look import Look
 from jammyvoice.hub.state import HubState
 from jammyvoice.hub.vitals import Vitals
@@ -51,8 +53,9 @@ def main() -> None:
         mcp_status=lambda: [{"name": "blender", "status": "connected", "detail": "2 tools",
                              "tools": [{"name": "get_scene"}, {"name": "run_code"}]},
                             {"name": "notes", "status": "failed", "detail": "it didn't answer"}], level=lambda: 0.6)
+    health = Health()
     wins = Windows(hub, Vitals(lambda: {"cpu": 23, "memory": 71, "disk": 93, "free_gb": 14, "battery": 86,
-                                        "charging": True}), look, adv)
+                                        "charging": True}), look, adv, health)
     wins._back_to = wins.main.Visibility.Windowed
 
     def ev(kind, tid=None, **d):
@@ -122,6 +125,12 @@ def main() -> None:
         ("advanced", lambda: tab("advanced")),
         ("advanced_tools", lambda: scroll(330, opened="blender")),
         ("advanced_end", lambda: scroll(99999)),
+        ("health", lambda: (tab("health"), health._show([
+            Finding("Settings", True, "config.yaml"), Finding("Settings", True, ".env"),
+            Finding("Thinking", False, "NVIDIA is down", "Nothing is wrong on your PC, and your internet works. Try again in a "
+                    "while. Simple commands still work until it's back."),
+            Finding("Voice and hearing", True, "Voice: kokoro"), Finding("Voice and hearing", True, "Microphone: Windows default")]))),
+        ("brain_down", lambda: (wins.main.setProperty("page", -1), hub._set(_state="idle", _brain_down=True))),
         ("compact_music", lambda: (page(-1), wins.showCompact())),
         ("compact_speaking", lambda: (ev("say", "d", text=LONG), ev("state", state="speaking"), level(0, 0.09))),
         ("compact_confirm", lambda: (level(), ev("state", state="confirming"), ev("confirm", "c", readback="Restart the computer, sir?"))),

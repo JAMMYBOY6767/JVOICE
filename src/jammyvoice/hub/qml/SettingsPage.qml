@@ -67,13 +67,14 @@ Glass {
         Segmented {
             pillWidth: 118
             value: page.tab
-            options: [["general", "General"], ["appearance", "Appearance"], ["advanced", "Advanced"]]
+            options: [["general", "General"], ["appearance", "Appearance"], ["advanced", "Advanced"], ["health", "Health"]]
             onPicked: function (v) { page.tab = v }
         }
         Item { Layout.fillWidth: true }
     }
     AppearanceTab { anchors.fill: flick; visible: page.tab === "appearance" }
     AdvancedTab { anchors.fill: flick; visible: page.tab === "advanced" }
+    HealthTab { anchors.fill: flick; visible: page.tab === "health" }
 
     Flickable {
         id: flick

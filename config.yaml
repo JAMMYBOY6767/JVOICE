@@ -138,6 +138,8 @@ safety:
     spotify_shuffle: SAFE
     spotify_save_playlist: SAFE   # remembers a playlist link by name in data/spotify_playlists.json, nothing else
     voice_speed: SAFE
+    calculate: SAFE          # sums, done exactly by a small parser; nothing is run as code
+    change_settings: SAFE    # his own look, manner and habits; never permissions, keys, devices or connections
     tutorial_start: SAFE     # tutorial mode: screenshots go to NVIDIA while it's on (a sign shows)
     tutorial_stop: SAFE
     tutorial_next: SAFE

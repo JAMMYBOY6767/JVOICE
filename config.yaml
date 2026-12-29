@@ -131,6 +131,7 @@ safety:
     define: SAFE
     look_at_screen: SAFE     # the screenshot goes to NVIDIA only when you ask; never saved
     window: SAFE
+    screen_control: SAFE     # clicks and scrolls what you name; asks before send, delete, install...; never pays
     spotify_play: SAFE
     spotify_now_playing: SAFE
     spotify_like: SAFE

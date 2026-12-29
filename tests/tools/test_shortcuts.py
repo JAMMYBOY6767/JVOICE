@@ -67,3 +67,28 @@ def test_edit_finds_the_shortcut_you_meant(sc):
 def test_a_misread_sentence_is_refused(sc):
     with pytest.raises(ShortcutRefused):
         sc.add("that when i say", 'Play bedrock", it opens the app')
+
+
+KNOWN = {"netflix", "spotify", "notepad", "command and conquer", "hit and run"}
+
+
+@pytest.mark.parametrize("does,steps", [
+    ("open netflix and mute yourself", ["open netflix", "mute yourself"]),
+    ("open spotify and set the volume to 40", ["open spotify", "set the volume to 40"]),
+    ("open netflix, set the volume to 40 and then mute yourself", ["open netflix", "set the volume to 40", "mute yourself"]),
+    ("it opens Netflix and mutes yourself", ["open Netflix", "mute yourself"]),
+    ("open netflix on my laptop and mute yourself", ["open netflix", "mute yourself"]),
+    ("open netflix and spotify", ["open netflix", "open spotify"]),
+    ("open Command and Conquer", ["open Command and Conquer"]),
+    ("open Command and Conquer and mute yourself", ["open Command and Conquer", "mute yourself"]),
+    ("open hit and run and mute yourself", ["open hit and run", "mute yourself"]),
+    ("open photoshop and mute yourself", ["open photoshop", "mute yourself"]),
+    ("play Chon", ["play Chon"]), ("play rock and roll", ["play rock and roll"]),
+    ("play Simon and Garfunkel and mute yourself", ["play Simon and Garfunkel", "mute yourself"]),
+    ("remind me to call Sam and close the shed", ["remind me to call Sam and close the shed"]),
+])
+def test_steps(does, steps):
+    from jammyvoice.brain.fastpath import clean_does
+    from jammyvoice.tools.shortcuts import split_steps
+
+    assert split_steps(clean_does(does), KNOWN.__contains__) == steps

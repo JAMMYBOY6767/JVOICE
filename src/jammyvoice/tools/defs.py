@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote_plus, urlsplit
 
+from jammyvoice.core.sites import site_name
 from jammyvoice.config.schema import AppConfig
 from jammyvoice.tools import args as A
 from jammyvoice.tools.platform.base import Platform
@@ -129,7 +130,8 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
                  on_power: Callable[[str], None] | None = None, app_index: AppIndex | None = None,
                  fetch: Callable[[str], tuple[str, str, bytes]] | None = None,
                  get_home: Callable[[], str | None] | None = None, vision=None, spotify=None,
-                 link=None, get_control: Callable[[], str] | None = None) -> None:
+                 link=None, get_control: Callable[[], str] | None = None,
+                 hush: Callable[[bool | None], bool] | None = None) -> None:
     a = cfg.brain.address
     run = run or PlatformThread()
     apps = {k.lower(): v for k, v in cfg.apps.items()}
@@ -186,6 +188,14 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
         return ToolResult(True, {"volume": n}, f"Volume at {n}, {a}.{edge}")
 
     async def mute(x: A.Mute) -> ToolResult:
+        if x.who == "jarvis":
+            if hush is None:
+                return ToolResult(False, {"error": "no voice here"}, f"I can't do that here, {a}.")
+            on = hush(x.on)
+            return ToolResult(True, {"jarvis_muted": on},
+                              f'I\'ll keep quiet, {a}. Say "unmute yourself" when you want me back.' if on else f"I'm back, {a}.")
+        if x.on is False and hush is not None:
+            hush(False)  # a plain "unmute" brings him back too
         on = await run(platform.mute, x.on)
         return ToolResult(True, {"muted": on}, f"Muted, {a}." if on else f"Sound is back on, {a}.")
 
@@ -238,7 +248,7 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
 
     async def open_url(x: A.OpenUrl) -> ToolResult:
         await run(platform.launch, str(x.url))
-        return ToolResult(True, {"opened": str(x.url)}, f"Opening that page, {a}.")
+        return ToolResult(True, {"opened": str(x.url)}, f"Opening {site_name(str(x.url)) or 'that page'}, {a}.")
 
     async def web_search(x: A.WebSearch) -> ToolResult:
         url = cfg.web.search_url.replace("{q}", quote_plus(x.query))
@@ -530,7 +540,7 @@ def register_all(reg: Registry, platform: Platform, cfg: AppConfig, run: Callabl
         Tool("date_today", "Today's date and weekday.", A.NoArgs, date_today),
         Tool("volume_set", "Set the speaker volume to a percent (0-100).", A.VolumeSet, volume_set),
         Tool("volume_step", "Raise or lower the volume by a number of percent (e.g. 10 or -10).", A.VolumeStep, volume_step),
-        Tool("mute", "Mute (on=true), unmute (on=false) or toggle (on=null) the sound.", A.Mute, mute),
+        Tool("mute", "Mute (on=true), unmute (on=false) or toggle (on=null) the PC's sound, or only your own voice.", A.Mute, mute),
         Tool("media", "Media keys: play_pause, next, previous, stop.", A.Media, media),
         Tool("open_app", f"Open any installed app by name, as the user said it (e.g. Spotify, Minecraft), "
              f"or an alias ({names}).", A.OpenApp, open_app),

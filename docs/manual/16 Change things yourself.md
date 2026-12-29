@@ -5,6 +5,7 @@ From easy to brave. Before any of these, copy the file you're about to edit. Aft
 ## Easy: just say it
 
 - "When I say Minecraft Bedrock, open the OderSo launcher."
+- "If I say activate movie mode, open Netflix and mute yourself." Join as many steps as you like with "and". Say "unmute yourself" to get his voice back, "list my shortcuts" to see them, and "delete the shortcut activate movie mode" to remove one.
 - "When I say Sean in a music context, I mean Chon."
 - "Remember that my exam is on Friday."
 
@@ -20,7 +21,7 @@ Most installed apps already work by name without this.
 
 ## Easy: a routine
 
-In `config.yaml`, under `routines:`. Copy the spacing exactly.
+In `config.yaml`, under `routines:`. Copy the spacing exactly. You only need this for things like his own spoken lines; most routines can just be said, as above.
 
 ```yaml
   bedtime:

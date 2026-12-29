@@ -243,3 +243,33 @@ def test_a_model_of_something_is_a_3d_model():
     assert match("make me a model of a chess piece", set()).tool == "model_3d"
     got = match("make me a playlist of model songs", set())
     assert got is None or got.tool != "model_3d"
+
+
+@pytest.mark.parametrize("text,args", [
+    ("mute yourself", {"on": True, "who": "jarvis"}), ("mute urself", {"on": True, "who": "jarvis"}),
+    ("Mute Jarvis.", {"on": True, "who": "jarvis"}), ("unmute yourself", {"on": False, "who": "jarvis"}),
+    ("unmute jarvis", {"on": False, "who": "jarvis"}), ("you can talk again", {"on": False, "who": "jarvis"}),
+    ("mute", {"on": True}), ("jarvis, mute the sound", {"on": True}), ("unmute", {"on": False})])
+def test_muting_him_is_not_muting_the_pc(text, args):
+    assert m(text) == FastIntent("mute", args)
+
+
+def test_a_known_website_opens_when_theres_no_app():
+    assert m("open netflix") == FastIntent("open_url", {"url": "https://www.netflix.com"})
+    assert m("open the youtube website") == FastIntent("open_url", {"url": "https://www.youtube.com"})
+    assert match("open netflix", {"netflix"}) == FastIntent("open_app", {"alias": "netflix"})
+    assert m("open netflix-login.example") is None
+
+
+@pytest.mark.parametrize("text", [
+    "if i say activate movie mode, open netflix and mute yourself", "if i say activate movie mode open netflix and mute yourself",
+    "make it so when i say activate movie mode you open netflix and mute urself",
+    "make it so that if I say activate movie mode, you open netflix and mute yourself"])
+def test_movie_mode_however_its_said(text):
+    r = m(text)
+    assert r.tool == "make_shortcut" and r.args["phrase"] == "activate movie mode"
+    assert r.args["does"].replace("urself", "yourself").replace("yoyourself", "yourself") == "open netflix and mute yourself"
+
+
+def test_a_comma_still_decides_where_the_phrase_ends():
+    assert m("when I say I want to open bedrock, open OderSo").args == {"phrase": "I want to open bedrock", "does": "open OderSo"}

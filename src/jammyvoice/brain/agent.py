@@ -87,6 +87,7 @@ LOOK_UP = ("(Before answering: if this is about who or what something is, call a
 # "Make yourself look like Iron Man", "make ur colours festive": the model likes to say it has, without doing
 # it. Two nets: what was asked (router.wants_restyle)...
 # ...and what he says: "I've swapped the scheme for a Christmas jumper", however it was asked
+_DID = re.compile(r"\bI(?:'ve|\u2019ve| have) (?:just |already )?(?:silenced|muted|unmuted|opened|launched|closed|paused)\b", re.I)
 _SAID_LOOK = re.compile(
     r"\b(?:i(?:'ve|\u2019ve| have)|i(?:'m|\u2019m| am) (?:now )?|consider it|there we are|now)\b.{0,40}\b(?:swapped|set|changed|"
     r"switched|given|gone|turned|painted|recolou?red|redecorated|made|applied|dressed|put|designed|adjusted|updated|tuned|"
@@ -117,7 +118,7 @@ DESK_MUSIC = frozenset({"spotify_play", "spotify_queue", "spotify_shuffle", "spo
 
 
 def _claims(sentence: str) -> bool:
-    return bool(_CLAIM.match(sentence) or _PENDING.search(sentence) or _SAID_LOOK.search(sentence))
+    return bool(_CLAIM.match(sentence) or _DID.search(sentence) or _PENDING.search(sentence) or _SAID_LOOK.search(sentence))
 
 
 @dataclass(frozen=True)

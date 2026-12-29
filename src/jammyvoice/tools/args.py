@@ -46,6 +46,8 @@ class VolumeStep(_A):
 
 class Mute(_A):
     on: bool | None = Field(None, description="true = mute, false = unmute, null = toggle.")
+    who: Literal["pc", "jarvis"] = Field("pc", description="pc = all the computer's sound. jarvis = only your own voice "
+                                         "('mute yourself'): films and music carry on")
 
 
 class Media(_A):

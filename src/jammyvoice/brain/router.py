@@ -13,6 +13,7 @@ from typing import Literal
 
 from jammyvoice.brain.fastpath import FastIntent, KillIntent, match, normalise
 from jammyvoice.config.schema import BrainConfig
+from jammyvoice.core.palette import NAMED
 
 NOISE = {"uh", "um", "hmm", "mm", "you", "ah", "er", "oh"}
 # something is being asked (rather than told): only then can length make it hard
@@ -40,7 +41,11 @@ _ASKED_LATE = re.compile(r"\b(?:what|how (?:much|many|long|far|old|fast)|which|w
 _COMMAND = re.compile(r"^(?:set|open|close|remind|play|make|create|turn|start|stop|add|write|type|show|put|delete|move)\b")
 # his own look or manner...
 _HIS = (r"(?:your|ur|yr)\b.{0,30}\b(?:theme|colou?rs?|look|scheme|interface|ui|background|animations?|humou?r|sarcasm|"
-        r"sophistication|settings?|appearance|style|outfit)\b|(?:yourself|urself|yoself)\b"
+        r"sophistication|settings?|appearance|style|outfit)\b"
+        # "yourself" alone isn't his look: "mute yourself", "check yourself"
+        r"|(?:re)?(?:design|dress|decorate|paint|colou?r|style|theme|skin)(?: up)? (?:yourself|urself|yoself)\b"
+        r"|(?:yourself|urself|yoself)\b.{0,30}\b(?:look|like|theme|colou?rs?|makeover|festive|christmassy|spooky|dark|darker|"
+        r"light|lighter|bright|brighter|" + "|".join(NAMED) + r")\b"
         r"|(?:the|a|an?other) (?:\w+ )?(?:theme|sarcasm|humou?r|interface|colou?r scheme)\b"
         r"|(?:more|less) (?:sarcastic|funny|posh|formal|sophisticated)\b")
 _OWN_SETTINGS = re.compile(rf"\b(?:{_HIS})", re.I)

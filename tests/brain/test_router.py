@@ -119,3 +119,19 @@ def test_his_own_settings_said_plainly(text, args):
 def test_other_things_with_those_words_are_not_settings(text):
     r = route(text, CFG, ALIASES)
     assert getattr(r.intent, "tool", "") != "change_settings"
+
+
+@pytest.mark.parametrize("text", ["open netflix and mute yourself", "play some music and keep it down yourself",
+                                  "turn yourself off", "check yourself over"])
+def test_yourself_alone_is_not_his_look(text):
+    from jammyvoice.brain.router import wants_restyle
+
+    assert not wants_restyle(text)
+
+
+@pytest.mark.parametrize("text", ["design yourself to have festive colours", "make urself look like the hulk",
+                                  "dress yourself up for christmas", "turn yourself green", "make yourself more spooky"])
+def test_dressing_him_up_still_is(text):
+    from jammyvoice.brain.router import wants_restyle
+
+    assert wants_restyle(text)

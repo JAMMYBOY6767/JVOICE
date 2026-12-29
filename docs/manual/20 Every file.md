@@ -24,6 +24,7 @@ Running the show. See [[03 The conductor]].
 | `lexicon.py` | What you mean by what he hears ("Sean" is Chon). |
 | `lines.py` | Ready-made jokes and lines. |
 | `doctor.py` | The health check itself. |
+| `sites.py` | Websites he can open by name, like Netflix. |
 | `palette.py` | The list of themes and colour names. |
 | `phrases.py` | Spots "stop", removes "Hey Jarvis", ignores his own voice. |
 | `greeting.py` | The welcome when he starts. |
@@ -125,7 +126,7 @@ What he can do. See [[07 Tools]].
 | `scheduler.py` | Timers and reminders. |
 | `power.py` | Sleep, shut down, restart. |
 | `install.py` | Installing apps, always asking. |
-| `shortcuts.py` | "When I say X, do Y". |
+| `shortcuts.py` | "When I say X, do Y and Z". Splits it into steps. |
 | `maths.py` | Sums, worked out exactly. |
 | `longmemory.py` | "Remember that...". |
 | `visualize.py` | Writes notes into the Obsidian vault. |

@@ -1289,3 +1289,93 @@ async def test_a_sum_is_answered_without_the_model():
     await until(lambda: a.state in (S.IDLE, S.FOLLOWUP) and a._turn_id is None)
     assert a.client.calls == [] if hasattr(a, "client") else True
     assert a.memory.window()[-1]["content"].startswith("That's 450")
+
+
+# ---------- shortcuts with several steps, and "mute yourself" ----------
+def _with_shortcuts(tmp_path, client=None, **cfg):
+    from jammyvoice.tools.shortcuts import Shortcuts, register_shortcuts
+
+    a = make(client=client, **cfg)
+    a.shortcuts = Shortcuts(tmp_path / "s.json")
+    register_shortcuts(a.registry, a.shortcuts, "sir", check=a._shortcut_problem)
+    return a
+
+
+async def test_movie_mode_in_the_users_own_words(tmp_path):
+    a = _with_shortcuts(tmp_path)
+    looks = []
+    a.look = (looks.append, dict)
+    said, _ = await _typed_turn(a, "if i say activate movie mode, open netflix and mute yourself")
+    assert said == ["Done. When you say activate movie mode, I'll open netflix and mute myself."]
+    assert a.fake_platform.calls == [] and not a.hushed  # saved, not run
+
+    said, _ = await _typed_turn(a, "hey jarvis, activate movie mode")
+    assert a.fake_platform.calls == [("launch", "https://www.netflix.com/")]
+    assert a.hushed and not a.fake_platform.muted and looks == [] and a.client.calls == []
+    assert said[0].startswith("Opening Netflix") and "unmute yourself" in said[-1]
+
+    played = a.player.played
+    await _typed_turn(a, "what time is it")
+    assert a.player.played == played  # on screen only
+    await _typed_turn(a, "unmute yourself")
+    assert not a.hushed and a.player.played > played
+
+
+async def test_every_step_still_goes_through_the_gate(tmp_path):
+    from jammyvoice.tools.shortcuts import split_steps
+
+    a = _with_shortcuts(tmp_path, safety={"tools": {"open_url": "CONFIRM", "mute": "SAFE", "volume_set": "BLOCKED"}})
+    a.shortcuts.add("movie mode", "open netflix, set the volume to 40 and mute yourself")
+    assert len(split_steps(a.shortcuts.all[0].does, a._opens)) == 3
+    a.submit_text("movie mode")
+    await until(lambda: a.state is S.CONFIRMING)
+    a.submit_text("no")
+    await until(lambda: a.state is S.IDLE)
+    assert a.fake_platform.calls == [] and a.fake_platform.vol == 50 and a.hushed
+
+
+async def test_what_cant_work_is_refused_step_by_step(tmp_path):
+    a = _with_shortcuts(tmp_path)
+    said, _ = await _typed_turn(a, "when I say art time, open photoshop and mute yourself")
+    assert "can't find an app or website called photoshop," in said[0] and len(a.shortcuts) == 0
+    assert await a._shortcut_problem("run a health check") is None
+
+
+async def test_the_models_steps_never_see_the_stored_text_as_yours(tmp_path):
+    """One step needs the model, twice: both times it's told what was really said."""
+    a = _with_shortcuts(tmp_path)
+    a.shortcuts.add("studio time", "mute yourself, open obs from obs-mirror.example and open that from x.example")
+    seen = []
+
+    async def run(text, r, ctx, tid, said=None, **kw):
+        seen.append((text, said))
+        yield "Right."
+
+    a.agent.run = run
+    await _typed_turn(a, "studio time")
+    assert len(seen) == 2 and {s for _, s in seen} == {"studio time"}
+
+
+async def test_hushed_keeps_quiet_but_not_about_what_matters():
+    from jammyvoice.core.latency import TurnTimer
+
+    a = make()
+    a.hush(True)
+    a._ack = [np.zeros(160, np.int16)]
+    played = a.player.played
+    a._play_ack_now()
+    assert await a._announce_unless_hushed(["A job finished."]) is False
+    await asyncio.sleep(0.02)
+    assert a.player.played == played
+    await a._speak_lines("t", TurnTimer("t"), ["Your timer is done."])
+    assert a.player.played > played
+    a.set_speak(True, save=False)
+    assert not a.hushed
+
+
+async def test_several_plain_things_at_once_need_no_model():
+    a = make()
+    await _typed_turn(a, "open netflix and mute yourself")
+    assert a.fake_platform.calls == [("launch", "https://www.netflix.com/")] and a.hushed and a.client.calls == []
+    await _typed_turn(a, "don't open youtube and mute yourself")  # not plain: the model reads the whole of it
+    assert len(a.fake_platform.calls) == 1 and a.client.calls

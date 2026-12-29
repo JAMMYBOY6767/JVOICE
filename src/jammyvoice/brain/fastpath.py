@@ -11,6 +11,7 @@ from typing import Literal
 
 from jammyvoice.core.palette import NAMED
 from jammyvoice.core.phrases import is_kill, strip_wake
+from jammyvoice.core.sites import site_url
 from jammyvoice.tools.maths import heard_sum
 
 
@@ -69,6 +70,12 @@ _RULES: list[tuple[re.Pattern, str, dict]] = [
     (re.compile(r"(?:turn (?:the )?volume up|volume up|turn it up|louder|increase (?:the )?volume)"), "volume_step", {"delta": 10}),
     (re.compile(r"(?:turn (?:the )?volume down|volume down|turn it down|quieter|decrease (?:the )?volume|lower (?:the )?volume)"), "volume_step", {"delta": -10}),
     (re.compile(rf"(?:(?:set|turn|put) )?(?:the )?volume (?:to |at )?{_NUM}(?: percent)?"), "volume_set", {}),
+    # him, not the PC: the film keeps its sound
+    (re.compile(r"(?:mute|silence) (?:yourself|your voice)(?: for .{2,30})?|(?:go|keep|stay) (?:silent|quiet)|don't (?:talk|speak)"
+                r"|stop (?:talking|speaking) for (?:now|a (?:bit|while))"), "mute", {"on": True, "who": "jarvis"}),
+    (re.compile(r"unmute (?:yourself|your voice)|you can (?:talk|speak)(?: to me)?(?: again)?"
+                r"|(?:start )?(?:talk|talking|speak|speaking)(?: to me)? again|stop being (?:quiet|silent)"),
+     "mute", {"on": False, "who": "jarvis"}),
     (re.compile(r"(?:mute|mute (?:the )?(?:sound|audio|volume))"), "mute", {"on": True}),
     (re.compile(r"(?:unmute|unmute (?:the )?(?:sound|audio|volume))"), "mute", {"on": False}),
     (re.compile(r"(?:pause|play|resume)(?: (?:the |my )?(?:music|song|video|track|media|spotify))?"
@@ -81,6 +88,7 @@ _RULES: list[tuple[re.Pattern, str, dict]] = [
     (re.compile(rf"(?:(?:how's|how is|what's|what is) (?:my |the )?{_BATT}(?: level)?|{_BATT}(?: level)?)"), "system_info", {"fields": ["battery"]}),
 ]
 _OPEN = re.compile(r"(?:open|launch|start) (?:the |my )?(?P<a>[a-z0-9' ]+)")
+_MUTE_HIM = re.compile(r"\s*(?P<un>un)?mute jarvis[.!]*\s*", re.I)  # normalising drops the name
 _SHOT = re.compile(r"(?:take (?:a )?)?(?:screenshot|screen shot|screen grab)|capture (?:the|my) screen")
 _UNIT = {"second": 1, "seconds": 1, "minute": 60, "minutes": 60, "min": 60, "mins": 60, "hour": 3600, "hours": 3600}
 _TIMER = [
@@ -236,7 +244,7 @@ def _more(t: str) -> FastIntent | None:
     return None
 
 
-_MAKE = (r"(?:(?:please |can you |could you )?(?:make|create|add|set up|give)(?: me)? (?:a |an )?(?:new )?"
+_MAKE = (r"(?:make it so (?:that )?|(?:please |can you |could you )?(?:make|create|add|set up|give)(?: me)? (?:a |an )?(?:new )?"
          r"(?:voice )?shortcut,?\s*(?:so that|that|where|so|for|which)?,?\s*)?")
 # tutorial mode: "tutorial mode, help me install OBS", "walk me through changing my wallpaper"
 _TUTORIAL_RAW = [
@@ -266,6 +274,9 @@ _SHORTCUT_RAW = [
     # "when I say Minecraft Bedrock, open OderSo launcher" (needs the comma or a joining word)
     re.compile(_MAKE + r"(?:when(?:ever)?|if) i say,? (?P<p>.{2,60}?)\s*(?:,|;|:| then\b| - | you should\b"
                r"| i want you to\b| i mean\b| it means\b| that means\b| please\b)+\s*(?P<d>.{2,200})", re.I),
+    # said in one breath, no comma: "if I say movie mode (you) open netflix". Last, so a comma always wins
+    re.compile(_MAKE + r"(?:when(?:ever)?|if) i say (?P<p>[^,]{2,60}?) (?:(?:can |could )?you (?=(?:open|launch|start|play|"
+               r"mute|set|turn|close|show|run)\b)|(?=(?:open|launch|mute) ))(?P<d>.{2,200})", re.I),
     # typed: "Open Minecraft Bedrock = open Oderso launcher.exe"
     re.compile(r"(?P<p>[^=]{2,60}?)\s*(?:=|->|→)\s*(?P<d>.{2,200})", re.I),
     # "make a shortcut called movie night to open Netflix"
@@ -275,11 +286,12 @@ _SHORTCUT_RAW = [
 
 
 _THIRD = {"opens": "open", "plays": "play", "launches": "launch", "starts": "start", "runs": "run",
-          "loads": "load", "shows": "show", "puts": "put", "turns": "turn", "sets": "set", "searches": "search"}
+          "loads": "load", "shows": "show", "puts": "put", "turns": "turn", "sets": "set", "searches": "search",
+          "mutes": "mute", "unmutes": "unmute", "closes": "close", "pauses": "pause", "stops": "stop", "locks": "lock"}
 _LEAD = re.compile(r"^(?:(?:and|then|it|you|to|jarvis|please|i want you to|it should|you should|you'll|you will"
                    r"|it will|it'll|just|go and|go)\b[ ,]*)+", re.I)
 _WHERE = re.compile(r"\s+(?:(?:that's|that is|which is|it's)\s+)?(?:located |that's located |found )?"
-                    r"(?:in|on|from) (?:my|the) (?:\w+ ){0,2}(?:folder|desktop|directory|drive|pc|computer|laptop)\b.*$",
+                    r"(?:in|on|from) (?:my|the) (?:\w+ ){0,2}(?:folder|desktop|directory|drive|pc|computer|laptop)\b(?:(?!\s+(?:and|then)\b|,).)*",
                     re.I)
 
 
@@ -599,6 +611,9 @@ def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
     mine = _settings(t)
     if mine is not None:
         return mine
+    named = _MUTE_HIM.fullmatch(text)
+    if named:
+        return FastIntent("mute", {"on": not named["un"], "who": "jarvis"})
     made = _shortcut(text) or _tutorial(text) or _fun(t) or _fun(" ".join(re.sub(r"[^a-z0-9' ]+", " ", strip_wake(text).lower()).split()))
     if made is not None:
         return made
@@ -615,6 +630,8 @@ def match(text: str, aliases: set[str]) -> FastIntent | KillIntent | None:
     mo = _OPEN.fullmatch(t)
     if mo and mo.group("a") in aliases:
         return FastIntent("open_app", {"alias": mo.group("a")})
+    if mo and (url := site_url(mo.group("a"))):  # no such app, but everyone knows the website
+        return FastIntent("open_url", {"url": url})
     if _SHOT.fullmatch(t):
         return FastIntent("screenshot", {})
     for rx in _TIMER:

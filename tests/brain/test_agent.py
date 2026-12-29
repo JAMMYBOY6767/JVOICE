@@ -495,3 +495,8 @@ async def test_one_model_down_is_not_all_of_them():
     agent, _, _, events, _ = make(Script(BrainError("server"), say("Hello.")))
     assert await run(agent) == ["Hello."]
     assert not [e for e in events if e.type == "brain"]
+
+
+async def test_a_claim_in_the_middle_of_a_sentence_is_caught_too():
+    agent, w, *_ = make(Script(say("Netflix is up and I've silenced my own voice."), call("volume_set", '{"level": 1}'), say("Quiet now.")))
+    assert await run(agent, "open netflix and mute yourself") == ["Quiet now."] and len(w.ran) == 1

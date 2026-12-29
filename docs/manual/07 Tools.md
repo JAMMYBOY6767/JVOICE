@@ -16,7 +16,7 @@ A tool is one thing Jarvis can do. The folder is `src/jammyvoice/tools`. There a
 | Timers and reminders | `scheduler.py` |
 | Shut down, restart, sleep | `power.py` |
 | Installing apps (always asks) | `install.py` |
-| "When I say X, do Y" | `shortcuts.py` |
+| "When I say X, do Y and Z" | `shortcuts.py` |
 | "Remember that..." | `longmemory.py` |
 | "Visualize this" notes in Obsidian | `visualize.py`, `knowledge.py` |
 | 3D models to print | `cad.py` |

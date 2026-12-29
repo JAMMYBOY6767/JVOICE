@@ -8,7 +8,9 @@ It never expands twice, so shortcuts can't loop.
 import difflib
 import json
 import os
+import re
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,7 +18,45 @@ from jammyvoice.brain.fastpath import clean_does, normalise
 from jammyvoice.core.phrases import is_kill
 
 MAX_SHORTCUTS = 100
-_VERBS = ("open", "launch", "start", "play", "load", "run")
+_VERBS = ("open", "launch", "start", "play", "load", "run", "activate")
+
+# "open netflix and mute yourself": two steps. A name with "and" in it ("Command and Conquer") is one, so a
+# joining word only counts when something to do comes after it.
+_JOIN = re.compile(r"\s*,\s*(?:and\s+)?(?:then\s+)?|\s+(?:and\s+then|and|then)\s+", re.I)
+_DO = re.compile(r"(?:(?:it|you|also|please) )*(?:(?:mute|unmute|pause)s?$|(?:open|launch|start|run|load|close|play|pause|resume|"
+                 r"skip|stop|mute|unmute|silence|set|turn|put|change|switch|make|show|lock|take|remind|minimi[sz]e|maximi[sz]e|"
+                 r"shuffle|read|check|tell|say|give|find|search|unmute|keep|stay|go)(?:e?s)? \S)")
+_OPENS = re.compile(r"(open|launch|start|run|load)(?:s|es)?(?: up)? (?:the |my )?(.+)", re.I)
+# what comes after these is your own words, "and" included
+_WORDS = re.compile(r"(?:(?:take|make|write) (?:a )?note|note|remind|remember|type|write|add|search|google|look up|say|tell|"
+                    r"visuali[sz]e)\b", re.I)
+
+
+def split_steps(does: str, known: Callable[[str], bool]) -> list[str]:
+    """What a shortcut does, one request at a time. known: is this the name of an app or a website?"""
+    def opens(s: str) -> str | None:
+        mo = _OPENS.fullmatch(normalise(s))
+        return mo[2] if mo and known(mo[2]) else None
+
+    steps, rest = [], does.strip(" ,.")
+    while rest:
+        cut = None
+        if opens(rest) is None and not _WORDS.match(rest):
+            verb = _OPENS.fullmatch(rest)
+            for mo in _JOIN.finditer(rest):
+                left, right = rest[:mo.start()], rest[mo.end():]
+                if not left or not right:
+                    continue
+                if _DO.match(normalise(right)):
+                    if cut is None or opens(left):
+                        cut = (left, right)
+                elif verb and opens(left) and known(normalise(_JOIN.split(right)[0])):  # "open netflix and spotify"
+                    cut = (left, f"{verb[1]} {right}")
+                if cut is not None and (verb is None or opens(cut[0])):
+                    break
+        left, rest = cut or (rest, "")
+        steps.append(clean_does(left))
+    return [s for s in steps if s]
 
 
 class ShortcutRefused(Exception):
@@ -140,9 +180,10 @@ def register_shortcuts(reg, sc: Shortcuts, a: str, check=None) -> None:
             new, old = sc.add(x.phrase, x.does, edit=x.edit)
         except ShortcutRefused as e:
             return ToolResult(False, {"error": e.message}, f"I didn't make it: {e.message}, {a}.")
-        say = f"Done. When you say {new.phrase}, I'll {new.does[:1].lower() + new.does[1:]}."
+        does = re.sub(r"\byourself\b", "myself", new.does[:1].lower() + new.does[1:])
+        say = f"Done. When you say {new.phrase}, I'll {does}."
         if old is not None:
-            say = f"Changed. When you say {new.phrase}, I'll now {new.does[:1].lower() + new.does[1:]}."
+            say = f"Changed. When you say {new.phrase}, I'll now {does}."
         return ToolResult(True, {"phrase": new.phrase, "does": new.does}, say, show=f"{new.phrase} = {new.does}")
 
     async def list_shortcuts(_: A.NoArgs) -> ToolResult:
@@ -164,7 +205,8 @@ def register_shortcuts(reg, sc: Shortcuts, a: str, check=None) -> None:
 
     for tool in [
         Tool("make_shortcut", "Make a voice shortcut: when the user says `phrase`, run `does` instead, as if they "
-             "had said it (e.g. phrase 'Minecraft Bedrock', does 'open OderSo launcher'). Only when they ask. "
+             "had said it (e.g. phrase 'Minecraft Bedrock', does 'open OderSo launcher'). Several steps are fine, joined "
+             "with 'and': 'open netflix and mute yourself'. Keep their words. Only when they ask. "
              "To change one they have, set edit true. If they didn't say both the words and what to do, ask.",
              A.MakeShortcut, make_shortcut),
         Tool("list_shortcuts", "List the user's voice shortcuts.", A.NoArgs, list_shortcuts),

@@ -203,6 +203,7 @@ class Proactive:
     pending: list[Notice] = field(default_factory=list)
     told: list[Told] = field(default_factory=list)
     paused_until: float = 0.0
+    muted: Callable[[], bool] = lambda: False  # "mute yourself"
     _last_told: float = -1e18
     _was_away: bool = False
 
@@ -259,7 +260,7 @@ class Proactive:
         away = self.probes.idle_s() >= self.cfg.away_after_s
         if away:
             self._was_away = True
-        hushed = self.quiet_hours() or now < self.paused_until
+        hushed = self.quiet_hours() or now < self.paused_until or self.muted()
         if hushed:
             self.pending = [n for n in self.pending if n.urgent]  # stale by morning: dropped, still on screen
         urgent = [n for n in self.pending if n.urgent]

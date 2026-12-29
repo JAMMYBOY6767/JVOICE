@@ -51,6 +51,7 @@ from jammyvoice.core.phrases import called_by_name, name_position, is_echo, is_k
 from jammyvoice.safety.gate import Deny, NeedConfirm, TurnContext, check
 from jammyvoice.safety.policy import Policy, lock_of
 from jammyvoice.safety.untrusted import wrap_untrusted
+from jammyvoice.core.sites import site_url
 from jammyvoice.core.states import AssistantState as S
 from jammyvoice.core.states import Effect as E
 from jammyvoice.core.states import Trigger as T
@@ -207,6 +208,7 @@ class Assistant:
         self.registry = Registry()
         self.web_home = cfg.web.home  # the weather's town; the settings window can change it
         self.speak = cfg.tts.speak  # False: answers on screen only
+        self.hushed = False  # "mute yourself": on screen only until told otherwise or restarted
         self.speed = cfg.tts.speed
         self.sirs = Sirs(cfg.brain.address)
         self.manner = Voice(cfg.brain.address, manner=lambda: (cfg.brain.humour, cfg.brain.sarcasm))
@@ -229,7 +231,7 @@ class Assistant:
         register_all(self.registry, platform, cfg, self._platform_thread, scheduler=scheduler,
                      power=self.power, on_power=self._on_power, app_index=self.app_index,
                      fetch=web_fetch, get_home=lambda: self.web_home, vision=vision, spotify=spotify,
-                     link=spotify_link, get_control=lambda: self.spotify_control)
+                     link=spotify_link, get_control=lambda: self.spotify_control, hush=self.hush)
         self.registry.register(Tool("voice_speed", "Make your own voice faster, slower or normal (or an exact "
                                     "speed, 1.0 = normal).", A.VoiceSpeed, self._voice_speed_tool))
         self.look = None  # the window's colours: (apply, now), set by __main__; None = no window
@@ -654,7 +656,7 @@ class Assistant:
 
     # ---------- the "Sir?" ack ----------
     def _play_ack_now(self) -> None:
-        if not self._ack:
+        if not self._ack or self.hushed:
             return
         self._gate.close()  # now, not when the task starts: no frame slips in
         asyncio.ensure_future(self._play_ack(random.choice(self._ack)))
@@ -1333,7 +1335,7 @@ class Assistant:
             # headlines etc. are outside text: the next turn's model sees them as data, never as orders
             said = wrap_untrusted(intent.tool, said)
         self.memory.add({"role": "assistant", "content": said})
-        if res.ok and res.say and intent.tool in QUIP_AFTER and not res.say.rstrip().endswith("?"):
+        if res.ok and res.say and not self.hushed and intent.tool in QUIP_AFTER and not res.say.rstrip().endswith("?"):
             quip = self.manner.aside()  # not kept in memory: the model would copy it
             return f"{res.say} {quip}" if quip else res.say
         return res.say
@@ -1373,8 +1375,18 @@ class Assistant:
     def set_speak(self, on: bool, save: bool = True) -> None:
         """Loop thread. False: answers on screen only."""
         self.speak = bool(on)
+        if on:
+            self.hushed = False
         if save:
             self._save("tts", {"speak": self.speak})
+
+    def hush(self, on: bool | None) -> bool:
+        """'Mute yourself': no voice on this PC, everything else keeps its sound. Alarms, questions that need your
+        yes and the battery about to die are still said. Never saved, so a restart always brings the voice back."""
+        self.hushed = not self.hushed if on is None else on
+        if not self.hushed and not self.speak:
+            self.set_speak(True)  # it was off in Settings: "talk to me again" means it
+        return self.hushed
 
     def set_spotify_control(self, control: str, save: bool = True) -> None:
         """Loop thread. spicetify / web / search."""
@@ -1431,7 +1443,14 @@ class Assistant:
         if sc is not None:
             log.info("shortcut", extra={"phrase": sc.phrase, "does": sc.does})
             text = sc.does
+            steps = self._steps(text)
+            if len(steps) > 1:
+                return text, Route(0, FastIntent("_steps", {"steps": steps}), "shortcut")
         r = route(text, self.cfg.brain, self.aliases, self._routines)
+        if r.tier in (1, 2) and not self.arcade.active and len(steps := self._steps(text)) > 1 and all(
+                (x := route(s, self.cfg.brain, self.aliases, self._routines)).tier == 0 and isinstance(x.intent, FastIntent)
+                for s in steps):  # "open netflix and mute yourself": every part is plain, so no model has to be trusted
+            return text, Route(0, FastIntent("_steps", {"steps": steps}), "several things")
         if self.arcade.active and (r.tier in (1, 2) or getattr(r.intent, "tool", "") == "calculate"):  # a game is on: what you say is your answer
             return text, Route(0, FastIntent("game_answer", {"text": text[:200]}), "game")
         if r.intent is not None and getattr(r.intent, "tool", "") == "game_again" and self.arcade.last is None:
@@ -1957,11 +1976,24 @@ class Assistant:
             self.registry.register(tool)
 
     async def _shortcut_problem(self, does: str) -> str | None:
-        """Will this shortcut work? An app it opens must exist; anything else the router or model handles."""
-        m = re.fullmatch(r"(?:open|launch|start|run|load)(?: up)? (.+)", normalise(does))
-        if m and m.group(1) not in self.aliases:
-            return f"I can't find an app called {m.group(1)}"
+        """Will this shortcut work? Each step on its own: an app it opens must exist, or be a website I know.
+        Anything else the router or model handles."""
+        for step in self._steps(does):
+            r = route(step, self.cfg.brain, self.aliases, self._routines)
+            if isinstance(r.intent, KillIntent):
+                return f"\"{step}\" is how you stop me, so it can't be part of a shortcut"
+            m = re.fullmatch(r"(?:open|launch|start|run|load)(?: up)? (.+)", normalise(step))
+            if r.tier != 0 and m and not self._opens(m.group(1)):
+                return f"I can't find an app or website called {m.group(1)}"
         return None
+
+    def _opens(self, name: str) -> bool:
+        return name in self.aliases or site_url(name) is not None
+
+    def _steps(self, does: str) -> list[str]:
+        from jammyvoice.tools.shortcuts import split_steps
+
+        return split_steps(does, self._opens)
 
     async def _notice_fact(self, text: str) -> str | None:
         """Ask the fast model whether the user's own words hold a lasting fact; save it if so.
@@ -2109,7 +2141,7 @@ class Assistant:
 
             folder = Path(pc.downloads_dir).expanduser() if pc.downloads_dir else Path.home() / "Downloads"
             self.proactive = Proactive(pc, a, real_probes(folder, weather_today), self._announce_if_free,
-                                       emit=lambda type_, **d: self.emit(type_, None, **d))
+                                       emit=lambda type_, **d: self.emit(type_, None, **d), muted=lambda: self.hushed)
 
         async def pause(x: A.UpdatesPause) -> ToolResult:
             if self.proactive is None:
@@ -2157,7 +2189,7 @@ class Assistant:
         self._nexus_mcp = McpManager(Registry(), Policy({}), a, env_values=self._env_values, on_secrets=add_secrets)
         ledger = Ledger(self.root / "data" / "delegations.json" if self.root is not None else None, _time.time)
         self.nexus = NexusService(McpPort(self._nexus_mcp), ledger, nc, a,
-                                  emit=lambda type_, **d: self.emit(type_, None, **d), speak=self._announce_if_free)
+                                  emit=lambda type_, **d: self.emit(type_, None, **d), speak=self._announce_unless_hushed)
 
         def packet_for(objective: str) -> dict:
             facts = []
@@ -2597,6 +2629,9 @@ class Assistant:
         await self._announce(lines)
         return True
 
+    async def _announce_unless_hushed(self, lines: list[str]) -> bool:
+        return not self.hushed and await self._announce_if_free(lines)
+
     async def _announce(self, lines: list[str], followup: bool = True) -> None:
         """Speak without being asked (timer done, shutdown cancelled). A real turn, so the
         wake word or 'stand down' can cut it off."""
@@ -2638,6 +2673,61 @@ class Assistant:
             await done
 
         self._say_line = say_and_wait
+        own_words: list[str | None] = []
+
+        def hold() -> None:
+            if self._holds and self.speak and not self.hushed:
+                put(random.choice(self._holds))
+
+        async def one(text: str, r: Route) -> Route:
+            """One request, through the gate like any other. Returns the route it ended up taking."""
+            nonlocal model
+            if r.tier == 0 and origin == "phone" and r.intent.tool == "open_url":
+                r = Route(1, reason="on the phone")  # YouTube there means the phone's app: the model sorts it out
+            if r.tier == 0:
+                model = "tier0"
+                timer.mark(FIRST_TOKEN)  # no model: the "first token" is the routing decision
+                if r.intent.tool == "_say":  # learning: a line, no tool
+                    put(r.intent.args["text"])
+                elif r.intent.tool == "routine":
+                    for step in self.cfg.routines[r.intent.args["name"]].steps:
+                        if step.say is not None:
+                            put(step.say.replace("{a}", a))
+                        else:  # every step through the gate, like any request
+                            put(await self._run_fast(tid, text, FastIntent(step.tool, dict(step.args)), origin,
+                                                     on_slow=hold))
+                else:
+                    line = await self._run_fast(tid, text, r.intent, origin, on_slow=hold, may_pass=True)
+                    if line is None:
+                        r = Route(1, reason="not on Wikipedia")
+                    else:
+                        put(line)
+            if r.tier:
+                ctx = TurnContext(origin if origin in ("voice", "typed", "api", "phone") else "followup")
+                if not own_words:  # once a turn: every step of a shortcut is judged by what was really said
+                    own_words.append(getattr(self, "_said", None))
+                    self._said = None
+                # alongside the answer: did they mention something worth remembering?
+                noticing = (asyncio.ensure_future(self._notice_fact(text))
+                            if self.cfg.brain.auto_remember and self.long_memory is not None
+                            and FACT_CUE.search(text) else None)
+                try:
+                    async for s in self.agent.run(text, r, ctx, tid, said=own_words[0],
+                                                  on_first_text=lambda: timer.mark(FIRST_TOKEN)):
+                        put(s)
+                    if noticing is not None:
+                        fact = await asyncio.wait_for(noticing, 6)
+                        if fact:
+                            self.emit("show", tid, text=f"Remembered: {fact}")
+                            if not any("remember" in s.lower() for s in said):
+                                put(f"I'll remember that, {a}.")
+                except TimeoutError:
+                    pass
+                finally:
+                    if noticing is not None and not noticing.done():
+                        noticing.cancel()
+                model = self.agent.last_model
+            return r
 
         try:
             try:
@@ -2648,52 +2738,13 @@ class Assistant:
                 if r.tier is None:
                     status = "empty"
                     put(f"I'm afraid I didn't quite catch that, {a}.")
-                elif r.tier == 0:
-                    model = "tier0"
-
-                    def hold() -> None:
-                        if self._holds and self.speak:
-                            put(random.choice(self._holds))
-
-                    timer.mark(FIRST_TOKEN)  # no model: the "first token" is the routing decision
-                    if r.intent.tool == "_say":  # learning: a line, no tool
-                        put(r.intent.args["text"])
-                    elif r.intent.tool == "routine":
-                        for step in self.cfg.routines[r.intent.args["name"]].steps:
-                            if step.say is not None:
-                                put(step.say.replace("{a}", a))
-                            else:  # every step through the gate, like any request
-                                put(await self._run_fast(tid, text, FastIntent(step.tool, dict(step.args)), origin,
-                                                         on_slow=hold))
-                    else:
-                        line = await self._run_fast(tid, text, r.intent, origin, on_slow=hold, may_pass=True)
-                        if line is None:
-                            r = Route(1, reason="not on Wikipedia")
-                        else:
-                            put(line)
-                if r.tier:
-                    ctx = TurnContext(origin if origin in ("voice", "typed", "api", "phone") else "followup")
-                    # alongside the answer: did they mention something worth remembering?
-                    noticing = (asyncio.ensure_future(self._notice_fact(text))
-                                if self.cfg.brain.auto_remember and self.long_memory is not None
-                                and FACT_CUE.search(text) else None)
-                    try:
-                        own_words, self._said = getattr(self, "_said", None), None
-                        async for s in self.agent.run(text, r, ctx, tid, said=own_words,
-                                                      on_first_text=lambda: timer.mark(FIRST_TOKEN)):
-                            put(s)
-                        if noticing is not None:
-                            fact = await asyncio.wait_for(noticing, 6)
-                            if fact:
-                                self.emit("show", tid, text=f"Remembered: {fact}")
-                                if not any("remember" in s.lower() for s in said):
-                                    put(f"I'll remember that, {a}.")
-                    except TimeoutError:
-                        pass
-                    finally:
-                        if noticing is not None and not noticing.done():
-                            noticing.cancel()
-                    model = self.agent.last_model
+                elif r.tier == 0 and r.intent.tool == "_steps":  # a shortcut that does several things, in order
+                    for step in r.intent.args["steps"]:
+                        nxt = route(step, self.cfg.brain, self.aliases, self._routines)
+                        if nxt.tier is not None and not isinstance(nxt.intent, KillIntent):
+                            await one(step, nxt)
+                else:
+                    r = await one(text, r)
             finally:
                 sentences.put_nowait(None)
             await speaker
@@ -2723,13 +2774,19 @@ class Assistant:
         spoken: list[str] = []
         self._saying = ""
 
+        def aloud() -> bool:  # asked per line: "mute yourself" counts from the next one. A phone has its own speaker
+            return self.speak and not (self.hushed and self._player_for(tid) is self.player)
+
         async def synth() -> None:
             try:
                 while (item := await sentences.get()) is not None:
                     s, played = item if isinstance(item, tuple) else (item, None)
                     s = self.sirs(unlabel(clean_for_speech(s)), self.cfg.brain.sir)
-                    if s and not (self.speak or always or played is not None):
-                        self.emit("say", tid, text=s)  # text mode: on screen only
+                    if s and not (aloud() or always or played is not None):
+                        if spoken:  # "mute yourself" part way: after the lines still being said
+                            pcm_q.put_nowait((None, None, s))
+                        else:
+                            self.emit("say", tid, text=s)  # text mode: on screen only
                     elif s:
                         # piece by piece: the first plays while the next is made (a line that waits on its
                         # playback goes whole, so its "played" means all of it)
@@ -2758,6 +2815,9 @@ class Assistant:
         async def chunks() -> AsyncIterator[np.ndarray]:
             while (item := await pcm_q.get()) is not None:
                 pcm, played, text = item
+                if pcm is None:
+                    self.emit("say", tid, text=text)
+                    continue
                 if self._turn_id == tid and self.state is S.THINKING:
                     self.dispatch(T.REPLY_START)  # speaking again after a confirm
                 if text is not None:

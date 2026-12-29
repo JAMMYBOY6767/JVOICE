@@ -20,3 +20,11 @@ ActivityPage 1.0 ActivityPage.qml
 ConnectionsPage 1.0 ConnectionsPage.qml
 TasksPage 1.0 TasksPage.qml
 NowPlaying 1.0 NowPlaying.qml
+FormSection 1.0 FormSection.qml
+FormHint 1.0 FormHint.qml
+FormLabel 1.0 FormLabel.qml
+FormButton 1.0 FormButton.qml
+FormField 1.0 FormField.qml
+HueSlider 1.0 HueSlider.qml
+AppearanceTab 1.0 AppearanceTab.qml
+AdvancedTab 1.0 AdvancedTab.qml

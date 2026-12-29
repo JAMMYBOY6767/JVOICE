@@ -63,7 +63,7 @@ Item {
             ShapePath {
                 strokeColor: blade.activeFocus ? Theme.frost : blade.lit || blade.hot ? Theme.cyan : Theme.line
                 strokeWidth: blade.activeFocus ? 2 : 1
-                fillColor: blade.lit ? Qt.rgba(0.36, 0.78, 1, 0.34) : blade.hot ? Qt.rgba(0.18, 0.48, 1, 0.38) : Qt.rgba(0.07, 0.22, 0.52, 0.42)
+                fillColor: blade.lit ? Theme.hi(Qt.rgba(0.36, 0.78, 1, 0.34)) : blade.hot ? Theme.lo(Qt.rgba(0.18, 0.48, 1, 0.38)) : Theme.lo(Qt.rgba(0.07, 0.22, 0.52, 0.42))
                 startX: dial.cx + dial.r1 * Math.cos(blade.a0 * Math.PI / 180); startY: dial.cy + dial.r1 * Math.sin(blade.a0 * Math.PI / 180)
                 PathAngleArc { moveToStart: false; centerX: dial.cx; centerY: dial.cy; radiusX: dial.r1; radiusY: dial.r1; startAngle: blade.a0; sweepAngle: blade.sweep }
                 PathAngleArc { moveToStart: false; centerX: dial.cx; centerY: dial.cy; radiusX: dial.r2; radiusY: dial.r2; startAngle: blade.a0 + blade.sweep; sweepAngle: -blade.sweep }
@@ -76,7 +76,7 @@ Item {
                 rotation: blade.mid * 180 / Math.PI
                 text: blade.modelData.label
                 font.family: Theme.ui; font.pixelSize: Theme.type(13); font.weight: Font.DemiBold
-                color: blade.lit || blade.hot ? Theme.frost : "#B9D8FF"
+                color: blade.lit || blade.hot ? Theme.frost : Theme.lo("#B9D8FF")
             }
         }
     }

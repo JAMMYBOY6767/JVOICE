@@ -166,17 +166,17 @@ The window. See [[09 The window]].
 | `state.py` | Decides what the window shows. |
 | `client.py` | The window's connection to Jarvis. |
 | `windows.py` | Big window, small orb, typing box. |
+| `look.py` | The themes and colours. |
+| `advanced.py` | Settings, Advanced: Spotify sign-in, MCP servers, memory. |
 | `vitals.py` | Processor, memory, disk, battery. |
 
 ## ui
 
-Tray icon and full settings.
+Tray icon and other Windows bits.
 
 | File | What it does |
 |---|---|
 | `tray.py` | The icon by the clock. |
-| `settings.py` | The full settings window. |
-| `connections.py` | Its Connections page. |
 | `bridge.py` | Passes messages from Jarvis to the window safely. |
 | `focus.py` | Gives the keyboard back to the app you were in. |
 | `handcursor.py` | The dot that follows your hand. |
@@ -299,6 +299,10 @@ How each part of the window looks.
 | `Segmented.qml` | A row of choices |
 | `Toggle.qml` | An on/off switch |
 | `DarkCombo.qml` | A drop-down list |
+| `AppearanceTab.qml` | Settings, Appearance |
+| `AdvancedTab.qml` | Settings, Advanced |
+| `HueSlider.qml` | The rainbow colour slider |
+| `FormSection.qml`, `FormHint.qml`, `FormLabel.qml`, `FormButton.qml`, `FormField.qml` | The headings, help text, labels, buttons and boxes in Settings |
 
 ## The web pages (JavaScript)
 

@@ -17,7 +17,7 @@ Window {
     Glass {
         anchors.fill: parent
         cut: 12
-        fill: Qt.rgba(2 / 255, 8 / 255, 24 / 255, 0.96)
+        fill: Theme.lo(Qt.rgba(2 / 255, 8 / 255, 24 / 255, 0.96))
         edge: Theme.line
         TextInput {
             id: field

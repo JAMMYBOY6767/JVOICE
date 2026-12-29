@@ -18,6 +18,9 @@ Window {
 
     readonly property real u: Math.max(0.74, Math.min(2, Math.min(width / 1366, height / 700)))
     Binding { target: Theme; property: "u"; value: win.u }
+    Binding { target: Theme; property: "accent"; value: look.accent }
+    Binding { target: Theme; property: "frame"; value: look.frame }
+    Binding { target: Theme; property: "black"; value: look.backdrop === "black" }
 
     readonly property string st: hub.state
     readonly property bool busy: ["listening", "followup", "thinking", "speaking", "confirming", "countdown"].indexOf(st) >= 0
@@ -87,7 +90,7 @@ Window {
     WeatherBlock {
         x: win.leftCol; y: Theme.px(86)
         width: Theme.px(230)
-        onSetTown: { win.page = 4; hub.loadSettings() }
+        onSetTown: { settings_.tab = "general"; win.page = 4; hub.loadSettings() }
     }
     Launcher {
         id: launcher
@@ -192,7 +195,7 @@ Window {
             TasksPage {}
             ConnectionsPage {}
             PermissionsPage {}
-            SettingsPage {}
+            SettingsPage { id: settings_ }
         }
         AbstractButton {
             id: closePage
@@ -237,7 +240,7 @@ Window {
         Rectangle {
             id: box
             width: parent.width; height: Theme.px(42)
-            color: Qt.rgba(2 / 255, 8 / 255, 24 / 255, 0.85)
+            color: Theme.lo(Qt.rgba(2 / 255, 8 / 255, 24 / 255, 0.85))
             border.width: input.activeFocus ? 1.5 : 1
             border.color: input.activeFocus ? Theme.cyan : Theme.line
             TextField {

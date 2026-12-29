@@ -54,7 +54,7 @@ Item {
                 font.family: Theme.ui
                 font.pixelSize: Theme.small + 1
                 font.weight: pill.chosen ? Font.DemiBold : Font.Normal
-                color: pill.chosen ? Theme.abyss : pill.usable ? Theme.frost : Qt.rgba(124 / 255, 139 / 255, 166 / 255, 0.45)
+                color: pill.chosen ? Theme.abyss : pill.usable ? Theme.frost : Theme.lo(Qt.rgba(124 / 255, 139 / 255, 166 / 255, 0.45))
             }
         }
     }

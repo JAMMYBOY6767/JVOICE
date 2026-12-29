@@ -5,29 +5,9 @@ import QtQuick.Controls.Basic
 
 Glass {
     id: page
+    property string tab: "general"
     readonly property var s: hub.settings
     readonly property bool ready: s.speed !== undefined
-
-    component Section: Text {
-        Layout.topMargin: 18
-        font.family: Theme.display
-        font.pixelSize: Theme.lead
-        font.weight: Font.DemiBold
-        color: Theme.frost
-    }
-    component Hint: Text {
-        Layout.fillWidth: true
-        wrapMode: Text.Wrap
-        font.family: Theme.ui
-        font.pixelSize: Theme.small + 1
-        color: Theme.haze
-    }
-    component Label: Text {
-        Layout.preferredWidth: 170
-        font.family: Theme.ui
-        font.pixelSize: Theme.body
-        color: Theme.frost
-    }
 
     // one "how he talks" slider, 0 to 100
     component Manner: RowLayout {
@@ -38,7 +18,7 @@ Glass {
         required property string high
         Layout.fillWidth: true
         spacing: 12
-        Label {
+        FormLabel {
             text: row.label
         }
         ColumnLayout {
@@ -79,10 +59,26 @@ Glass {
         Timer { id: levelSave; interval: 350; onTriggered: hub.setSetting(row.key, Math.round(level.value)) }
     }
 
+    RowLayout {
+        id: head
+        anchors { left: parent.left; right: parent.right; top: parent.top; margins: 22; rightMargin: 60 }
+        spacing: 24
+        Text { text: "Settings"; font.family: Theme.display; font.pixelSize: Theme.title; font.weight: Font.DemiBold; color: Theme.frost }
+        Segmented {
+            pillWidth: 118
+            value: page.tab
+            options: [["general", "General"], ["appearance", "Appearance"], ["advanced", "Advanced"]]
+            onPicked: function (v) { page.tab = v }
+        }
+        Item { Layout.fillWidth: true }
+    }
+    AppearanceTab { anchors.fill: flick; visible: page.tab === "appearance" }
+    AdvancedTab { anchors.fill: flick; visible: page.tab === "advanced" }
+
     Flickable {
         id: flick
-        anchors.fill: parent
-        anchors.margins: 22
+        visible: page.tab === "general"
+        anchors { left: parent.left; right: parent.right; top: head.bottom; bottom: parent.bottom; margins: 22; topMargin: 14 }
         contentHeight: col.implicitHeight + 20
         clip: true
         boundsBehavior: Flickable.StopAtBounds
@@ -93,12 +89,11 @@ Glass {
             width: Math.min(flick.width - 16, 760)
             spacing: 10
 
-            Text { text: "Settings"; font.family: Theme.display; font.pixelSize: Theme.title; font.weight: Font.DemiBold; color: Theme.frost }
-            Hint { text: "Changes take effect straight away and Jarvis keeps them for next time." }
-            Hint { visible: !hub.linked; text: "Jarvis isn't connected, so settings can't be changed right now."; color: Theme.ember }
+            FormHint { text: "Changes take effect straight away and Jarvis keeps them for next time." }
+            FormHint { visible: !hub.linked; text: "Jarvis isn't connected, so settings can't be changed right now."; color: Theme.ember }
 
             // ---------- voice ----------
-            Section { text: "Voice" }
+            FormSection { text: "Voice" }
             Toggle {
                 Layout.fillWidth: true
                 text: "Speak answers out loud"
@@ -106,12 +101,12 @@ Glass {
                 checked: page.s.speak === true
                 onToggled: hub.setSetting("speak", checked)
             }
-            Hint { text: "When off, answers only appear on screen." }
+            FormHint { text: "When off, answers only appear on screen." }
             RowLayout {
                 Layout.fillWidth: true
                 Layout.topMargin: 8
                 spacing: 12
-                Label { text: "Speaking speed" }
+                FormLabel { text: "Speaking speed" }
                 Slider {
                     id: speed
                     Layout.fillWidth: true
@@ -140,15 +135,15 @@ Glass {
             }
 
             // ---------- how he talks ----------
-            Section { text: "Personality" }
-            Hint { text: "How Jarvis talks. You'll hear it from his next reply." }
+            FormSection { text: "Personality" }
+            FormHint { text: "How Jarvis talks. You'll hear it from his next reply." }
             Manner { key: "humour"; label: "Humour"; low: "All business"; high: "Comedian" }
             Manner { key: "sarcasm"; label: "Sarcasm"; low: "Sincere"; high: "Merciless" }
             Manner { key: "sophistication"; label: "Sophistication"; low: "Plain English"; high: "Royal butler" }
             Manner { key: "sir"; label: "Says “sir”"; low: "Never"; high: "Every time" }
 
             Text { Layout.topMargin: 10; text: "Hearing"; font.family: Theme.ui; font.pixelSize: Theme.body; color: Theme.frost }
-            Hint { text: "How Jarvis turns your voice into words. Faster means a shorter wait; more accurate gets names right more often." }
+            FormHint { text: "How Jarvis turns your voice into words. Faster means a shorter wait; more accurate gets names right more often." }
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 10
@@ -169,7 +164,7 @@ Glass {
                         onClicked: if (!chosen) hub.setSetting("hearing", modelData[0])
                         background: Rectangle {
                             radius: 4
-                            color: hb.chosen ? Qt.rgba(79 / 255, 216 / 255, 1, 0.12) : (hb.hovered ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(1, 1, 1, 0.02))
+                            color: hb.chosen ? Theme.hi(Qt.rgba(79 / 255, 216 / 255, 1, 0.12)) : (hb.hovered ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(1, 1, 1, 0.02))
                             border.width: hb.visualFocus ? 2 : 1
                             border.color: hb.chosen ? Theme.cyan : hb.visualFocus ? Theme.frost : Theme.edge
                         }
@@ -182,14 +177,14 @@ Glass {
                     }
                 }
             }
-            Hint { visible: hub.busySetting === "hearing"; text: "Loading the new speech model. This takes a few seconds."; color: Theme.cyan }
+            FormHint { visible: hub.busySetting === "hearing"; text: "Loading the new speech model. This takes a few seconds."; color: Theme.cyan }
 
             // ---------- sound ----------
-            Section { text: "Sound" }
+            FormSection { text: "Sound" }
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 12
-                Label { text: "Microphone" }
+                FormLabel { text: "Microphone" }
                 DarkCombo {
                     id: micBox
                     Layout.fillWidth: true
@@ -203,7 +198,20 @@ Glass {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 12
-                Label { text: "Speaker" }
+                FormLabel { text: "" }
+                Rectangle {
+                    Layout.fillWidth: true; Layout.preferredHeight: 6
+                    radius: 3; color: Qt.rgba(1, 1, 1, 0.08)
+                    Accessible.name: "Microphone level"
+                    Rectangle { width: parent.width * Math.min(1, advanced.level); height: parent.height; radius: 3; color: advanced.level > 0.92 ? Theme.ember : Theme.cyan }
+                    Timer { interval: 60; repeat: true; running: flick.visible && page.visible && page.ready; onTriggered: advanced.pollLevel() }
+                }
+            }
+            FormHint { text: "Say something. If the bar moves, he can hear you." }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+                FormLabel { text: "Speaker" }
                 DarkCombo {
                     id: spkBox
                     Layout.fillWidth: true
@@ -213,41 +221,36 @@ Glass {
                     onActivated: function (i) { hub.setSetting("output", i === 0 ? null : model[i]) }
                     Accessible.name: "Speaker"
                 }
-                Button {
+                FormButton {
                     id: testBtn
                     text: "Test"
                     enabled: page.ready
                     onClicked: hub.testSpeaker()
                     Accessible.name: "Test the speaker"
-                    contentItem: Text { text: testBtn.text; font.family: Theme.ui; font.pixelSize: Theme.body; color: Theme.frost; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                    background: Rectangle { implicitWidth: 72; implicitHeight: 36; radius: 4; color: testBtn.down ? Qt.rgba(1, 1, 1, 0.08) : "transparent"; border.width: testBtn.visualFocus ? 2 : 1; border.color: testBtn.visualFocus ? Theme.cyan : Theme.edgeHi }
                 }
             }
 
             // ---------- weather ----------
-            Section { text: "Weather" }
+            FormSection { text: "Weather" }
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 12
-                Label { text: "Home town" }
-                TextField {
+                FormLabel { text: "Home town" }
+                FormField {
                     id: town
                     Layout.fillWidth: true
                     enabled: page.ready
                     text: page.s.home || ""
                     placeholderText: "e.g. Manchester"
-                    font.family: Theme.ui; font.pixelSize: Theme.body
-                    color: Theme.frost; placeholderTextColor: Theme.haze
                     onEditingFinished: if (text !== (page.s.home || "")) hub.setSetting("home", text)
                     Accessible.name: "Home town for the weather"
-                    background: Rectangle { radius: 8; color: Qt.rgba(1, 1, 1, 0.04); border.width: town.activeFocus ? 2 : 1; border.color: town.activeFocus ? Theme.cyan : Theme.edge }
                 }
             }
-            Hint { text: "What “what's the weather” means when you don't name a place." }
+            FormHint { text: "What “what's the weather” means when you don't name a place." }
 
             // ---------- spotify ----------
-            Section { text: "Spotify" }
-            Hint { text: page.s.spotify_connected ? "Your Spotify account is connected." : "Your Spotify account isn't connected. Sign in from the full settings below." }
+            FormSection { text: "Spotify" }
+            FormHint { text: page.s.spotify_connected ? "Your Spotify account is connected." : "Your Spotify account isn't connected. Sign in under Advanced." }
             Segmented {
                 pillWidth: 168
                 enabled: page.ready
@@ -255,69 +258,50 @@ Glass {
                 options: [["spicetify", "The Spotify app"], ["web", "Your account"], ["search", "Just open searches"]]
                 onPicked: function (v) { hub.setSetting("spotify_control", v) }
             }
-            Hint { text: "How Jarvis plays music on this PC: through the Spotify app (needs its extension), through your account, or by opening a search for you to press play." }
+            FormHint { text: "How Jarvis plays music on this PC: through the Spotify app (needs its extension), through your account, or by opening a search for you to press play." }
 
             // ---------- holodeck ----------
-            Section { text: "Holodeck" }
-            Hint { text: page.s.sketchfab_key_set ? "Your Sketchfab key is saved. Say “show me” and a thing, in the Holodeck, to bring up a 3D model." : "To show real 3D models, Jarvis needs a free Sketchfab key: sign in at sketchfab.com, open Settings > Password & API, copy the API token and paste it here." }
+            FormSection { text: "Holodeck" }
+            FormHint { text: page.s.sketchfab_key_set ? "Your Sketchfab key is saved. Say “show me” and a thing, in the Holodeck, to bring up a 3D model." : "To show real 3D models, Jarvis needs a free Sketchfab key: sign in at sketchfab.com, open Settings > Password & API, copy the API token and paste it here." }
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 12
-                Label { text: "Sketchfab key" }
-                TextField {
+                FormLabel { text: "Sketchfab key" }
+                FormField {
                     id: sfKey
                     Layout.fillWidth: true
                     enabled: page.ready
                     echoMode: TextInput.Password
                     placeholderText: page.s.sketchfab_key_set ? "Saved. Paste a new one to replace it" : "Paste your API token"
-                    font.family: Theme.ui; font.pixelSize: Theme.body
-                    color: Theme.frost; placeholderTextColor: Theme.haze
                     onAccepted: saveKey.clicked()
                     Accessible.name: "Sketchfab key"
-                    background: Rectangle { radius: 8; color: Qt.rgba(1, 1, 1, 0.04); border.width: sfKey.activeFocus ? 2 : 1; border.color: sfKey.activeFocus ? Theme.cyan : Theme.edge }
                 }
-                Button {
+                FormButton {
                     id: saveKey
                     text: "Save key"
                     enabled: page.ready && sfKey.text.length > 0
                     onClicked: { hub.setSetting("sketchfab_key", sfKey.text); sfKey.text = "" }
                     Accessible.name: "Save the Sketchfab key"
-                    contentItem: Text { text: saveKey.text; font.family: Theme.ui; font.pixelSize: Theme.body; color: Theme.frost; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; opacity: saveKey.enabled ? 1 : 0.5 }
-                    background: Rectangle { implicitWidth: 92; implicitHeight: 36; radius: 4; color: saveKey.down ? Qt.rgba(1, 1, 1, 0.08) : "transparent"; border.width: saveKey.visualFocus ? 2 : 1; border.color: saveKey.visualFocus ? Theme.cyan : Theme.edgeHi }
                 }
-                Button {
+                FormButton {
                     id: clearKey
                     text: "Remove"
                     visible: page.s.sketchfab_key_set === true
                     enabled: page.ready
                     onClicked: hub.setSetting("sketchfab_key", "")
                     Accessible.name: "Remove the Sketchfab key"
-                    contentItem: Text { text: clearKey.text; font.family: Theme.ui; font.pixelSize: Theme.body; color: Theme.frost; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                    background: Rectangle { implicitWidth: 80; implicitHeight: 36; radius: 4; color: clearKey.down ? Qt.rgba(1, 1, 1, 0.08) : "transparent"; border.width: clearKey.visualFocus ? 2 : 1; border.color: clearKey.visualFocus ? Theme.cyan : Theme.edgeHi }
                 }
             }
-            Hint { text: "The key stays on this PC, in the .env file. It's only used to download models from Sketchfab." }
+            FormHint { text: "The key stays on this PC, in the .env file. It's only used to download models from Sketchfab." }
 
             // ---------- windows ----------
-            Section { text: "Windows" }
+            FormSection { text: "Windows" }
             Toggle {
                 Layout.fillWidth: true
                 text: "Start Jarvis when Windows starts"
                 visible: page.s.startup !== null && page.s.startup !== undefined
                 checked: page.s.startup === true
                 onToggled: hub.setSetting("startup", checked)
-            }
-
-            // ---------- the rest ----------
-            Section { text: "More" }
-            Hint { text: "Spotify sign-in, MCP connections, the Spotify extension and what Jarvis remembers are in the full settings window." }
-            Button {
-                id: moreBtn
-                text: "Open full settings"
-                enabled: hub.linked
-                onClicked: hub.openSettings()
-                contentItem: Text { text: moreBtn.text; font.family: Theme.ui; font.pixelSize: Theme.body; color: Theme.frost; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                background: Rectangle { implicitWidth: 170; implicitHeight: 36; radius: 4; color: moreBtn.down ? Qt.rgba(1, 1, 1, 0.08) : "transparent"; border.width: moreBtn.visualFocus ? 2 : 1; border.color: moreBtn.visualFocus ? Theme.cyan : Theme.edgeHi }
             }
         }
     }

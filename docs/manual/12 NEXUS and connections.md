@@ -19,7 +19,7 @@ The full agreement between the two is in `docs/nexus-contract.md`.
 
 MCP is a standard plug for giving an AI new tools. Any MCP server you connect adds its tools to Jarvis. You have two set up: Blender, and one called sen.
 
-- Add or remove them in the full settings window, under Connections.
+- Add or remove them in Settings, under Advanced.
 - The code is `tools/mcp.py`.
 - New tools from a server ask before running, until you say otherwise.
 - What they send back counts as outside text ([[06 Safety]]).

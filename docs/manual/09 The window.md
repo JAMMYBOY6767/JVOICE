@@ -24,14 +24,15 @@ The window talks to the rest of Jarvis over a private connection inside your PC 
 | The typing box (Ctrl+Alt+K) | `TypeBox.qml` |
 | **All colours, fonts and sizes** | `Theme.qml` |
 
-To change his colours, `Theme.qml` is the only file you need.
+To change his colours you don't need any code: **Settings, then Appearance**. `Theme.qml` holds the original blues, and shifts them all to the colours you pick.
 
 ## Other bits
 
 - `hub/windows.py`: switching between the big window and the small orb.
 - `hub/vitals.py`: the processor, memory, disk and battery numbers.
 - `ui/tray.py`: the icon by the clock. Right-click it to quit.
-- `ui/settings.py` and `ui/connections.py`: the full settings window.
+- `hub/look.py`: the themes and colours in Settings, Appearance.
+- `hub/advanced.py`: Settings, Advanced (Spotify sign-in, MCP servers, memory, files).
 - `config/edit.py`: saves a setting into `config.yaml` without disturbing the rest of the file.
 
 Next: [[10 Holodeck, hands and simulations]]

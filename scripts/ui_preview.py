@@ -10,7 +10,10 @@ from pathlib import Path
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
+from jammyvoice.config.schema import UiConfig
 from jammyvoice.core.events import Event
+from jammyvoice.hub.advanced import Advanced
+from jammyvoice.hub.look import Look
 from jammyvoice.hub.state import HubState
 from jammyvoice.hub.vitals import Vitals
 from jammyvoice.hub.windows import Windows, prepare
@@ -35,8 +38,19 @@ def main() -> None:
     app = QApplication(sys.argv)
     hub = HubState(lambda m: True, reduced_motion="--reduced" in sys.argv, stop_key="Ctrl+Alt+Q",
                    hint="Say \u201CHey Jarvis\u201D, hold Ctrl, or type", type_key="Ctrl+Alt+K")
+    look = Look(UiConfig(), lambda values: None, on_motion=hub.set_reduced_motion)
+    look.setTheme(opt("theme", "arc"))
+    look.setBackdrop(opt("backdrop", "tinted"))
+    adv = Advanced(
+        read=lambda: {"spotify_id": "0123456789abcdef", "spotify_connected": True, "ext_installed": False,
+                      "ext_connected": False, "redirect_uri": "", "memory_count": 12,
+                      "mcp_servers": {"blender": {"command": ["uvx", "blender-mcp"], "tools": {"get_scene": "SAFE"}},
+                                      "notes": {"url": "https://example.com/mcp"}}},
+        mcp_status=lambda: [{"name": "blender", "status": "connected", "detail": "2 tools",
+                             "tools": [{"name": "get_scene"}, {"name": "run_code"}]},
+                            {"name": "notes", "status": "failed", "detail": "it didn't answer"}], level=lambda: 0.6)
     wins = Windows(hub, Vitals(lambda: {"cpu": 23, "memory": 71, "disk": 93, "free_gb": 14, "battery": 86,
-                                        "charging": True}))
+                                        "charging": True}), look, adv)
     wins._back_to = wins.main.Visibility.Windowed
 
     def ev(kind, tid=None, **d):
@@ -72,6 +86,22 @@ def main() -> None:
     def page(i):
         wins.main.setProperty("page", i)
 
+    def find(item, name):
+        for c in item.childItems():
+            hit = c if c.metaObject().className().startswith(name) else find(c, name)
+            if hit is not None:
+                return hit
+        return None
+
+    def tab(name):
+        find(wins.main.contentItem(), "SettingsPage").setProperty("tab", name)
+
+    def scroll(y, opened=""):
+        t = find(wins.main.contentItem(), "AdvancedTab")
+        t.setProperty("opened", opened)
+        app.processEvents()
+        t.setProperty("contentY", max(0, min(y, t.property("contentHeight") - t.height())))
+
     scenes = [
         ("starting", lambda: None),
         ("offline", lambda: hub.on_link(False)),
@@ -86,6 +116,10 @@ def main() -> None:
         ("miclost", lambda: (ev("state", state="idle"), ev("mic_lost"))),
         ("notown", lambda: (ev("mic_restored"), hub.on_message({"type": "weather", "no_town": True}))),
         *[(f"page{i}", (lambda i=i: page(i))) for i in range(5)],
+        ("appearance", lambda: tab("appearance")),
+        ("advanced", lambda: tab("advanced")),
+        ("advanced_tools", lambda: scroll(330, opened="blender")),
+        ("advanced_end", lambda: scroll(99999)),
         ("compact_music", lambda: (page(-1), wins.showCompact())),
         ("compact_speaking", lambda: (ev("say", "d", text=LONG), ev("state", state="speaking"), level(0, 0.09))),
         ("compact_confirm", lambda: (level(), ev("state", state="confirming"), ev("confirm", "c", readback="Restart the computer, sir?"))),

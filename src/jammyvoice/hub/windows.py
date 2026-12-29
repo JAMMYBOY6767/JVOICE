@@ -18,8 +18,8 @@ from PySide6.QtQuick import QQuickWindow
 from PySide6.QtQuickControls2 import QQuickStyle
 
 QML = Path(__file__).parent / "qml"
-CAPTION_COLORREF = 0x000E0502  # Theme.abyss, #02050E, as 0x00BBGGRR
 MARGIN = 20
+SETTINGS_PAGE = 4  # its place in Main.qml's pages
 
 log = logging.getLogger(__name__)
 V = QQuickWindow.Visibility
@@ -33,13 +33,13 @@ def prepare() -> None:
     QQuickStyle.setStyle("Basic")
 
 
-def _dark_title_bar(hwnd: int) -> None:
+def _dark_title_bar(hwnd: int, color: str) -> None:
     """Windows 11's dark caption, coloured to match the app. Ignored on older Windows."""
     try:
         dwm = ctypes.WinDLL("dwmapi")
         on = ctypes.c_int(1)
         dwm.DwmSetWindowAttribute(ctypes.c_void_p(hwnd), 20, ctypes.byref(on), ctypes.sizeof(on))
-        col = ctypes.c_uint32(CAPTION_COLORREF)
+        col = ctypes.c_uint32(int(color[5:7] + color[3:5] + color[1:3], 16))  # 0x00BBGGRR
         dwm.DwmSetWindowAttribute(ctypes.c_void_p(hwnd), 35, ctypes.byref(col), ctypes.sizeof(col))
     except Exception:  # noqa: BLE001 -- cosmetic
         pass
@@ -52,9 +52,10 @@ class WindowFailure(RuntimeError):
 class Windows(QObject):
     changed = Signal()
 
-    def __init__(self, hub, vitals, *, on_mute: Callable[[bool], None] = lambda on: None, focus=None, parent=None):
+    def __init__(self, hub, vitals, look, advanced, *, on_mute: Callable[[bool], None] = lambda on: None, focus=None, parent=None):
         super().__init__(parent)
         self.hub, self.vitals, self._on_mute, self._focus = hub, vitals, on_mute, focus
+        self.look, self.advanced = look, advanced  # QML keeps no hold on them
         self._back_to = V.Maximized  # how the command centre was last shown
         self._placed = False
         self._typing_from = 0
@@ -67,6 +68,8 @@ class Windows(QObject):
         ctx = self.engine.rootContext()
         ctx.setContextProperty("hub", hub)
         ctx.setContextProperty("vitals", vitals)
+        ctx.setContextProperty("look", look)
+        ctx.setContextProperty("advanced", advanced)
         ctx.setContextProperty("ctl", self)
         for name in ("Main", "Compact", "TypeBox"):
             self.engine.load(str(QML / f"{name}.qml"))
@@ -76,6 +79,7 @@ class Windows(QObject):
         self.main, self.compact, self.type_box = roots["main"], roots["compact"], roots["typeBox"]
         self.main.visibilityChanged.connect(self._main_visibility)
         hub.changed.connect(self._never_ask_unseen)
+        look.changed.connect(self._recolour)
 
     def _qml_warnings(self, ws) -> None:
         for w in ws:
@@ -100,10 +104,20 @@ class Windows(QObject):
         self.type_box.hide()
         if not self.main.isVisible() or self.main.visibility() == V.Minimized:
             self.main.setVisibility(self._back_to)
-            _dark_title_bar(int(self.main.winId()))
+            self._recolour()
         self.main.raise_()
         self.main.requestActivate()
         self.hub.refresh()
+
+    def _recolour(self) -> None:
+        if self.main.isVisible():
+            _dark_title_bar(int(self.main.winId()), self.look.caption())
+
+    @Slot()
+    def showSettings(self) -> None:  # noqa: N802
+        self.showMain()
+        self.main.setProperty("page", SETTINGS_PAGE)
+        self.hub.loadSettings()
 
     @Slot()
     def showCompact(self) -> None:  # noqa: N802
@@ -205,5 +219,6 @@ class Windows(QObject):
 
         self.main.visibilityChanged.disconnect(self._main_visibility)
         self.hub.changed.disconnect(self._never_ask_unseen)
+        self.look.changed.disconnect(self._recolour)
         self.main = self.compact = self.type_box = None
         delete(self.engine)

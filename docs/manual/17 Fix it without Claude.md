@@ -29,7 +29,7 @@ It checks your settings, your key, the AI models, his voice, the mic and the spe
 | Cuts you off | Thinks you've finished | Raise `vad.silence_ms` to `700` |
 | Robotic voice | Kokoro's files are missing | Copy `models/kokoro` from a backup or your old PC |
 | Mishears words | Fast hearing engine | Settings, Hearing, accurate. Or say "I meant ...". |
-| Music won't play | Spotify sign-in ran out | Full settings window, Spotify, sign in again |
+| Music won't play | Spotify sign-in ran out | Settings, Advanced, then Reconnect |
 | Weather is wrong | No town set | Settings, Weather |
 | Holodeck finds nothing | Sketchfab key | Settings, Holodeck, save the key again |
 | Phone can't connect | Tailscale is off | Turn Tailscale on, on both. Then pair again if needed. |

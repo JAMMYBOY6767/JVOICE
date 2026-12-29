@@ -194,6 +194,10 @@ class McpConfig(_S):
 class UiConfig(_S):
     reduced_motion: bool | None = None  # None = follow Windows setting
     position: str = "bottom-right"
+    # the window's colours (Settings > Appearance), as "#RRGGBB"; null = the original blues
+    accent: str | None = Field(None, pattern=r"^#[0-9A-Fa-f]{6}$")
+    frame: str | None = Field(None, pattern=r"^#[0-9A-Fa-f]{6}$")
+    backdrop: Literal["tinted", "black"] = "tinted"
 
 
 class ApiConfig(_S):

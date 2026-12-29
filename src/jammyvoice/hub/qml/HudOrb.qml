@@ -62,7 +62,7 @@ Item {
             fillGradient: RadialGradient {
                 centerX: orb.r; centerY: orb.r; focalX: centerX; focalY: centerY; centerRadius: orb.r * 0.92
                 GradientStop { position: 0.0; color: Qt.rgba(orb.accent.r, orb.accent.g, orb.accent.b, 0.34) }
-                GradientStop { position: 0.45; color: Qt.rgba(0.12, 0.40, 1.0, 0.16) }
+                GradientStop { position: 0.45; color: Theme.lo(Qt.rgba(0.12, 0.40, 1.0, 0.16)) }
                 GradientStop { position: 1.0; color: "transparent" }
             }
             PathAngleArc { centerX: orb.r; centerY: orb.r; radiusX: orb.r * 0.92; radiusY: orb.r * 0.92; sweepAngle: 360 }
@@ -78,7 +78,7 @@ Item {
             preferredRendererType: Shape.CurveRenderer
             Ring { at: 0.985; strokeColor: Theme.faint }
             Ring { at: 0.90; strokeColor: Theme.line; strokeWidth: 1.2 }
-            Ring { at: 0.942; strokeWidth: orb.r * 0.05; strokeColor: Qt.rgba(46 / 255, 123 / 255, 1, 0.34); sweep: Math.max(0.5, orb.dayPart * 360) }
+            Ring { at: 0.942; strokeWidth: orb.r * 0.05; strokeColor: Theme.lo(Qt.rgba(46 / 255, 123 / 255, 1, 0.34)); sweep: Math.max(0.5, orb.dayPart * 360) }
         }
         Repeater {
             model: 24
@@ -197,15 +197,15 @@ Item {
             strokeColor: orb.accent; strokeWidth: 1.5
             fillGradient: RadialGradient {
                 centerX: orb.r; centerY: orb.r; focalX: centerX; focalY: centerY; centerRadius: orb.r * 0.43
-                GradientStop { position: 0.0; color: orb.off ? "#4A2130" : "#D5F0FF" }
+                GradientStop { position: 0.0; color: orb.off ? "#4A2130" : Theme.hi("#D5F0FF") }
                 GradientStop { position: 0.22; color: orb.accent }
-                GradientStop { position: 0.44; color: orb.off ? "#23101C" : "#12489E" }
-                GradientStop { position: 1.0; color: "#04102B" }
+                GradientStop { position: 0.44; color: orb.off ? "#23101C" : Theme.lo("#12489E") }
+                GradientStop { position: 1.0; color: Theme.lo("#04102B") }
             }
             PathAngleArc { centerX: orb.r; centerY: orb.r; radiusX: orb.r * 0.43; radiusY: orb.r * 0.43; sweepAngle: 360 }
         }
         Ring { at: 0.30; strokeColor: Qt.rgba(orb.accent.r, orb.accent.g, orb.accent.b, 0.6) }
-        Ring { at: 0.365; strokeWidth: orb.r * 0.04; strokeColor: Qt.rgba(0.36, 0.78, 1, 0.35); dashed: true; dashPattern: [0.5, 1.0] }
+        Ring { at: 0.365; strokeWidth: orb.r * 0.04; strokeColor: Theme.hi(Qt.rgba(0.36, 0.78, 1, 0.35)); dashed: true; dashPattern: [0.5, 1.0] }
     }
 
     MouseArea {

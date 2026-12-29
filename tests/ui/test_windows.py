@@ -16,6 +16,13 @@ from jammyvoice.core.events import Event  # noqa: E402
 QML = Path(__file__).parents[2] / "src" / "jammyvoice" / "hub" / "qml"
 
 
+INFO = {"spotify_id": "abc", "spotify_connected": True, "ext_installed": False, "ext_connected": False,
+        "redirect_uri": "http://127.0.0.1/x", "memory_count": 3,
+        "mcp_servers": {"blender": {"command": ["uvx", "blender-mcp"], "tools": {"look": "SAFE"}}, "bad": {"url": "https://x.y"}}}
+STATUS = [{"name": "blender", "status": "connected", "detail": "2 tools", "tools": [{"name": "look"}, {"name": "draw"}]},
+          {"name": "bad", "status": "failed", "detail": "no answer"}]
+
+
 class Focus:
     def __init__(self):
         self.log = []
@@ -32,6 +39,9 @@ class Focus:
 
 @pytest.fixture
 def wins(app):
+    from jammyvoice.config.schema import UiConfig
+    from jammyvoice.hub.advanced import Advanced
+    from jammyvoice.hub.look import Look
     from jammyvoice.hub.state import HubState
     from jammyvoice.hub.vitals import Vitals
     from jammyvoice.hub.windows import Windows
@@ -39,6 +49,8 @@ def wins(app):
     sent = []
     hub = HubState(lambda m: sent.append(m) or True, reduced_motion=True)
     w = Windows(hub, Vitals(lambda: {"cpu": 5, "memory": 50, "disk": 90, "free_gb": 9, "battery": -1, "charging": False}),
+                Look(UiConfig(), lambda values: sent.append(("look", values)), on_motion=hub.set_reduced_motion),
+                Advanced(read=lambda: dict(INFO), mcp_status=lambda: STATUS),
                 on_mute=lambda on: sent.append(("mute", on)), focus=Focus())
     w.sent = sent
     yield w
@@ -211,3 +223,48 @@ def test_vitals_reads_this_pc():
 
 def test_the_type_box_field_exists(wins):
     assert wins.type_box.findChild(QObject, "typeField") is not None
+
+
+def find(item, test):
+    for c in item.childItems():
+        if test(c):
+            return c
+        hit = find(c, test)
+        if hit is not None:
+            return hit
+    return None
+
+
+def test_settings_tabs_live_in_the_one_window(wins, app):
+    wins.hub.on_link(True)
+    wins.showSettings()
+    app.processEvents()
+    assert wins.main.property("page") == 4 and {"type": "settings"} in wins.sent
+    page = find(wins.main.contentItem(), lambda c: c.metaObject().className().startswith("SettingsPage"))
+    for tab in ("general", "appearance", "advanced"):
+        page.setProperty("tab", tab)
+        app.processEvents()
+    advanced = find(page, lambda c: c.metaObject().className().startswith("AdvancedTab"))
+    assert advanced.isVisible() and advanced.property("contentHeight") > advanced.height() > 100  # it scrolls
+    assert advanced.width() < wins.main.width()
+    advanced.setProperty("opened", "blender")
+    app.processEvents()
+
+
+def test_every_theme_draws_and_the_original_comes_back_exactly(wins, app):
+    wins.showMain()
+    look = wins.look
+    before = wins.main.property("color").name()
+    assert before == "#02050e"
+    for t in look.themes:
+        look.setTheme(t["id"])
+        app.processEvents()
+        # QML's sum and Python's (the title bar) agree, give or take rounding
+        a, b = wins.main.property("color"), look.caption()
+        assert all(abs(x - int(b[i:i + 2], 16)) <= 2 for x, i in ((a.red(), 1), (a.green(), 3), (a.blue(), 5))), t
+    look.setBackdrop("black")
+    app.processEvents()
+    assert wins.main.property("color").name() == "#000000" == look.caption()
+    look.reset()
+    app.processEvents()
+    assert wins.main.property("color").name() == before

@@ -18,8 +18,8 @@ Item {
             fillGradient: RadialGradient {
                 centerX: f.orbX; centerY: f.orbY; focalX: centerX; focalY: centerY
                 centerRadius: Math.max(f.width, f.height) * 0.62
-                GradientStop { position: 0.0; color: "#0A2A63" }
-                GradientStop { position: 0.38; color: "#051230" }
+                GradientStop { position: 0.0; color: Theme.back("#0A2A63") }
+                GradientStop { position: 0.38; color: Theme.back("#051230") }
                 GradientStop { position: 1.0; color: Theme.abyss }
             }
             PathRectangle { width: f.width; height: f.height }
@@ -58,8 +58,8 @@ Item {
             PathLine { x: 0; y: f.height - 56 * f.u }
         }
     }
-    Edge { weight: 7; tone: Qt.rgba(46 / 255, 123 / 255, 1, 0.13) }
+    Edge { weight: 7; tone: Theme.lo(Qt.rgba(46 / 255, 123 / 255, 1, 0.13)) }
     Edge { }
-    Edge { lower: true; weight: 7; tone: Qt.rgba(46 / 255, 123 / 255, 1, 0.13) }
-    Edge { lower: true; wash: Qt.rgba(4 / 255, 14 / 255, 38 / 255, 0.55) }
+    Edge { lower: true; weight: 7; tone: Theme.lo(Qt.rgba(46 / 255, 123 / 255, 1, 0.13)) }
+    Edge { lower: true; wash: Theme.lo(Qt.rgba(4 / 255, 14 / 255, 38 / 255, 0.55)) }
 }

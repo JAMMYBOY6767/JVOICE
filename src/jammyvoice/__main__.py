@@ -264,22 +264,22 @@ def _main_app() -> int:
     from PySide6.QtCore import Qt, QTimer
     from PySide6.QtWidgets import QApplication, QMessageBox
 
-    from jammyvoice.audio.capture import list_devices
-    from jammyvoice.config.edit import set_audio, set_values
+    from jammyvoice.config.edit import ensure_section, set_values
     from jammyvoice.core.states import Trigger
+    from jammyvoice.hub.advanced import Advanced
     from jammyvoice.hub.client import HubClient
+    from jammyvoice.hub.look import Look
     from jammyvoice.hub.state import HubState
     from jammyvoice.hub.vitals import Vitals
     from jammyvoice.hub.windows import Windows, prepare
-    from jammyvoice.stt.factory import hearing_of
     from jammyvoice.tools import gesture
     from jammyvoice.tools.spicetify import is_installed as spicetify_installed
+    from jammyvoice.tools.spotify import REDIRECT_URI
     from jammyvoice.ui import focus, shortcuts
     from jammyvoice.ui.bridge import Bridge, meter
     from jammyvoice.ui.handcursor import HandCursor
     from jammyvoice.ui.icon import dial_icon
     from jammyvoice.ui.motion import reduced_motion_enabled
-    from jammyvoice.ui.settings import SettingsWindow
     from jammyvoice.ui.tray import Tray
 
     shortcuts.set_process_app_id()
@@ -327,15 +327,12 @@ def _main_app() -> int:
         if core.asst is not None:
             core.call(core.asst.dispatch, Trigger.MUTE if on else Trigger.UNMUTE, "tray")
 
-    wins = Windows(hub, Vitals(), on_mute=mute, focus=focus)
-    bridge.typeRequested.connect(wins.openTyping, queued)
-    bridge.toggleRequested.connect(wins.toggle, queued)
-
     hand_cursor = HandCursor()  # the dot that follows your hand while hand control is on
     gesture.set_cursor_sink(hand_cursor.moved.emit)
 
     def quit_() -> None:
         tray.hide()
+        look.flush()
         wins.close()
         client.stop()
         core.stop()
@@ -352,25 +349,6 @@ def _main_app() -> int:
 
     def edit_config() -> None:
         os.startfile(ROOT / "config.yaml")  # noqa: S606 -- the user's own file
-
-    def set_devices(mic: str | None, speaker: str | None) -> str | None:
-        """From the settings window: use them now, and keep them for next time."""
-        if core.asst is not None:
-            core.call(core.asst.set_audio_devices, mic, speaker)
-        try:
-            set_audio(ROOT / "config.yaml", mic, speaker)
-        except Exception as e:  # noqa: BLE001
-            log.exception("saving audio devices failed")
-            return f"In use now, but not saved: {e}"
-        return None
-
-    def set_speed(speed: float) -> None:
-        if core.asst is not None:
-            core.call(core.asst.set_speed, speed)  # applies and saves
-
-    def set_speak(on: bool) -> None:
-        if core.asst is not None:
-            core.call(core.asst.set_speak, on)
 
     def connect_spotify(client_id: str, done) -> None:
         """Save the client ID, then sign in through the browser (on a thread: it waits for you)."""
@@ -398,10 +376,6 @@ def _main_app() -> int:
 
         threading.Thread(target=go, name="jv-spotify-login", daemon=True).start()
 
-    def set_spotify_control(mode: str) -> None:
-        if core.asst is not None:
-            core.call(core.asst.set_spotify_control, mode)
-
     def install_in_spotify(done) -> None:
         """Write the extension and run Spicetify (restarts Spotify). On a thread: it takes a while."""
         a = core.asst
@@ -411,14 +385,6 @@ def _main_app() -> int:
         threading.Thread(target=lambda: done(a.install_spotify_extension()), name="jv-spicetify",
                          daemon=True).start()
 
-    def set_hearing(mode: str, done) -> None:
-        """Load the other speech model on a thread (it takes a few seconds), then swap it in."""
-        a = core.asst
-        if a is None:
-            done("I'm still starting up")
-            return
-        threading.Thread(target=lambda: done(a.set_hearing(mode)), name="jv-hearing", daemon=True).start()
-
     def save_mcp(servers: dict, done) -> None:
         """Settings > Connections: check, save to config.yaml and reconnect, on the assistant's loop."""
         if core.asst is None:
@@ -426,76 +392,39 @@ def _main_app() -> int:
             return
         core.call(core.asst.apply_mcp, servers, done)
 
-    def set_home(town: str | None) -> str | None:
-        if core.asst is not None:
-            core.call(core.asst.set_home, town)
-        try:
-            set_values(ROOT / "config.yaml", "web", {"home": town})
-        except Exception as e:  # noqa: BLE001
-            log.exception("saving home town failed")
-            return f"In use now, but not saved: {e}"
-        finally:
-            hub.refreshWeather()
-        return None
-
-    def startup_from_settings(on: bool) -> bool:
-        try:
-            shortcuts.set_startup(on)
-        except Exception:  # noqa: BLE001
-            log.exception("start with windows failed")
-            return False
-        tray.startup_action.setChecked(on)
-        return True
-
-    settings_win = None
-
-    def open_settings() -> None:
-        nonlocal settings_win
-        if settings_win is not None and settings_win.isVisible():
-            settings_win.raise_()
-            settings_win.activateWindow()
-            return
-        try:
-            inputs, outputs = list_devices("input"), list_devices("output")
-        except Exception:  # noqa: BLE001
-            log.exception("listing audio devices failed")
-            inputs, outputs = [], []
+    def advanced_info() -> dict:
         a = core.asst
-        settings_win = SettingsWindow(
-            inputs=inputs, outputs=outputs,
-            current_input=a.mic.device if a is not None else cfg.audio.input_device,
-            current_output=a.player.device if a is not None else cfg.audio.output_device,
-            on_devices=set_devices,
-            on_test_sound=lambda: core.asst is not None and core.call(core.asst.test_speaker),
-            level=lambda: meter(core.asst.mic.level()) if core.asst is not None else 0.0,
-            startup_on=shortcuts.startup_enabled(),
-            on_startup=startup_from_settings,
-            on_edit_config=edit_config,
-            home=a.web_home if a is not None else cfg.web.home,
-            on_home=set_home,
-            speed=a.speed if a is not None else cfg.tts.speed,
-            on_speed=set_speed,
-            speak=a.speak if a is not None else cfg.tts.speak,
-            on_speak=set_speak,
-            spotify_id=(a.spotify.client_id if a is not None and a.spotify else cfg.spotify.client_id),
-            spotify_connected=bool(a is not None and a.spotify and a.spotify.connected),
-            on_spotify=connect_spotify,
-            spotify_control=a.spotify_control if a is not None else cfg.spotify.control,
-            on_spotify_control=set_spotify_control,
-            ext_installed=spicetify_installed(),
-            ext_connected=bool(a is not None and a.spotify_link and a.spotify_link.connected),
-            on_install=install_in_spotify,
-            memory_count=len(a.long_memory) if a is not None and a.long_memory is not None else None,
-            on_forget_all=lambda: core.asst is not None and core.call(core.asst.forget_everything),
-            hearing=hearing_of(a.stt_cfg if a is not None else cfg.stt),
-            on_hearing=set_hearing,
-            mcp_servers=(a.cfg if a is not None else cfg).mcp.model_dump(mode="json")["servers"],
-            mcp_status=lambda: core.asst.mcp.status() if core.asst is not None else [],
-            on_mcp=save_mcp,
-        )
-        settings_win.show()
-        settings_win.raise_()
-        settings_win.activateWindow()
+        sp, link = (a.spotify, a.spotify_link) if a is not None else (None, None)
+        return {"spotify_id": (sp.client_id if sp is not None else cfg.spotify.client_id) or "",
+                "spotify_connected": bool(sp is not None and sp.connected), "redirect_uri": REDIRECT_URI,
+                "ext_installed": spicetify_installed(), "ext_connected": bool(link is not None and link.connected),
+                "memory_count": len(a.long_memory) if a is not None and a.long_memory is not None else 0,
+                "mcp_servers": (a.cfg if a is not None else cfg).mcp.model_dump(mode="json")["servers"]}
+
+    def save_look(values: dict) -> None:
+        try:
+            ensure_section(ROOT / "config.yaml", "ui")
+            set_values(ROOT / "config.yaml", "ui", values)
+        except Exception:  # noqa: BLE001 -- it still looks right until he's restarted
+            log.warning("couldn't save the window's look", exc_info=True)
+
+    def open_logs() -> None:
+        os.startfile(ROOT / "logs")  # noqa: S606
+
+    advanced = Advanced(
+        read=advanced_info,
+        mcp_status=lambda: core.asst.mcp.status() if core.asst is not None else [],
+        on_spotify=connect_spotify, on_install=install_in_spotify, on_mcp=save_mcp,
+        on_forget_all=lambda: core.asst is not None and core.call(core.asst.forget_everything),
+        on_edit_config=edit_config, on_logs=open_logs,
+        level=lambda: meter(core.asst.mic.level()) if core.asst is not None else 0.0,
+    )
+    look = Look(cfg.ui, save_look, windows_reduced=lambda: reduced_motion_enabled(None),
+                on_motion=hub.set_reduced_motion)
+    wins = Windows(hub, Vitals(), look, advanced, on_mute=mute, focus=focus)
+    bridge.typeRequested.connect(wins.openTyping, queued)
+    bridge.toggleRequested.connect(wins.toggle, queued)
+    bridge.settingsRequested.connect(wins.showSettings, queued)
 
     tray = Tray(
         on_open=wins.showMain,
@@ -503,14 +432,13 @@ def _main_app() -> int:
         on_hide=wins.hideAll,
         on_stop=hub.stop,
         on_mute=mute,
-        on_settings=open_settings,
+        on_settings=wins.showSettings,
         on_edit_config=edit_config,
-        on_logs=lambda: os.startfile(ROOT / "logs"),  # noqa: S606
+        on_logs=open_logs,
         on_quit=quit_,
         on_startup=startup,
         startup_on=shortcuts.startup_enabled(),
     )
-    bridge.settingsRequested.connect(open_settings, queued)
     hub.changed.connect(lambda: tray.set_state(hub.state, hub.micLost, hub.tutorial))
     tray.show()
     if "--startup" in sys.argv:  # started with Windows: out of the way, in the corner

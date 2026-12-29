@@ -38,9 +38,11 @@ In `config.yaml`, under `routines:`. Copy the spacing exactly.
 
 Open `src/jammyvoice/brain/prompts.py`. It's instructions in English between quote marks. Change the wording, keep the quotes. Add jokes and lines in `src/jammyvoice/core/lines.py`.
 
-## Medium: colours
+## Easy: colours
 
-`src/jammyvoice/hub/qml/Theme.qml`. Colours look like `"#5CC8FF"`. Search the web for "colour picker" to get a new code.
+**Settings, then Appearance.** Pick a theme or slide to your own colours.
+
+To add a theme of your own, open `src/jammyvoice/hub/look.py`, find `THEMES` and copy one of the entries: a short id, the name, the main colour and the second colour. Colours look like `"#5CC8FF"`. Search the web for "colour picker" to get a code.
 
 ## Brave: a new tool
 

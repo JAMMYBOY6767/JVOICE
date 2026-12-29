@@ -497,9 +497,8 @@ class HubState(QObject):
     def clearNotice(self) -> None:  # noqa: N802
         self._set(_notice="")
 
-    @Slot()
-    def openSettings(self) -> None:  # noqa: N802
-        self._send({"type": "open_settings"})
+    def set_reduced_motion(self, on: bool) -> None:
+        self._set(_reduced=on)
 
     @Slot()
     def refreshWeather(self) -> None:  # noqa: N802

@@ -9,7 +9,7 @@ Glass {
         anchors.margins: 22
         spacing: 14
         Text { text: "Connections"; font.family: Theme.display; font.pixelSize: Theme.title; font.weight: Font.DemiBold; color: Theme.frost }
-        Text { text: "What Jarvis can reach right now. Add MCP servers in Settings."; font.family: Theme.ui; font.pixelSize: Theme.body; color: Theme.haze }
+        Text { text: "What Jarvis can reach right now. Add MCP servers in Settings, under Advanced."; font.family: Theme.ui; font.pixelSize: Theme.body; color: Theme.haze }
         GridLayout {
             Layout.fillWidth: true
             columns: width > 800 ? 3 : 2
@@ -24,7 +24,7 @@ Glass {
                     radius: 4
                     color: Qt.rgba(1, 1, 1, 0.03)
                     border.width: 1
-                    border.color: modelData.ok ? Qt.rgba(79 / 255, 216 / 255, 1, 0.28) : Theme.edge
+                    border.color: modelData.ok ? Theme.hi(Qt.rgba(79 / 255, 216 / 255, 1, 0.28)) : Theme.edge
                     Rectangle { x: 16; y: 20; width: 8; height: 8; radius: 4; color: modelData.ok ? Theme.cyan : Theme.haze }
                     Column {
                         x: 34; y: 14

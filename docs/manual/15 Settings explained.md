@@ -29,7 +29,7 @@ Most things are easiest in the window's Settings page. Everything else is in `co
 | `visualize` | The Obsidian vault | `vault` |
 | `learning` | Learning from corrections | `auto` |
 | `routines` | One phrase, several steps | add your own |
-| `ui` | Animations | `reduced_motion` |
+| `ui` | Colours and animations | use Settings, Appearance |
 | `api` | The private connection | leave `host` and `port` alone |
 
 Some sections aren't in your file because the built-in values are used: `cad`, `lab`, `hands`, `holodeck` and `hud`. You can add them. Every possible setting, with its built-in value and limits, is in `src/jammyvoice/config/schema.py`.

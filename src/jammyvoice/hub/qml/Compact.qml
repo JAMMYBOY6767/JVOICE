@@ -45,7 +45,7 @@ Window {
         visible: cw.card
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; rightMargin: cw.dial / 2 }
         height: parent.height
-        fill: Qt.rgba(2 / 255, 8 / 255, 24 / 255, 0.94)
+        fill: Theme.lo(Qt.rgba(2 / 255, 8 / 255, 24 / 255, 0.94))
         edge: cw.asking ? Theme.amber : cw.trouble ? Theme.ember : Theme.line
         cut: 12
         MouseArea { anchors.fill: parent; onClicked: ctl.showMain() }
@@ -97,7 +97,7 @@ Window {
     Item {
         anchors { right: parent.right; bottom: parent.bottom }
         width: cw.dial; height: cw.dial
-        Rectangle { anchors.centerIn: parent; width: 100; height: 100; radius: 50; antialiasing: true; color: Qt.rgba(2 / 255, 8 / 255, 24 / 255, 0.94); border.width: 1; border.color: Theme.line }
+        Rectangle { anchors.centerIn: parent; width: 100; height: 100; radius: 50; antialiasing: true; color: Theme.lo(Qt.rgba(2 / 255, 8 / 255, 24 / 255, 0.94)); border.width: 1; border.color: Theme.line }
         HudOrb { anchors.centerIn: parent; size: 92; mode: hub.state; mic: hub.micLevel; out: hub.outLevel; reduced: hub.reducedMotion; awake: cw.visible && cw.busy }
         MouseArea {
             anchors.fill: parent

@@ -20,9 +20,9 @@ Rectangle {
     visible: has
     implicitHeight: 156
     radius: 4
-    color: Qt.rgba(79 / 255, 216 / 255, 1, 0.06)
+    color: Theme.hi(Qt.rgba(79 / 255, 216 / 255, 1, 0.06))
     border.width: 1
-    border.color: Qt.rgba(79 / 255, 216 / 255, 1, 0.22)
+    border.color: Theme.hi(Qt.rgba(79 / 255, 216 / 255, 1, 0.22))
     Accessible.role: Accessible.Grouping
     Accessible.name: has ? "Now playing: " + np.title + (np.artist ? " by " + np.artist : "") : ""
 

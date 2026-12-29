@@ -30,7 +30,7 @@ class Bridge(QObject):
     ready = Signal(bool)  # the assistant is up; True when its local API is too
     toggleRequested = Signal()  # hotkey: full window or compact orb
     typeRequested = Signal()  # hotkey: open the text box
-    settingsRequested = Signal()  # the full settings window
+    settingsRequested = Signal()  # something asked for the Settings page
 
     def post(self, ev: Event) -> None:
         """Any thread."""

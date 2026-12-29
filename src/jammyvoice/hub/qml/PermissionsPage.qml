@@ -90,7 +90,7 @@ Glass {
                         elide: Text.ElideRight
                         text: row.lock === "ask" ? "Always asks first, for safety. " + row.modelData.about
                             : row.lock === "never" ? "Never allowed, for safety."
-                            : row.lock === "mcp" ? "From an MCP server: set it in the full settings, under Connections."
+                            : row.lock === "mcp" ? "From an MCP server: set it in Settings, under Advanced."
                             : row.modelData.about
                         font.family: Theme.ui; font.pixelSize: Theme.small
                         color: row.lock !== "" ? Theme.amber : Theme.haze

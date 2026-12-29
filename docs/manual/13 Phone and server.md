@@ -57,7 +57,7 @@ The code is in `core/serverwatch.py`.
 
 ## Finding out what's wrong, and restarting him
 
-Once this PC can log in to the server, alerts come with a button: **Find the issue**. He looks, and sends what he found. If a restart could fix it, there's a second button: **Restart Jarvis**. Nothing is restarted unless you press it. You may need to press and hold the alert to see the button. Only the newest alert's button works, for six hours.
+Once this PC can log in to the server, alerts come with a button: **Find the issue**. He looks, and sends what he found. If a restart could fix it, there's a second button: **Restart Jarvis**. Nothing is restarted unless you press it. On an iPhone, tap the alert to open ntfy: the button is inside the app, not on the notification. Nothing changes on screen when you press it, but his answer comes within about half a minute. Only the newest alert's button works, for six hours.
 
 By voice: "find the issue", "what's wrong with my server" or "restart Jarvis on the server".
 

@@ -143,7 +143,7 @@ async def test_from_the_phone_find_then_restart_each_only_after_a_press(monkeypa
     shown = []
     r.w.show = shown.append
     await r.see(*[sw.STOPPED] * 3)
-    assert r.phone[0][0].endswith("Want me to find the issue?") and r.buttons[0][0] == "Find the issue"
+    assert r.phone[0][0].endswith("Want me to find the issue? Tap this for the button.") and r.buttons[0][0] == "Find the issue"
     await settle()
     assert len(r.phone) == 1 and not done  # nobody pressed: nothing happens
     pressed.add(r.buttons[0][1])

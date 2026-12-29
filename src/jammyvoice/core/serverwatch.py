@@ -9,7 +9,8 @@ server and nothing else. There's no sign-up: the topic is the password, so it's 
 sent in the body, never in an address or the log.
 
 An alert can carry one button ("Find the issue", "Restart Jarvis"). Pressing it posts to a second topic made for
-that one button; this PC looks there, acts once, and forgets it."""
+that one button; this PC looks there, acts once, and forgets it. On an iPhone the button is only inside the ntfy app,
+not on the notification (github.com/binwiederhier/ntfy/issues/1546), so the alert says to tap it."""
 
 from __future__ import annotations
 
@@ -195,7 +196,7 @@ class ServerWatch:
                 self._since = self._first
         log.info("server watch", extra={"was": was, "is_now": s})
         offer = self.doctor is not None and s in (DOWN, STOPPED)
-        self.alert(text + (" Want me to find the issue?" if offer else ""), LOW if s == UP or self.quiet() else HIGH,
+        self.alert(text + (" Want me to find the issue? Tap this for the button." if offer else ""), LOW if s == UP or self.quiet() else HIGH,
                    ("Find the issue", self._find) if offer else None)
         self.tell(text + (' Say "find the issue" and I\'ll look into it.' if offer else ""))
 
@@ -223,7 +224,7 @@ class ServerWatch:
         f = await asyncio.get_running_loop().run_in_executor(None, self.doctor.investigate)
         if f.log:
             self.show("\n".join(f.log))
-        self.alert(f.text + (" Want me to restart him?" if f.restart else ""), HIGH,
+        self.alert(f.text + (" Want me to restart him? Tap this for the button." if f.restart else ""), HIGH,
                    ("Restart Jarvis", self._restart) if f.restart else None)
         await self._flush(self.now())
 
